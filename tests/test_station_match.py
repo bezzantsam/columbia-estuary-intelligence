@@ -1,0 +1,135 @@
+"""Exercise the station pilot with synthetic acquisition and API response data."""
+from datetime import date
+import json
+from pathlib import Path
+
+import pytest
+from requests import ConnectionError
+
+from estuary_intelligence import station_match
+from estuary_intelligence.insitu import NOAA_URL, USGS_URL
+
+DAY = date(2026, 7, 1)
+ACQUISITIONS = Path(__file__).parent / "fixtures" / "synthetic_acquisitions.json"
+
+
+class Response:
+    def __init__(self, payload):
+        self.payload = payload
+
+    def raise_for_status(self):
+        pass
+
+    def json(self):
+        return self.payload
+
+
+def test_cli_fetches_same_utc_day_and_preserves_source_metadata(monkeypatch, tmp_path):
+    requests = []
+
+    def get(url, *, params, timeout):
+        requests.append((url, params))
+        if url == NOAA_URL and params["product"] == "water_level":
+            return Response({"data": [
+                {"t": "2026-07-01 12:06", "v": "2.1", "q": "v", "f": "0,0,0,0"},
+                {"t": "2026-07-01 12:00", "v": "2.0", "q": "v", "f": "1,0,0,0"},
+                {"t": "2026-07-01 12:18", "v": "", "q": "p", "f": "0,0,0,0"},
+            ]})
+        if url == NOAA_URL:
+            return Response({"data": [
+                {"t": "2026-07-01 12:00", "s": "3.2", "d": "180", "g": "4.2", "f": "0,0"},
+            ]})
+        parameter = params["parameter_code"]
+        return Response({"features": [{"properties": {
+            "monitoring_location_id": "USGS-14246900",
+            "parameter_code": parameter,
+            "time": "2026-07-01T05:05:00-07:00",
+            "value": None if parameter == "63680" else "180000",
+            "unit_of_measure": "FNU" if parameter == "63680" else "ft^3/s",
+            "time_series_id": "synthetic-" + parameter,
+            "approval_status": "Provisional",
+            "qualifier": "test-qualifier",
+        }}]})
+
+    monkeypatch.delenv("USGS_API_KEY", raising=False)
+    monkeypatch.setattr("estuary_intelligence.insitu.requests.get", get)
+    output = tmp_path / "coverage.json"
+    station_match.main(["--day", DAY.isoformat(), "--acquisitions", str(ACQUISITIONS), "--output", str(output)])
+
+    noaa, usgs = requests[:2], requests[2:]
+    assert len(noaa) == 2 and {url for url, _ in noaa} == {NOAA_URL}
+    assert all(p["begin_date"] == p["end_date"] == "20260701" and p["time_zone"] == "gmt" for _, p in noaa)
+    assert len(usgs) == 3 and {url for url, _ in usgs} == {USGS_URL}
+    assert {p["parameter_code"] for _, p in usgs} == {"00060", "63680", "72137"}
+    assert all(p["time"] == "2026-07-01T00:00:00Z/2026-07-01T23:59:59Z" for _, p in usgs)
+
+    report = json.loads(output.read_text())
+    assert report["start_utc"] == "2026-07-01T00:00:00+00:00"
+    assert report["end_utc_exclusive"] == "2026-07-02T00:00:00+00:00"
+    water = report["coverage"]["noaa-water"]
+    assert (water["rows"], water["expected_slots"], water["missing_slots"]) == (3, 240, 237)
+    assert water["null_counts"] == {"value": 1}
+    assert water["observed_interval_counts"] == {"360.0": 1, "720.0": 1}
+    assert water["datums"] == ["MLLW"]
+
+    match, unmatched = report["matches"]
+    assert match["id"] == "synthetic-midday"
+    water_match = match["stations"]["noaa-water"]
+    assert water_match["status"] == "matched"
+    assert water_match["offset_seconds"] == -180
+    assert water_match["observation"]["datum"] == "MLLW"
+    assert water_match["observation"]["quality_level"] == "v"
+    assert water_match["observation"]["quality"] == "1,0,0,0"
+    assert match["stations"]["noaa-wind"]["observation"]["wind_gust"] == 4.2
+    turbidity = match["stations"]["usgs-turbidity"]
+    assert (turbidity["status"], turbidity["offset_seconds"]) == ("null_value", 120)
+    assert turbidity["observation"]["value"] is None
+    assert turbidity["observation"]["units"] == "FNU"
+    assert turbidity["observation"]["timeseries_id"] == "synthetic-63680"
+    assert turbidity["observation"]["quality"] == "Provisional"
+    assert turbidity["observation"]["qualifier"] == "test-qualifier"
+    assert unmatched["acquired_utc"] == "2026-07-01T18:01:00+00:00"
+    assert all(result["status"] == "no_match" and result["observation"] is None
+               for result in unmatched["stations"].values())
+
+
+def test_different_series_and_duplicates_are_visible_and_not_matched():
+    acquisitions = station_match.parse_acquisitions(
+        {"scenes": [{"id": "synthetic", "acquired": "2026-07-01T12:00:00Z"}]}, DAY
+    )
+    timestamp = "2026-07-01T12:00:00+00:00"
+    row = {"timestamp_utc": timestamp, "value": 2.0, "timeseries_id": "a"}
+    observations = {source: [] for source in station_match.TOLERANCE_SECONDS}
+    observations["usgs-turbidity"] = [row, dict(row, value=3.0)]
+    observations["usgs-discharge"] = [row, dict(row, timeseries_id="b", timestamp_utc="2026-07-01T12:05:00Z")]
+
+    report = station_match.build_report(DAY, acquisitions, observations)
+    assert report["coverage"]["usgs-turbidity"]["duplicate_timestamps"] == 1
+    assert report["coverage"]["usgs-discharge"]["timeseries_ids"] == ["a", "b"]
+    stations = report["matches"][0]["stations"]
+    assert stations["usgs-turbidity"]["status"] == "ambiguous_series"
+    assert stations["usgs-discharge"]["status"] == "ambiguous_series"
+    assert stations["noaa-water"]["status"] == "no_match"
+
+
+@pytest.mark.parametrize("stamp, reason", [
+    ("2026-07-01", "include a timezone"),
+    ("2026-07-01T12:00:00", "include a timezone"),
+    ("2026-07-01T23:59:59-07:00", "outside"),
+])
+def test_invalid_acquisition_time(stamp, reason):
+    with pytest.raises(ValueError, match=reason):
+        station_match.parse_acquisitions([{"id": "synthetic", "acquired": stamp}], DAY)
+
+
+def test_retrieval_failure_reports_sources_and_writes_no_report(monkeypatch, tmp_path, capsys):
+    def get(*args, **kwargs):
+        raise ConnectionError("DNS failed")
+
+    monkeypatch.setattr("estuary_intelligence.insitu.requests.get", get)
+    output = tmp_path / "coverage.json"
+    with pytest.raises(SystemExit, match="1"):
+        station_match.main(["--day", DAY.isoformat(), "--acquisitions", str(ACQUISITIONS), "--output", str(output)])
+    error = capsys.readouterr().err
+    assert "noaa-water (ConnectionError)" in error and "usgs-tidal-flow (ConnectionError)" in error
+    assert not output.exists()
