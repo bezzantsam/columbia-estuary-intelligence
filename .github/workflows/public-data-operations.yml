@@ -1,0 +1,43 @@
+name: Columbia estuary public-data operations
+
+on:
+  workflow_dispatch:
+  schedule:
+    - cron: "20 13 * * *"
+
+permissions:
+  contents: read
+
+concurrency:
+  group: cei-public-data-operations
+  cancel-in-progress: false
+
+jobs:
+  snapshot:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - name: Install lightweight public-data dependencies
+        run: python -m pip install "requests>=2.31,<3"
+      - name: Fetch public catalog and station snapshot
+        env:
+          PYTHONPATH: src
+        run: |
+          END_DATE="$(date -u -d 'yesterday' +%F)"
+          START_DATE="$(date -u -d '27 days ago' +%F)"
+          python -m estuary_intelligence.ops_run \
+            --start "$START_DATE" \
+            --end "$END_DATE" \
+            --output "outputs/live/cei-$(date -u +%Y%m%d).json"
+      - name: Upload dated snapshot
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: cei-public-data-${{ github.run_id }}
+          path: outputs/live/*.json
+          if-no-files-found: error
+          retention-days: 90
