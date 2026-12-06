@@ -169,3 +169,180 @@ def test_landsat_features_only_for_accepted_overpasses():
     assert result["eligible_water_pixels"] == 0
     assert result["usable_fraction"] is None
     assert result["features"] is None
+
+
+def test_sentinel_offset_nodata_and_coarse_scene_classes_reach_the_loss_table():
+    """Synthetic 10 m bands and a 20 m SCL: packing offset, DN 0 fill and cloud losses."""
+    shape, coarse = (300, 300), (150, 150)
+    fine_grid, coarse_grid = from_origin(405000, 5125000, 10, 10), from_origin(405000, 5125000, 20, 20)
+    utm_bounds = rasterio.transform.array_bounds(*shape, fine_grid)
+    corners = [(405200, 5124800), (407800, 5124800), (407800, 5122200), (405200, 5122200), (405200, 5124800)]
+    aoi = {"type": "Polygon", "coordinates": [corners]}
+    edge = [(utm_bounds[0], utm_bounds[3]), (utm_bounds[2], utm_bounds[3]), (utm_bounds[2], utm_bounds[1]),
+            (utm_bounds[0], utm_bounds[1]), (utm_bounds[0], utm_bounds[3])]
+    lon, lat = transform(qa.SITE_CRS, qa.WGS84, *zip(*edge))
+    scene = {"id": "synthetic", "footprint": {"type": "Polygon", "coordinates": [list(zip(lon, lat))]}}
+    bounds = transform_bounds(qa.SITE_CRS, qa.WGS84, *utm_bounds)
+    reference = {"dtype": "uint8", "nodata": 255, "crs": "EPSG:4326",
+                 "window_transform": list(from_bounds(*bounds, width=300, height=300))[:6]}
+    occurrence = (np.full(shape, 100, dtype="uint8"), np.ones(shape, dtype=bool), reference)
+
+    def meta(grid, size, dtype):
+        return {"dtype": dtype, "nodata": 0, "tiff_scale": 1.0, "tiff_offset": 0.0, "crs": "EPSG:32610",
+                "shape": list(size), "transform": list(grid)[:6], "window_transform": list(grid)[:6],
+                "bounds": list(utm_bounds)}
+
+    dn = {"red": 1500, "green": 1800, "nir": 1200}
+    bands = {role: np.full(shape, value, dtype="uint16") for role, value in dn.items()}
+    bands["red"][100:110, 100:120] = 0       # 200 fill pixels in one band only
+    bands["nir"][150:160, 100:110] = 900     # 100 pixels below the -0.1 packing offset
+    scl = np.full(coarse, 6, dtype="uint8")
+    scl[100:105, 100:110] = 9                # 50 coarse cells, 200 fine pixels
+    valid = np.ones(shape, dtype=bool)
+    rasters = {role: (values, valid, meta(fine_grid, shape, "uint16")) for role, values in bands.items()}
+    rasters["scl"] = (scl, np.ones(coarse, dtype=bool), meta(coarse_grid, coarse, "uint8"))
+    packing = {"scale": 0.0001, "offset": -0.1, "nodata": 0, "spatial_resolution": 10, "data_type": "uint16"}
+    record = {"assets": {role: {"stac_raster_bands": [packing]} for role in qa.BANDS}}
+
+    result = qa.evaluate(aoi, bounds, [(scene, rasters, record)], occurrence, "sentinel")
+    assert result["decision"] == "accept"
+    assert result["eligible_water_pixels"] == result["aoi_pixels"] == 260 * 260
+    losses = {reason: count for reason, count in result["exclusive_losses"].items() if count}
+    assert losses == {"cloud_medium_or_high": 200, "spectral_fill_or_nodata": 200,
+                      "reflectance_outside_0_to_1": 100}
+    # Fill decodes to the bare offset, so it is also flagged out of range independently.
+    assert result["independent_flags"]["reflectance_outside_0_to_1"] == 300
+    assert result["usable_water_pixels"] == 260 * 260 - 500
+    assert result["usable_water_km2"] == pytest.approx((260 * 260 - 500) * 1e-4)
+    assert result["scene_water_label_agreement_usable_pixels"] == result["usable_water_pixels"]
+    features = result["features"]
+    assert features["median_red_reflectance"] == pytest.approx(0.05)
+    assert features["median_green_reflectance"] == pytest.approx(0.08)
+    assert features["median_ndwi"] == pytest.approx(0.6)
+    assert features["median_red_green_ratio"] == pytest.approx(0.625)
+    assert record["assets"]["red"]["effective_calibration"]["offset"] == -0.1
+
+    # A band on a shifted or coarser grid must stop the overpass instead of being resampled.
+    shifted = dict(rasters, green=(bands["green"], valid, meta(from_origin(405010, 5125000, 10, 10), shape, "uint16")))
+    with pytest.raises(ValueError, match="green does not match the native reflectance grid"):
+        qa.evaluate(aoi, bounds, [(scene, shifted, record)], occurrence, "sentinel")
+    moved = dict(rasters, scl=(scl, np.ones(coarse, dtype=bool),
+                               dict(meta(coarse_grid, coarse, "uint8"), bounds=[0, 0, 1, 1])))
+    with pytest.raises(ValueError, match="Sentinel SCL bounds"):
+        qa.evaluate(aoi, bounds, [(scene, moved, record)], occurrence, "sentinel")
+
+
+def test_lattice_check_rejects_other_crs_and_pixel_sizes():
+    native = {"transform": list(from_origin(100, 200, 30, 30))[:6], "crs": "EPSG:32610"}
+    qa.check_lattice(native, native, 30, 30)
+    with pytest.raises(ValueError, match="native UTM zone 10N"):
+        qa.check_lattice(native, {**native, "crs": "EPSG:32609"}, 30, 30)
+    with pytest.raises(ValueError, match="native UTM zone 10N"):
+        qa.check_lattice({**native, "crs": "EPSG:4326"}, {**native, "crs": "EPSG:4326"}, 30, 30)
+    with pytest.raises(ValueError, match="pixel sizes"):
+        qa.check_lattice(native, native, 10, 10)
+
+
+def test_landsat_calibration_requires_uint16_fill_zero_and_known_packing():
+    tiff = {"dtype": "uint16", "nodata": 0, "tiff_scale": 1.0, "tiff_offset": 0.0}
+    record = {"stac_raster_bands": []}
+    assert qa.calibration("landsat", record, tiff) == (0.0000275, -0.2)
+    assert "USGS Collection 2" in record["effective_calibration"]["source"]
+    assert qa.calibration("landsat", record, {**tiff, "tiff_scale": 2.75e-05, "tiff_offset": -0.2})
+    assert "GeoTIFF packing agrees" in record["effective_calibration"]["source"]
+    for changed in ({"dtype": "int16"}, {"nodata": 65535}):
+        with pytest.raises(ValueError, match="uint16 with product fill DN 0"):
+            qa.calibration("landsat", record, {**tiff, **changed})
+    with pytest.raises(ValueError, match="GeoTIFF calibration"):
+        qa.calibration("landsat", record, {**tiff, "tiff_scale": 0.0001, "tiff_offset": -0.1})
+
+
+def test_interior_erodes_diagonal_neighbors_and_the_array_edge():
+    mask = np.ones((5, 5), dtype=bool)
+    mask[0, 0] = False
+    inner = qa.interior(mask)
+    assert np.argwhere(inner).tolist() == [[1, 2], [1, 3], [2, 1], [2, 2], [2, 3], [3, 1], [3, 2], [3, 3]]
+
+
+class _Reply:
+    status = 200
+    url = "https://example.org/synthetic.json?sig=synthetic-signature"
+
+    def __enter__(self):
+        return self
+
+    def __exit__(self, *_):
+        pass
+
+
+@pytest.mark.parametrize("code, expected_attempts", [(503, qa.PROBE_ATTEMPTS), (404, 1)])
+def test_http_failures_are_retried_only_when_transient_and_never_save_queries(monkeypatch, code, expected_attempts):
+    def fail(request, **_):
+        raise qa.HTTPError(request.full_url, code, "synthetic", {}, None)
+
+    monkeypatch.setattr(qa, "urlopen", fail)
+    monkeypatch.setattr(qa.time, "sleep", lambda _: None)
+    attempts = []
+    assert qa.request_with_retry(_Reply.url, lambda *_: True, attempts) is None
+    assert [a["http_status"] for a in attempts] == [code] * expected_attempts
+    assert all(a["status"] == "failed" and a["endpoint"] == "https://example.org/synthetic.json" for a in attempts)
+
+    monkeypatch.setattr(qa, "urlopen", lambda *args, **kwargs: _Reply())
+    assert qa.request_with_retry(_Reply.url, lambda *_: "body", attempts) == "body"
+    assert "synthetic-signature" not in repr(attempts)
+
+
+SIGNED = "https://synthetic.blob.core.windows.net/c/p/LC08_B4.TIF?sv=2024&sig=abc%2Bdef%3D"
+
+
+def _window_failure(monkeypatch, message):
+    def fail(*_):
+        raise OSError(message)
+
+    monkeypatch.setattr(qa, "range_probe", lambda *_: True)
+    monkeypatch.setattr(qa, "read_window", fail)
+    record = {}
+    assert qa.fetch_raster(SIGNED, (0, 0, 1, 1), record) is None
+    assert len(record["attempts"]) == qa.PROBE_ATTEMPTS
+    return repr(record)
+
+
+def test_failed_signed_read_keeps_the_verbatim_query_out_of_the_record(monkeypatch):
+    saved = _window_failure(monkeypatch, f"HTTP 403 for '/vsicurl/{SIGNED}'; query was sv=2024&sig=abc%2Bdef%3D")
+    assert "sig=" not in saved and "abc%2Bdef" not in saved
+    assert "https://synthetic.blob.core.windows.net/c/p/LC08_B4.TIF" in saved
+
+
+@pytest.mark.xfail(strict=True, reason="Known limit: a percent-decoded signature in a GDAL message is not redacted. "
+                   "The module bytes are pinned by archived replay manifests, so the fix is deferred.")
+def test_failed_signed_read_redacts_a_percent_decoded_signature(monkeypatch):
+    saved = _window_failure(monkeypatch, "HTTP 403; server said signature abc+def= did not match")
+    assert "abc+def=" not in saved
+
+
+def test_landsat_mirror_signs_only_exact_product_assets_on_the_expected_host(monkeypatch):
+    product = "LC08_L2SP_048028_20260705_20260716_02_T1"
+    blob = f"https://synthetic.blob.core.windows.net/landsat-c2/level-2/{product}"
+    item = {"id": product, "collection": "landsat-c2-l2", "assets": {
+        "red": {"href": f"{blob}/{product}_SR_B4.TIF"},
+        "green": {"href": f"https://example.org/landsat-c2/{product}_SR_B3.TIF"},
+        "nir08": {"href": f"{blob}/LC09_other_SR_B5.TIF"},
+        "qa_pixel": {"href": f"{blob}/{product}_QA_PIXEL.TIF?already=signed"},
+    }}
+    calls = []
+
+    def respond(url, reader, attempts, headers=None):
+        calls.append(url)
+        attempts.append({"endpoint": qa.public_url(url), "status": "ok"})
+        return {"token": "?sig=synthetic-signature"} if "/sas/" in url else item
+
+    monkeypatch.setattr(qa, "request_with_retry", respond)
+    attempts = []
+    urls = qa.landsat_mirror(product + "_SR", ["red", "green", "nir08", "qa_pixel", "qa_radsat"], attempts)
+    assert urls == {"red": f"{blob}/{product}_SR_B4.TIF?sig=synthetic-signature"}
+    assert calls == [f"{qa.PC}/stac/v1/collections/landsat-c2-l2/items/{product}",
+                     f"{qa.PC}/sas/v1/token/synthetic/landsat-c2"]
+    assert "synthetic-signature" not in repr(attempts)
+    item["id"] = "LC08_L2SP_048028_20260705_20260716_02_T2"
+    with pytest.raises(ValueError, match="exact Collection 2 product ID"):
+        qa.landsat_mirror(product + "_SR", ["red"], [])

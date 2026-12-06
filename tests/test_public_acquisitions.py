@@ -187,3 +187,63 @@ def test_date_filter_uses_half_open_utc_window(inputs, tmp_path):
     saved.write_text(json.dumps({"type": "FeatureCollection", "features": features}))
     public_acquisitions.main(args + ["--stac", str(saved)])
     assert [scene["id"] for scene in json.loads(manifest_path.read_text())["scenes"]] == ["first", "last"]
+
+
+def test_concave_and_partial_footprints_use_clipped_area():
+    notch = [[0, 0], [3, 0], [3, 3], [2, 3], [2, 1], [1, 1], [1, 3], [0, 3], [0, 0]]
+    geometry = {"type": "Polygon", "coordinates": [notch]}
+    assert public_acquisitions.overlap_fraction(geometry, (0, 0, 3, 3)) == pytest.approx(7 / 9)
+    assert public_acquisitions.overlap_fraction(geometry, (0, 2, 3, 3)) == pytest.approx(2 / 3)
+    # Ring direction must not change the sign of the area.
+    reverse = {"type": "Polygon", "coordinates": [notch[::-1]]}
+    assert public_acquisitions.overlap_fraction(reverse, (0, 0, 3, 3)) == pytest.approx(7 / 9)
+    corner = {"type": "Polygon", "coordinates": [[[1, 1], [5, 1], [1, 5], [1, 1]]]}
+    assert public_acquisitions.overlap_fraction(corner, (0, 0, 2, 2)) == pytest.approx(0.25)
+    with pytest.raises(ValueError, match="polygon footprint"):
+        public_acquisitions.overlap_fraction({"type": "Point", "coordinates": [1, 1]}, (0, 0, 2, 2))
+
+
+@pytest.mark.parametrize("features", [
+    [{"geometry": {"type": "Polygon", "coordinates": [[[0, 0], [2, 0], [1, 2], [0, 0]]]}}],
+    [{"geometry": {"type": "Polygon", "coordinates": [[[0, 0], [2, 0], [2, 2], [0.5, 2], [0, 0]]]}}],
+    [{"geometry": {"type": "Polygon", "coordinates": [_rectangle(0, 0, 2, 2)]}}] * 2,
+    [{"geometry": {"type": "Polygon", "coordinates": [_rectangle(0, 0, 0, 2)]}}],
+])
+def test_only_one_rectangular_pilot_area_is_accepted(features):
+    with pytest.raises(ValueError):
+        public_acquisitions._pilot_bounds({"features": features})
+
+
+@pytest.mark.parametrize("href, reason", [
+    ("https://other.example.org/stac/search?token=second", "left the public search endpoint"),
+    ("/stac/items?token=second", "left the public search endpoint"),
+    ("?limit=100", "did not terminate"),
+])
+def test_pagination_must_stay_on_the_search_endpoint_and_terminate(monkeypatch, href, reason):
+    class Response:
+        def raise_for_status(self):
+            pass
+
+        def json(self):
+            return {"type": "FeatureCollection", "features": [], "links": [{"rel": "next", "href": href}]}
+
+    monkeypatch.setattr(public_acquisitions.requests, "get", lambda *args, **kwargs: Response())
+    with pytest.raises(ValueError, match=reason):
+        public_acquisitions._fetch_stac("https://example.org/stac/search?limit=100")
+
+
+def test_item_from_another_collection_is_recorded_as_a_catalog_error(inputs, tmp_path):
+    args, manifest_path, join_path = inputs
+    saved = tmp_path / "other-collection.json"
+    saved.write_text(json.dumps({"type": "FeatureCollection", "features": [{
+        "id": "synthetic-other", "collection": "synthetic-other-collection",
+        "geometry": {"type": "Polygon", "coordinates": [_rectangle(0, 0, 2, 2)]},
+        "properties": {"datetime": "2026-07-02T12:04:15Z"},
+    }]}))
+    with pytest.raises(SystemExit, match="1"):
+        public_acquisitions.main(args + ["--stac", str(saved)])
+    manifest = json.loads(manifest_path.read_text())
+    receipt, = manifest["catalog_queries"]
+    assert (receipt["status"], receipt["error_type"]) == ("error", "ValueError")
+    assert manifest["status"] == "catalog_unverified" and manifest["scenes"] == []
+    assert json.loads(join_path.read_text())["matches"] == []

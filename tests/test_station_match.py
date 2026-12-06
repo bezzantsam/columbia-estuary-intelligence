@@ -247,3 +247,60 @@ def test_cli_rejects_twenty_nine_inclusive_dates_before_retrieval(tmp_path, caps
                             "--acquisitions", str(ACQUISITIONS), "--output", str(tmp_path / "out.json")])
     assert error.value.code == 2
     assert "28 UTC dates" in capsys.readouterr().err
+
+
+def test_join_tolerance_is_inclusive_and_equal_distance_goes_to_earlier_row():
+    acquisitions = station_match.parse_acquisitions(
+        [{"id": "synthetic-boundary", "acquired": "2026-07-01T12:03:00Z"}], DAY
+    )
+    observations = {source: [] for source in station_match.TOLERANCE_SECONDS}
+    observations["noaa-water"] = [
+        {"timestamp_utc": "2026-07-01T12:06:00Z", "value": 2.0},
+        {"timestamp_utc": "2026-07-01T12:00:00Z", "value": 1.0},
+    ]
+    observations["usgs-turbidity"] = [{"timestamp_utc": "2026-07-01T12:05:31Z", "value": 4.0}]
+    observations["usgs-discharge"] = [{"timestamp_utc": "2026-07-01T12:05:30Z", "value": 5.0}]
+    stations = station_match.build_report(DAY, acquisitions, observations)["matches"][0]["stations"]
+    assert stations["noaa-water"]["offset_seconds"] == -180
+    assert stations["noaa-water"]["observation"]["value"] == 1.0
+    assert stations["usgs-discharge"]["status"] == "matched"
+    assert stations["usgs-discharge"]["offset_seconds"] == 150
+    assert stations["usgs-turbidity"] == {"status": "no_match", "offset_seconds": None, "observation": None}
+
+
+def test_local_offset_station_times_join_across_utc_midnight_only_inside_the_window():
+    # 16:56 Pacific daylight time on July 1 is 23:56 UTC; 00:02 UTC falls on July 2.
+    acquisitions = station_match.parse_acquisitions(
+        [{"id": "synthetic-late", "acquired": "2026-07-01T16:59:30-07:00"}], DAY
+    )
+    observations = {source: [] for source in station_match.TOLERANCE_SECONDS}
+    observations["noaa-water"] = [
+        {"timestamp_utc": "2026-07-01T16:54:00-07:00", "value": 1.0},
+        {"timestamp_utc": "2026-07-02T00:00:00+00:00", "value": 2.0},
+    ]
+    one_day = station_match.build_report(DAY, acquisitions, observations)
+    assert one_day["coverage"]["noaa-water"]["outside_window_rows"] == 1
+    assert one_day["matches"][0]["stations"]["noaa-water"]["status"] == "no_match"
+    two_days = station_match.build_report(DAY, acquisitions, observations, end_day=date(2026, 7, 2))
+    match = two_days["matches"][0]["stations"]["noaa-water"]
+    assert (match["status"], match["offset_seconds"]) == ("matched", 30)
+    assert two_days["coverage"]["noaa-water"]["rows_by_utc_day"] == {"2026-07-01": 1, "2026-07-02": 1}
+
+
+def test_station_rows_without_a_timezone_are_rejected_rather_than_assumed_utc():
+    observations = {source: [] for source in station_match.TOLERANCE_SECONDS}
+    observations["noaa-wind"] = [{"timestamp_utc": "2026-07-01 12:00", "value": 3.0}]
+    with pytest.raises(ValueError, match="include a timezone"):
+        station_match.build_report(DAY, [], observations)
+
+
+@pytest.mark.parametrize("document", [
+    [],
+    {"scenes": []},
+    [{"id": "same", "acquired": "2026-07-01T12:00:00Z"}, {"id": "same", "acquired": "2026-07-01T13:00:00Z"}],
+    [{"id": " ", "acquired": "2026-07-01T12:00:00Z"}],
+    [{"id": "synthetic", "acquired": None}],
+])
+def test_empty_duplicate_or_untimed_acquisitions_are_rejected(document):
+    with pytest.raises(ValueError):
+        station_match.parse_acquisitions(document, DAY)
