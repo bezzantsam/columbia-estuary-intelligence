@@ -28,7 +28,7 @@ jobs:
           PYTHONPATH: src
         run: |
           END_DATE="$(date -u -d 'yesterday' +%F)"
-          START_DATE="$(date -u -d '27 days ago' +%F)"
+          START_DATE="$(date -u -d '28 days ago' +%F)"
           python -m estuary_intelligence.ops_run \
             --start "$START_DATE" \
             --end "$END_DATE" \
