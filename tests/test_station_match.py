@@ -1,5 +1,5 @@
 """Exercise the station pilot with synthetic acquisition and API response data."""
-from datetime import date
+from datetime import date, timedelta
 import json
 from pathlib import Path
 
@@ -11,6 +11,8 @@ from estuary_intelligence.insitu import NOAA_URL, USGS_URL
 
 DAY = date(2026, 7, 1)
 ACQUISITIONS = Path(__file__).parent / "fixtures" / "synthetic_acquisitions.json"
+WEEK_ACQUISITIONS = ACQUISITIONS.with_name("synthetic_acquisitions_week.json")
+END_DAY = date(2026, 7, 7)
 
 
 class Response:
@@ -24,7 +26,8 @@ class Response:
         return self.payload
 
 
-def test_cli_fetches_same_utc_day_and_preserves_source_metadata(monkeypatch, tmp_path):
+@pytest.mark.parametrize("num_days", [1, 7])
+def test_cli_fetches_same_utc_range_and_preserves_source_metadata(monkeypatch, tmp_path, num_days):
     requests = []
 
     def get(url, *, params, timeout):
@@ -54,20 +57,27 @@ def test_cli_fetches_same_utc_day_and_preserves_source_metadata(monkeypatch, tmp
     monkeypatch.delenv("USGS_API_KEY", raising=False)
     monkeypatch.setattr("estuary_intelligence.insitu.requests.get", get)
     output = tmp_path / "coverage.json"
-    station_match.main(["--day", DAY.isoformat(), "--acquisitions", str(ACQUISITIONS), "--output", str(output)])
+    end = DAY + timedelta(days=num_days - 1)
+    args = ["--day", DAY.isoformat(), "--acquisitions", str(ACQUISITIONS), "--output", str(output)]
+    if num_days > 1:
+        args += ["--end", end.isoformat()]
+    station_match.main(args)
 
     noaa, usgs = requests[:2], requests[2:]
     assert len(noaa) == 2 and {url for url, _ in noaa} == {NOAA_URL}
-    assert all(p["begin_date"] == p["end_date"] == "20260701" and p["time_zone"] == "gmt" for _, p in noaa)
+    assert all(p["begin_date"] == "20260701" and p["end_date"] == end.strftime("%Y%m%d")
+               and p["time_zone"] == "gmt" for _, p in noaa)
     assert len(usgs) == 3 and {url for url, _ in usgs} == {USGS_URL}
     assert {p["parameter_code"] for _, p in usgs} == {"00060", "63680", "72137"}
-    assert all(p["time"] == "2026-07-01T00:00:00Z/2026-07-01T23:59:59Z" for _, p in usgs)
+    assert all(p["time"] == f"2026-07-01T00:00:00Z/{end.isoformat()}T23:59:59Z" for _, p in usgs)
 
     report = json.loads(output.read_text())
     assert report["start_utc"] == "2026-07-01T00:00:00+00:00"
-    assert report["end_utc_exclusive"] == "2026-07-02T00:00:00+00:00"
+    assert report["end_utc_exclusive"] == f"{end + timedelta(days=1)}T00:00:00+00:00"
     water = report["coverage"]["noaa-water"]
-    assert (water["rows"], water["expected_slots"], water["missing_slots"]) == (3, 240, 237)
+    assert (water["rows"], water["expected_slots"], water["missing_slots"]) == (
+        3, 240 * num_days, 240 * num_days - 3,
+    )
     assert water["null_counts"] == {"value": 1}
     assert water["observed_interval_counts"] == {"360.0": 1, "720.0": 1}
     assert water["datums"] == ["MLLW"]
@@ -133,3 +143,107 @@ def test_retrieval_failure_reports_sources_and_writes_no_report(monkeypatch, tmp
     error = capsys.readouterr().err
     assert "noaa-water (ConnectionError)" in error and "usgs-tidal-flow (ConnectionError)" in error
     assert not output.exists()
+
+
+def test_week_accepts_datetime_from_stac_and_checks_utc_end_date():
+    scene = {"id": "synthetic-stac", "properties": {"datetime": "2026-07-07T16:59:59.125-07:00"}}
+    document = {"type": "FeatureCollection", "features": [scene]}
+    (scene_id, time), = station_match.parse_acquisitions(document, DAY, END_DAY)
+    assert scene_id == "synthetic-stac"
+    assert time.isoformat() == "2026-07-07T23:59:59.125000+00:00"
+    scene["properties"]["datetime"] = "2026-07-07T17:00:00-07:00"
+    with pytest.raises(ValueError, match="outside"):
+        station_match.parse_acquisitions(document, DAY, END_DAY)
+
+
+def test_week_reports_missing_runs_and_series_changes_without_assuming_tidal_grid():
+    observations = {source: [] for source in station_match.SOURCE_FETCHERS}
+    jul01 = {"timestamp_utc": "2026-07-01T00:00:00Z", "value": 1.0}
+    observations["noaa-water"] = [jul01, dict(jul01, timestamp_utc="2026-07-01T00:12:00Z", value=None)]
+    observations["usgs-tidal-flow"] = [
+        dict(jul01, timeseries_id="synthetic-a"),
+        dict(jul01, timestamp_utc="2026-07-01T01:00:00Z", timeseries_id="synthetic-a"),
+        dict(jul01, timestamp_utc="2026-07-07T23:00:00Z", timeseries_id="synthetic-b"),
+    ]
+    report = station_match.build_report(DAY, [], observations, end_day=END_DAY)
+    water = report["coverage"]["noaa-water"]
+    assert water["expected_slots"] == 1680
+    assert water["missing_slots"] == 1678
+    assert water["null_counts"] == {"value": 1}
+    assert water["missing_runs"][0] == {
+        "first_missing_utc": "2026-07-01T00:06:00+00:00",
+        "last_missing_utc": "2026-07-01T00:06:00+00:00",
+        "missing_slots": 1,
+    }
+    assert water["missing_runs"][1]["last_missing_utc"] == "2026-07-07T23:54:00+00:00"
+    tidal = report["coverage"]["usgs-tidal-flow"]
+    assert tidal["observed_interval_counts"] == {3600.0: 1, 597600.0: 1}
+    assert tidal["reference_interval_seconds"] is None and tidal["missing_slots"] is None
+    assert tidal["rows_by_utc_day"]["2026-07-02"] == 0
+    assert [(series["timeseries_id"], series["rows"]) for series in tidal["series_coverage"]] == [
+        ("synthetic-a", 2), ("synthetic-b", 1),
+    ]
+
+
+def test_snapshot_replay_distinguishes_unverified_days_from_observed_gaps(monkeypatch, tmp_path):
+    def get(*args, **kwargs):
+        pytest.fail("Replay must not call either provider")
+
+    monkeypatch.setattr("estuary_intelligence.insitu.requests.get", get)
+    snapshot = tmp_path / "july01.json"
+    observations = {source: [] for source in station_match.SOURCE_FETCHERS}
+    observations["noaa-water"] = [{"timestamp_utc": "2026-07-01T12:06:00Z", "value": 2.0}]
+    snapshot.write_text(json.dumps({
+        "start_utc": "2026-07-01T00:00:00+00:00",
+        "end_utc_exclusive": "2026-07-02T00:00:00+00:00",
+        "observations": observations,
+    }))
+    output = tmp_path / "july01-07.json"
+    station_match.main(["--start", DAY.isoformat(), "--end", END_DAY.isoformat(),
+                        "--acquisitions", str(WEEK_ACQUISITIONS), "--acquisition-kind", "synthetic",
+                        "--observations-from", str(snapshot), "--output", str(output)])
+    report = json.loads(output.read_text())
+    assert report["complete_observation_window"] is False
+    assert report["end_utc_exclusive"] == "2026-07-08T00:00:00+00:00"
+    assert report["observation_window"]["end_utc_exclusive"] == "2026-07-02T00:00:00+00:00"
+    assert report["coverage"]["noaa-water"]["expected_slots"] == 240
+    water = report["match_summary"]["noaa-water"]
+    assert water["status_counts"] == {"matched": 1, "no_match": 2, "outside_observation_window": 2}
+    assert water["min_offset_seconds"] == water["max_offset_seconds"] == 180
+    assert report["acquisition_input"]["kind"] == "synthetic"
+    assert report["station_input"]["kind"] == "replay"
+
+
+def test_partial_snapshot_across_midnight_preserves_grids_and_daily_counts(tmp_path):
+    first = "2026-07-01T23:57:00Z"
+    after_last = "2026-07-02T00:08:00Z"
+    observations = {source: [] for source in station_match.SOURCE_FETCHERS}
+    observations["noaa-water"] = [{"timestamp_utc": "2026-07-02T00:06:00Z", "value": 2.0}]
+    observations["usgs-discharge"] = [{"timestamp_utc": first, "value": 10.0}]
+    snapshot = tmp_path / "snapshot.json"
+    snapshot.write_text(json.dumps({
+        "observation_window": {"start_utc": first, "end_utc_exclusive": after_last},
+        "observations": observations,
+    }))
+    scenes = tmp_path / "synthetic.json"
+    scenes.write_text(json.dumps([{"id": "end", "acquired": after_last}]))
+    output = tmp_path / "report.json"
+    station_match.main(["--start", DAY.isoformat(), "--end", "2026-07-02",
+                        "--acquisitions", str(scenes), "--observations-from", str(snapshot),
+                        "--output", str(output)])
+    report = json.loads(output.read_text())
+    water = report["coverage"]["noaa-water"]
+    assert water["rows_by_utc_day"] == {"2026-07-01": 0, "2026-07-02": 1}
+    assert (water["expected_slots"], water["missing_slots"], water["off_grid_slots"]) == (2, 1, 0)
+    assert water["missing_runs"][0]["first_missing_utc"] == "2026-07-02T00:00:00+00:00"
+    discharge = report["coverage"]["usgs-discharge"]
+    assert (discharge["expected_slots"], discharge["missing_slots"]) == (3, 2)
+    assert report["matches"][0]["stations"]["noaa-water"]["status"] == "outside_observation_window"
+
+
+def test_cli_rejects_twenty_nine_inclusive_dates_before_retrieval(tmp_path, capsys):
+    with pytest.raises(SystemExit) as error:
+        station_match.main(["--start", DAY.isoformat(), "--end", "2026-07-29",
+                            "--acquisitions", str(ACQUISITIONS), "--output", str(tmp_path / "out.json")])
+    assert error.value.code == 2
+    assert "28 UTC dates" in capsys.readouterr().err
