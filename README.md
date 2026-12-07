@@ -1,6 +1,6 @@
 # Columbia Estuary Intelligence (CEI)
 
-**Status: research prototype / no Planet imagery downloaded yet.**
+**Status: operational open-data pilot produced; validation remains research-only. Planet access and agreement remain unverified.**
 
 A noncommercial research portfolio project initiated by an ASU online Engineering Management graduate student. It studies satellite-observable spatial and temporal changes in the Columbia River estuary and surrounding coastal waters, and asks whether those changes covary with river discharge, tides, and wind.
 
@@ -13,6 +13,12 @@ A noncommercial research portfolio project initiated by an ASU online Engineerin
 - Defined reproducibility, validation, and licensed-data handling rules.
 - Added synthetic-fixture unit tests to establish that the basic mechanics work.
 
+## Project milestone 1 — open-data pilot
+- Added a Sentinel-2 Level-2A adapter that searches the public Earth Search STAC API, reads only AOI windows from public COGs, honors each asset's scale and offset, and masks with Sentinel Scene Classification (SCL).
+- Retrieved and processed `S2C_T10TDS_20250822T191956_L2A` for the Columbia mouth AOI (2025-08-22 19:22 UTC). Same-day NOAA Astoria water-level/wind and USGS Port Westward discharge/tidally filtered discharge/turbidity observations are in the sample outputs.
+- Sample outputs are in `outputs/sentinel_pilot/` and `outputs/pilot_2025_08_22/`; regenerate them with the commands in `docs/SENTINEL_PILOT.md`.
+- No Planet imagery was ordered or downloaded. The Planet account and applicable permissions are still unverified.
+
 ## Quick start
 
 Install Python 3.10+ and dependencies:
@@ -22,6 +28,21 @@ python -m pip install -r requirements.txt
 python -m pip install -e .
 python -m pytest -q
 ```
+
+### Open Sentinel-2 pilot (no credentials or paid imagery)
+
+```bash
+python -m estuary_intelligence.sentinel \
+    --aoi config/aoi.geojson --start 2025-08-01 --end 2025-09-01 \
+    --max-cloud-cover 30 --output-dir outputs/sentinel_pilot
+python -m estuary_intelligence.insitu --source noaa-water --start 2025-08-22 --end 2025-08-22 --output outputs/pilot_2025_08_22/noaa-water.json
+python -m estuary_intelligence.insitu --source noaa-wind --start 2025-08-22 --end 2025-08-22 --output outputs/pilot_2025_08_22/noaa-wind.json
+python -m estuary_intelligence.insitu --source usgs-discharge --start 2025-08-22 --end 2025-08-22 --output outputs/pilot_2025_08_22/usgs-discharge.json
+python -m estuary_intelligence.insitu --source usgs-tidal-flow --start 2025-08-22 --end 2025-08-22 --output outputs/pilot_2025_08_22/usgs-tidal-flow.json
+python -m estuary_intelligence.insitu --source usgs-turbidity --start 2025-08-22 --end 2025-08-22 --output outputs/pilot_2025_08_22/usgs-turbidity.json
+```
+
+See [`docs/SENTINEL_PILOT.md`](docs/SENTINEL_PILOT.md) for the selected observation, sample values, licensing, acceptance checks, and remaining dependencies.
 
 ### 1. Catalog search (after Planet invitation arrives)
 
@@ -60,12 +81,12 @@ The primary outcome is a set of reproducible optical features and quality masks.
 
 ## Next milestones
 
-1. Verify ASU-specific agreement, product access, rate/quota limits, and attribution restrictions.
-2. Select 3–5 cloud-free pilot scenes covering meaningful seasonal and discharge variation; archive only reference IDs and processing metadata in git.
-3. Refine water-only AOI, handle cloud/shadow/haze and glint, compare sensors and tide times.
-4. Obtain and join relevant USGS hydrology and NOAA CO-OPS water levels, with timestamps and time zones explicit.
-5. Establish a simple statistical baseline before any high-capacity AI model; validate against independent observations and out-of-time held-out scenes.
-6. Produce an academically appropriate technical report and attribution-compliant figures; request permission before redistribution or commercial use.
+1. Keep Planet inactive until account/product/permission scope is verified.
+2. Expand Sentinel-2 pilot to multiple dates and Landsat Collection 2 Level-2 as a coarser independent sensor comparison.
+3. Refine the AOI with an independently sourced coastline/water mask; review cloud shadow, haze, sunglint, adjacency and shallow-bottom effects.
+4. Add scene-time-aware summaries for NOAA/USGS with explicit lag windows, gaps and station-distance metadata; do not imply co-location.
+5. Establish a simple statistical baseline only after collecting calibration/validation labels; split by date/scene and report uncertainty.
+6. Publish only attribution-compliant derivatives permitted by the data source, and keep every unvalidated feature separate from product or fishing claims.
 
 ## Science limitations
 
