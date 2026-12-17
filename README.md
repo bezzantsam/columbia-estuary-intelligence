@@ -23,6 +23,10 @@ python -m pip install -e .
 python -m pytest -q
 ```
 
+### First real scene in one command
+
+`python -m estuary_intelligence.first_scene --start 2026-07-01 --end 2026-08-01 --dry-run` rehearses the complete path (account check, catalog search, scene choice, station observations, download, masked features, one record) on synthetic data without credentials. Without `--dry-run` and with `PLANET_API_KEY` set, it downloads one real scene and uses Planet quota. See [docs/FIRST_SCENE.md](docs/FIRST_SCENE.md).
+
 ### 1. Start the bounded pilot
 
 See [the pilot runbook](docs/PILOT_RUNBOOK.md) for account verification, a hidden local credential prompt, and the first-scene workflow. See [current project status](docs/PILOT_STATUS.md) for what has and has not been verified.
