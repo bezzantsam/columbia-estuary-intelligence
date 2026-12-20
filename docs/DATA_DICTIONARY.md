@@ -2,7 +2,7 @@
 
 Schema version `1.0` (`core.SCHEMA_VERSION`). This file describes only what the code in
 `src/estuary_intelligence/ingest/` does. Registered sources: `noaa_coops`, `usgs_waterdata`,
-`ndbc`, `ncei_ghcnd`, `erddap_oisst`, `wdfw_creel`, `cmop_saturn`.
+`ndbc`, `ncei_ghcnd`, `erddap_oisst`, `wdfw_creel`, `cmop_saturn`, `odfw_buoy10`.
 
 ## 1. Storage layout
 
@@ -20,8 +20,10 @@ data/raw/<source_id>/<dataset>/<YYYY-MM-DD>/<sha256>.meta.json
 - The body is the HTTP response bytes, unchanged (gzip stays gzipped). `<sha256>` is the
   SHA-256 of those bytes. An identical body retrieved the same day is stored once.
 - `<ext>`: `.gz` if the URL ends in `.gz` or Content-Type contains `gzip`; else `.json`,
+  `.pdf` if Content-Type contains `pdf` or the URL ends `.pdf`; then `.json`,
   `.csv`, `.html`, `.xml` by Content-Type (checked in that order); else `.txt`. The WDFW
-  creel page is archived as `.html`.
+  creel page is archived as `.html`; ODFW Buoy 10 PDFs as `.pdf` and the ODFW index page
+  (fetched in `plan()` to discover PDF links) under `odfw_buoy10/index_page/` (not in `raw_files`).
 - Written for every response with HTTP 200 or an allowed status (NDBC and CMOP 404s are archived too).
   Files stay on disk even if the run later fails and the database rolls back.
 - The ERDDAP `info/<dataset>/index.csv` lookup is archived under `erddap_oisst/info/` but
@@ -118,12 +120,12 @@ Index `obs_var_time (variable, timestamp_utc)`.
 - Observations are written with `INSERT OR REPLACE`: for the same key, the **latest ingest wins**
   and the whole row (value, flags, `raw_sha256`, `run_id`) is replaced. A later NULL replaces an
   earlier value. Rows the provider no longer returns are never deleted.
-- Each date chunk (`max_chunk_days`: CO-OPS 30, USGS 30, CMOP 31, OISST 92, NDBC/NCEI/WDFW 366)
+- Each date chunk (`max_chunk_days`: CO-OPS 30, USGS 30, CMOP 31, OISST 92, NDBC/NCEI/WDFW/ODFW 366)
   commits on success; a failure rolls back the current
   chunk only. Re-running the same command is safe and resumes an interrupted backfill.
 - **Provisional → approved:** `update` re-reads from (newest stored date for the source −
   `update_overlap_days`) to today (UTC): CO-OPS 3 d, USGS 7 d, NDBC 2 d, NCEI 10 d, OISST 14 d,
-  WDFW 14 d, CMOP 3 d.
+  WDFW 14 d, CMOP 3 d, ODFW 21 d.
   Revisions older than the overlap are picked up only by re-running `backfill` over that window.
   The newest date is taken across all stations/datasets of the source.
 - **NDBC realtime vs archive:** realtime2, annual and monthly files are all stored under
@@ -145,7 +147,7 @@ Index `obs_var_time (variable, timestamp_utc)`.
 | `instant_utc` | the measurement instant in UTC | CO-OPS (requested `time_zone=gmt`), USGS `continuous` (tz-aware ISO times converted), NDBC (files are UTC) |
 | `utc_day` | start (00:00Z) of the UTC day the statistic covers | OISST (ERDDAP stamps days at 12:00Z; truncated to 00:00Z) |
 | `local_standard_day` | **a date label**, written as `<date>T00:00:00Z`; the value covers the station's local standard-time day, not the UTC day starting then | USGS `daily` (agency daily statistics), NCEI GHCN-Daily |
-| `local_day` | **a date label** as above, but the day is a local civil calendar day (America/Los_Angeles, daylight time observed) | WDFW creel sample date |
+| `local_day` | **a date label** as above, but the day is a local civil calendar day (America/Los_Angeles, daylight time observed) | WDFW creel sample date, ODFW Buoy 10 day rows |
 
 CMOP SATURN uses `instant_utc` (ERDDAP `time`, UTC). Do not join `local_standard_day` / `local_day` rows to instants by timestamp arithmetic; compare dates.
 
@@ -159,6 +161,7 @@ CMOP SATURN uses `instant_utc` (ERDDAP `time`, UTC). Do not join `local_standard
 | ncei_ghcnd | record `LATITUDE`/`LONGITUDE` |
 | erddap_oisst | grid cell centre from the CSV |
 | wdfw_creel | none — page gives no coordinates; lat/lon NULL |
+| odfw_buoy10 | none — PDFs give no coordinates; lat/lon NULL |
 | cmop_saturn | ERDDAP `latitude`/`longitude` per row (nominal station position); `stations` uses the first row's position, else the constants in `cmop_saturn.py` |
 
 ### 2.3 Units
@@ -176,6 +179,7 @@ provider's text. Unknown unit combinations raise an error (no mixed units are st
 | precipitation | mm | salinity | PSU |
 | dissolved_oxygen | mg/L | dissolved_oxygen_saturation | % |
 | boats_sampled, anglers_sampled, chinook_kept, coho_kept | count | | |
+| est_* and sampled_*/reported_* (ODFW Buoy 10, §3) | count | | |
 
 Conversions applied: `ft^3/s`/`ft3/s` → m3/s × 0.028316846592 (exact, from 1 ft = 0.3048 m);
 `ft` → m × 0.3048; `degF` → degC (v − 32) × 5/9; `_FNU` → FNU (identity, USGS label);
@@ -202,6 +206,7 @@ NULL on every row is dropped, because it means the buoy has no such sensor (e.g.
 | ncei_ghcnd | 2nd field of `<ELEMENT>_ATTRIBUTES` (GHCN quality flag); NULL when blank. Non-blank = failed an NCEI check; value kept | full attribute string `measurement,quality,source[,obs time]` |
 | erddap_oisst | NULL (none provided) | NULL |
 | wdfw_creel | see below | the row's Comments / Retention-allowed text; for `asterisk_footnote` the year's `*` footnote is appended (`; `) |
+| odfw_buoy10 | `blank` (day row printed with no numbers → NULL); `zero_effort` (boats and anglers/trips both 0: effort zeros kept, catch columns NULL with original "0" — no effort is not zero catch); NULL otherwise | `<year> <layout>` (`catch_summary` or `sample_summary`) |
 | cmop_saturn | `<var>_qc` byte, raw text (NULL if blank): 0 no_qc_performed, 1 good_data, 2 probably_good_data, 3 value_changed, 4 bad_data_that_are_potentially_useful, 5 bad_data, 6 not_used, 7 not_used, 8 interpolated_value, 9 missing_value. Nothing is filtered on it | NULL |
 
 `wdfw_creel` `quality_flag` (missing is never treated as zero):
@@ -247,6 +252,18 @@ NULL on every row is dropped, because it means the buoy has no such sensor (e.g.
 | anglers_sampled | count | daily_count | wdfw_creel | anglers interviewed |
 | chinook_kept | count | daily_count | wdfw_creel | Chinook kept by sampled anglers; released fish not reported |
 | coho_kept | count | daily_count | wdfw_creel | coho kept by sampled anglers |
+| est_boats, est_angler_trips | count | daily_estimate | odfw_buoy10 (2023, 2025, 2026) | ODFW fishery-wide **estimates** of boats and angler trips. Boats are rounded per day, so they may not sum exactly to ODFW's weekly totals |
+| est_{chinook,coho,steelhead,total}_retained | count | daily_estimate | odfw_buoy10 (2023, 2025, 2026) | estimated retained (kept) catch |
+| est_{chinook,coho,steelhead}_released | count | daily_estimate | odfw_buoy10 (2023, 2025, 2026) | estimated released catch. Encounters = retained + released; ODFW encounter CPUE ≠ WDFW retained-per-sampled-angler — never pool with `wdfw_creel` |
+| sampled_boats, sampled_anglers | count | daily_sample_count | odfw_buoy10 (2024 only) | boats/anglers sampled by ODFW (2024 PDF is a sample summary, not estimates) |
+| sampled_{chinook,coho,steelhead,total}_kept | count | daily_sample_count | odfw_buoy10 (2024) | kept fish counted in the ODFW sample |
+| reported_{chinook,coho,steelhead}_released | count | daily_sample_count | odfw_buoy10 (2024) | released fish reported by sampled anglers |
+
+ODFW per-angler rate columns are derived (retained ÷ trips/anglers) and not stored. Weekly
+`Total` and season `Grand Total` rows are not stored; the parser checks every stored count column
+sums exactly to them (estimated boats: within 0.5 per day) and raises otherwise. The season-only
+"Clatsop Spit" shore line and "Combined Grand Total" have no daily rows and are only reported in
+the run note; the PDF itself is archived.
 
 USGS `aggregation` is mapped from `statistic_id`: 00011 instantaneous, 00003 daily_mean,
 00001 daily_max, 00002 daily_min, 00008 daily_median (configured daily series request 00003 only);
@@ -273,6 +290,7 @@ unmapped ids are stored as the raw id text.
 | erddap_oisst | oisst_v21_daily | `oisst_<lat>_<lon>` (3-dp cell centre) | OISST cells, lat 46.125–46.375, lon −124.625 to −124.125 (≤6 cells) | sea_surface_temperature | daily, ~2-week lag; request clipped to `time_coverage_end` |
 | wdfw_creel | buoy10_creel | `buoy10` | Buoy 10 salmon fishery, WDFW creel (single page, 2014–current, https://wdfw.wa.gov/fishing/reports/creel/buoy10) | boats_sampled, anglers_sampled, chinook_kept, coho_kept | daily in season (Aug–Oct) |
 | wdfw_creel | buoy10_creel | `buoy10_private`, `buoy10_charter`, `buoy10_jetty` | same, days split by stratum (from comment); strata not summed | same | same |
+| odfw_buoy10 | buoy10_summary | `buoy10_odfw` | Buoy 10 salmon fishery, ODFW Oregon summary (one PDF per season, linked from the ODFW Columbia sport-fishery page) | est_* (2023, 2025, 2026) or sampled_*/reported_* (2024) | daily in season (~Jul 31–Nov 2) |
 
 `cmop_saturn` (ERDDAP `https://critfcweb.ohsu.edu/erddap`); dataset = ERDDAP id `<station>_<depth cm>_<sensor>_<CT|Oxygen>`. CT → water_temperature, salinity; Oxygen → dissolved_oxygen, dissolved_oxygen_saturation. Cadence as delivered (CT ~2 min, some 15 s; oxygen ~5–30 min); windows before the listed start are skipped.
 
