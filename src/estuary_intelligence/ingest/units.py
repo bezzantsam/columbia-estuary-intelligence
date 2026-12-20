@@ -44,6 +44,26 @@ CANONICAL_UNITS: dict[str, str] = {
     "dungeness_crab_count": "count",
     "dungeness_crab_weight": "kg",
     "dungeness_crab_cpue": "kg/ha",   # catch weight per hectare swept
+    # ODFW Buoy 10 summaries: fishery estimates (catch_summary layout) ...
+    "est_boats": "count",
+    "est_angler_trips": "count",
+    "est_chinook_retained": "count",
+    "est_coho_retained": "count",
+    "est_steelhead_retained": "count",
+    "est_total_retained": "count",
+    "est_chinook_released": "count",
+    "est_coho_released": "count",
+    "est_steelhead_released": "count",
+    # ... and sample counts (sample_summary layout); not the same as WDFW's sampled/kept
+    "sampled_boats": "count",
+    "sampled_anglers": "count",
+    "sampled_chinook_kept": "count",
+    "sampled_coho_kept": "count",
+    "sampled_steelhead_kept": "count",
+    "sampled_total_kept": "count",
+    "reported_chinook_released": "count",
+    "reported_coho_released": "count",
+    "reported_steelhead_released": "count",
 }
 
 FT3S_TO_M3S = 0.028316846592  # exact: 1 ft = 0.3048 m
@@ -113,4 +133,9 @@ PLAUSIBLE_RANGES: dict[str, tuple[float, float]] = {
     "dissolved_oxygen": (0.0, 25.0),             # mg/L
     "dissolved_oxygen_saturation": (0.0, 250.0),  # %
     "current_velocity_major_predicted": (-5.0, 5.0),
+    "bottom_temperature": (-2.0, 30.0),
+    "bottom_salinity": (0.0, 42.0),
+    "bottom_dissolved_oxygen": (0.0, 25.0),      # mg/L
+    "dungeness_crab_weight": (0.0, 10000.0),     # kg per haul
+    "dungeness_crab_cpue": (0.0, 100000.0),      # kg/ha
 }
