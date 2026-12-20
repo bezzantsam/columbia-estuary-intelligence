@@ -9,11 +9,13 @@ from __future__ import annotations
 from datetime import datetime, timezone
 import hashlib
 from html.parser import HTMLParser
+import importlib.util
 import io
 import json
 from pathlib import Path
 import re
 import sys
+import time
 from urllib.parse import urljoin, urlparse
 import zipfile
 
@@ -101,6 +103,35 @@ def pdf_links(html: bytes, base: str, host: str) -> list[tuple[str, str]]:
     return out
 
 
+def _odfw_halibut_module():
+    """Load the stdlib-only index parser by path (the runner installs only ``requests``)."""
+    path = Path(__file__).resolve().parents[1] / "src/estuary_intelligence/ingest/sources/odfw_halibut.py"
+    spec = importlib.util.spec_from_file_location("odfw_halibut_index", path)
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+    return module
+
+
+def capture_halibut_years(cap, index_html: bytes, pause: float = 1.0) -> dict[int, str]:
+    """Save every per-season ORBS halibut estimates page linked from the index page.
+
+    The URLs come only from the index's own links (``parse_index``); a layout change makes
+    ``parse_index`` raise, which is recorded in the links file instead of fetching anything.
+    """
+    mod = _odfw_halibut_module()
+    try:
+        years = mod.parse_index(index_html.decode("utf-8", errors="replace"), ODFW_HALIBUT)
+    except ValueError as exc:
+        (cap.root / "odfw_halibut_year_links.json").write_text(json.dumps({"error": str(exc)}, indent=2))
+        return {}
+    (cap.root / "odfw_halibut_year_links.json").write_text(json.dumps(years, indent=2))
+    for i, (year, url) in enumerate(sorted(years.items(), reverse=True)):
+        if i and pause:
+            time.sleep(pause)
+        cap.get(url, f"odfw_halcatch_{year}{Path(urlparse(url).path).suffix.lower()}")
+    return years
+
+
 def main() -> int:
     day = datetime.now(timezone.utc).strftime("%Y-%m-%d")
     cap = Capture(Path("captures") / day)
@@ -114,7 +145,9 @@ def main() -> int:
             if not name.lower().startswith("odfw_b10_"):   # B10 PDFs already have a pipeline
                 cap.get(url, name)
 
-    cap.get(ODFW_HALIBUT, "odfw_halibut_estimates.html")
+    halibut = cap.get(ODFW_HALIBUT, "odfw_halibut_estimates.html")
+    if halibut:
+        capture_halibut_years(cap, halibut)
 
     pub = cap.get(WDFW_CRC, "wdfw_publication_02326.html")
     if pub:
