@@ -47,8 +47,11 @@ The synthetic files used by the satellite-side tests live in `tests/fixtures/` a
 | `odfw_B10_2025_pypdf_text_20261220.txt` | 7,340 | 2026-12-20 fe80852 |
 | `odfw_B10_2026_pypdf_text_20261220.txt` | 6,488 | 2026-12-20 fe80852 |
 | `odfw_columbia_index_excerpt_20261220.html` | 1,522 | 2026-12-20 fe80852 |
+| `odfw_halibut_index_excerpt_20261220.html` | 3,377 | 2026-12-20 aa80242 |
 | `usgs_continuous_14246900_00060_page1.json` | 2,787 | 2026-12-19 9545f18 |
 | `usgs_daily_14105700_00060.json` | 2,284 | 2026-12-19 9545f18 |
 | `wdfw_buoy10_excerpt_20261219.html` | 8,693 | 2026-12-19 64cf605 |
 | `wdfw_ocean_archives_excerpt_20261220.html` | 20,611 | 2026-12-20 ef53356 |
 | `wdfw_ocean_current_excerpt_20261220.html` | 6,595 | 2026-12-20 ef53356 |
+
+`odfw_halibut_index_excerpt_20261220.html`: trimmed excerpt of https://dfw.state.or.us/MRP/finfish/halibut/estimates.asp, captured on a hosted runner 2026-12-20T17:14:01Z (full page sha256 `0ec29908de15bb6b60486c925c3545e389a35e41a21b59061dc781bb11e1448a`). Site chrome, scripts, the methods prose and the worked example were removed; the year list and the footer's "last updated 05/13/2025" lines are verbatim. The page has no catch numbers.
