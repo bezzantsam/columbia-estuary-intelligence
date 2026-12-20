@@ -2,7 +2,7 @@
 
 Schema version `1.0` (`core.SCHEMA_VERSION`). This file describes only what the code in
 `src/estuary_intelligence/ingest/` does. Registered sources: `noaa_coops`, `usgs_waterdata`,
-`ndbc`, `ncei_ghcnd`, `erddap_oisst`, `wdfw_creel`, `cmop_saturn`, `nwfsc_trawl`, `odfw_buoy10`, `wdfw_ocean_creel`.
+`ndbc`, `ncei_ghcnd`, `erddap_oisst`, `wdfw_creel`, `cmop_saturn`, `nwfsc_trawl`, `odfw_buoy10`, `wdfw_ocean_creel`, `wdfw_crc`.
 
 ## 1. Storage layout
 
@@ -24,6 +24,8 @@ data/raw/<source_id>/<dataset>/<YYYY-MM-DD>/<sha256>.meta.json
   `.csv`, `.html`, `.xml` by Content-Type (checked in that order); else `.txt`. The WDFW
   creel page is archived as `.html`; ODFW Buoy 10 PDFs as `.pdf` and the ODFW index page
   (fetched in `plan()` to discover PDF links) under `odfw_buoy10/index_page/` (not in `raw_files`).
+  Likewise the WDFW Sport Catch Report PDF is archived as `.pdf` under `wdfw_crc/sport_catch_report_pdf/`
+  and its publication page (fetched in `plan()`) under `wdfw_crc/publication_page/` (not in `raw_files`).
 - Written for every response with HTTP 200 or an allowed status (NDBC and CMOP 404s are archived too).
   Files stay on disk even if the run later fails and the database rolls back.
 - The ERDDAP `info/<dataset>/index.csv` lookup is archived under `erddap_oisst/info/` but
@@ -53,7 +55,7 @@ data/raw/<source_id>/<dataset>/<YYYY-MM-DD>/<sha256>.meta.json
 | `dataset` | TEXT | NOT NULL | provider product/collection (see §4) |
 | `station_id` | TEXT | NOT NULL | provider station id, or OISST cell id |
 | `timestamp_utc` | TEXT | NOT NULL | `YYYY-MM-DDTHH:MM:SSZ`; interpret with `time_basis` |
-| `time_basis` | TEXT | NOT NULL | `instant_utc` / `utc_day` / `local_standard_day` / `local_day` / `local_stat_week` (§2.1) |
+| `time_basis` | TEXT | NOT NULL | `instant_utc` / `utc_day` / `local_standard_day` / `local_day` / `local_stat_week` / `local_period` / `local_stat_month` / `local_month` (§2.1) |
 | `variable` | TEXT | NOT NULL | canonical variable name (§3) |
 | `aggregation` | TEXT | NOT NULL | e.g. `instantaneous`, `daily_mean` (§3) |
 | `value` | REAL | yes | value in canonical `unit`; NULL = provider missing/blank |
@@ -195,7 +197,10 @@ and size checked, `.meta.json` beside it; default `data/raw/bathymetry/`; nothin
 | `utc_day` | start (00:00Z) of the UTC day the statistic covers | OISST (ERDDAP stamps days at 12:00Z; truncated to 00:00Z) |
 | `local_standard_day` | **a date label**, written as `<date>T00:00:00Z`; the value covers the station's local standard-time day, not the UTC day starting then | USGS `daily` (agency daily statistics), NCEI GHCN-Daily |
 | `local_day` | **a date label** as above, but the day is a local civil calendar day (America/Los_Angeles, daylight time observed) | WDFW creel sample date; NWFSC trawl haul date (API `datetime_utc_iso` is date-only; tow clock times `sampling_start/end_hhmmss` have no stated zone and go in `qualifier`) |
-| `local_stat_week` | **a date label**: first local calendar date of a WDFW statistical week (Mon–Sun) or of the open days of it; the period's first/last dates are in `qualifier` as `stat_week=NN; period=YYYY-MM-DD/YYYY-MM-DD` | WDFW ocean quota report |
+| `local_stat_week` | **a date label**: first local calendar date of a WDFW statistical week (Mon–Sun) or of the open days of it; the period's first/last dates are in `qualifier` as `stat_week=NN; period=YYYY-MM-DD/YYYY-MM-DD` (`wdfw_crc`: the report prints no week number, so `period=…; week_ending=YYYY-MM-DD`) | WDFW ocean quota report; `wdfw_crc` Area 1 weekly tables ("Week Ending" a Sunday) |
+| `local_period` | **a date label**: first local calendar date of a multi-day period the agency printed as one row that is not a single statistical week or month (e.g. "Sep 28-Oct 31"); `period=YYYY-MM-DD/YYYY-MM-DD` in `qualifier` | `wdfw_crc` Buoy 10 weekly table's last row |
+| `local_stat_month` | **a date label**: the 1st of the month whose name the agency printed, but the value covers the WDFW **statistical** month — whole Mon–Sun statistical weeks approximating that calendar month; the exact boundaries are not printed, so do not treat it as the calendar month | `wdfw_crc` freshwater salmon by month (Table 23 in 2020) |
+| `local_month` | **a date label**: the 1st of the local calendar month the value covers | `wdfw_crc` sturgeon and steelhead by month (report Methods: calendar months) |
 
 CMOP SATURN uses `instant_utc` (ERDDAP `time`, UTC). Do not join `local_standard_day` / `local_day` rows to instants by timestamp arithmetic; compare dates.
 
@@ -211,6 +216,7 @@ CMOP SATURN uses `instant_utc` (ERDDAP `time`, UTC). Do not join `local_standard
 | wdfw_creel | none — page gives no coordinates; lat/lon NULL |
 | odfw_buoy10 | none — PDFs give no coordinates; lat/lon NULL |
 | wdfw_ocean_creel | none — a management area, not a point; lat/lon NULL |
+| wdfw_crc | none — WDFW catch areas / river sections, not points; lat/lon NULL |
 | cmop_saturn | ERDDAP `latitude`/`longitude` per row (nominal station position); `stations` uses the first row's position, else the constants in `cmop_saturn.py` |
 | nwfsc_trawl | haul `latitude_dd`/`longitude_dd`; catch rows take the position of their haul (joined on `trawl_id`) |
 
@@ -263,6 +269,7 @@ NULL on every row is dropped, because it means the buoy has no such sensor (e.g.
 | wdfw_creel | see below | the row's Comments / Retention-allowed text; for `asterisk_footnote` the year's `*` footnote is appended (`; `) |
 | nwfsc_trawl | haul `performance` (`Satisfactory` / `Unsatisfactory`); nothing filtered | `sampling_start_hhmmss=…;sampling_end_hhmmss=…;station_invalid=…` |
 | odfw_buoy10 | `blank` (day row printed with no numbers → NULL); `zero_effort` (boats and anglers/trips both 0: effort zeros kept, catch columns NULL with original "0" — no effort is not zero catch); NULL otherwise | `<year> <layout>` (`catch_summary` or `sample_summary`) |
+| wdfw_crc | `blank` → value NULL, `original_value` "" for every printed cell left blank (including species blank all season and weeks printed with no numbers); never 0. NULL otherwise | `report=YYYY; table=N` plus `period=…; week_ending=…` (weekly), `period=…` (`local_period` row), `stat_month=Mon; license_year=YYYY-YYYY; crc=NNN` (salmon monthly), `license_year=…` (sturgeon), `license_year=…; crc=NNN` (steelhead) |
 | wdfw_ocean_creel | NULL for a plain count; `missing` (blank), `not_reported` (`-`/`—`), `fishery_closed` ("closed") → value NULL, never 0; `zero_effort` on weekly rows whose counts are all literal 0 (0 kept) | `stat_week=NN; period=start/end`; cumulative rows also get the area section's `*` footnotes (e.g. non-retention mortality assessed to the guideline) |
 | cmop_saturn | `<var>_qc` byte, raw text (NULL if blank): 0 no_qc_performed, 1 good_data, 2 probably_good_data, 3 value_changed, 4 bad_data_that_are_potentially_useful, 5 bad_data, 6 not_used, 7 not_used, 8 interpolated_value, 9 missing_value. Nothing is filtered on it | NULL |
 
@@ -328,6 +335,10 @@ ODFW per-angler rate columns are derived (retained ÷ trips/anglers) and not sto
 sums exactly to them (estimated boats: within 0.5 per day) and raises otherwise. The season-only
 "Clatsop Spit" shore line and "Combined Grand Total" have no daily rows and are only reported in
 the run note; the PDF itself is archived.
+| est_{chinook,coho,pink,sockeye,chum}_retained, est_salmon_retained, est_angler_trips | count | stat_week_estimate / period_estimate | wdfw_crc (Area 1 ocean and Buoy 10 weekly tables) | WDFW harvest (kept-fish) **estimates** from creel surveys, by species; `est_salmon_retained` is the printed "Total Salmon" (salmon only, no steelhead — unlike ODFW's `est_total_retained`). Salmon-per-trip is derived and only checked |
+| est_{chinook,coho,pink,sockeye,chum}_retained, est_chinook_jack_retained, est_coho_jack_retained | count | stat_month_estimate | wdfw_crc (freshwater salmon by month, CRC 519 Buoy 10 and 521 Columbia below Bonneville) | WDFW harvest estimates per statistical month (creel-based for the Columbia below Bonneville per the report). Jacks are separate rows; adult Chinook/Coho exclude jacks. Block and row totals are checked, not stored |
+| est_white_sturgeon_retained, est_green_sturgeon_retained | count | calendar_month_estimate | wdfw_crc (sturgeon by area and month) | WDFW sport sturgeon harvest estimates (creel-based for the lower Columbia up to McNary Dam, catch record cards elsewhere). Green retention is prohibited; no Green rows in 2020 |
+| est_summer_steelhead_retained, est_winter_steelhead_retained | count | calendar_month_estimate | wdfw_crc (steelhead by area and month, Columbia R. Mainstem sections) | WDFW steelhead harvest estimates from catch record cards, by run as printed ("S" May–Oct, "W" Nov–Apr; above Bonneville all "S") |
 | anglers | count | stat_week_total | wdfw_ocean_creel | "Number of anglers" in the week; WDFW's catch-per-angler-trip column divides by it, so it counts angler trips |
 | chinook_landed, coho_landed, pink_landed | count | stat_week_total | wdfw_ocean_creel | "Number of Chinook/coho", "Pink Catch" — landed catch WDFW tallies against quotas. The page does not say sampled vs expanded estimate; treat as WDFW's in-season quota figures. Pink absent 2016–2018 |
 | chinook_landed_cumulative, coho_landed_cumulative | count | season_cumulative | wdfw_ocean_creel | season total through the period's end, as WDFW printed it (may include non-retention mortality — see qualifier) |
@@ -360,6 +371,18 @@ unmapped ids are stored as the raw id text.
 | wdfw_creel | buoy10_creel | `buoy10_private`, `buoy10_charter`, `buoy10_jetty` | same, days split by stratum (from comment); strata not summed | same | same |
 | odfw_buoy10 | buoy10_summary | `buoy10_odfw` | Buoy 10 salmon fishery, ODFW Oregon summary (one PDF per season, linked from the ODFW Columbia sport-fishery page) | est_* (2023, 2025, 2026) or sampled_*/reported_* (2024) | daily in season (~Jul 31–Nov 2) |
 | wdfw_ocean_creel | ocean_salmon_quota_report | `ocean_ma1_columbia` | Columbia River Area incl. Oregon (Leadbetter Pt WA – Cape Falcon OR), from https://wdfw.wa.gov/fishing/reports/creel/ocean (current season) and its linked `/archives` page (2016–previous season) | anglers, chinook/coho/pink_landed, *_cumulative | weekly in season (late Jun–Sep) |
+
+`wdfw_crc` (WDFW Washington State Sport Catch Report PDF, discovered from https://wdfw.wa.gov/publications/02326 — the 2020 report, license year Apr 2020–Mar 2021; other years' publication pages not yet verified). No coordinates. Station ids are WDFW catch areas, shared across species where the area is the same:
+
+| station_id | name | datasets |
+|---|---|---|
+| marine_area_1_ocean | WDFW Marine Area 1 (Ilwaco): ocean west of the Buoy 10 line, north to Leadbetter Point | salmon_area1_weekly |
+| columbia_r_01_buoy10 | Buoy 10 line to Rocky Pt.–Tongue Pt. line (salmon CRC 519, "Area 1A"; steelhead section Columbia R 01, CRC 519) | salmon_area1_weekly, freshwater_salmon_monthly, steelhead_monthly |
+| columbia_below_bonneville | "Columbia - below Bonneville" as printed (salmon CRC 521; Buoy 10 reported separately) | freshwater_salmon_monthly |
+| columbia_r_02 … columbia_r_16 | "Columbia R NN: …" sections as printed (02 Tongue Pt./Rocky Pt.–Longview Br., 03 Longview–I-5 Br., 04 I-5 Br.–Bonneville Dam, …). Note steelhead CRC 521 is section 02, not the salmon CRC 521 area | sturgeon_monthly, steelhead_monthly |
+| cowlitz_r_below_mayfield_dam | Cowlitz R. below Mayfield Dam (sturgeon row) | sturgeon_monthly |
+
+Cadence: weekly in season (Area 1 ocean late Jun–Jul, Buoy 10 Aug–Oct) and monthly over the April–March license year; one report a year, published ~2 years later (2020 report: July 2022).
 
 `cmop_saturn` (ERDDAP `https://critfcweb.ohsu.edu/erddap`); dataset = ERDDAP id `<station>_<depth cm>_<sensor>_<CT|Oxygen>`. CT → water_temperature, salinity; Oxygen → dissolved_oxygen, dissolved_oxygen_saturation. Cadence as delivered (CT ~2 min, some 15 s; oxygen ~5–30 min); windows before the listed start are skipped.
 

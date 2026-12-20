@@ -71,6 +71,18 @@ CANONICAL_UNITS: dict[str, str] = {
     "pink_landed": "count",
     "chinook_landed_cumulative": "count",
     "coho_landed_cumulative": "count",
+    # WDFW Sport Catch Report (catch record card / creel harvest estimates); also uses
+    # est_chinook_retained, est_coho_retained, est_angler_trips above
+    "est_pink_retained": "count",
+    "est_sockeye_retained": "count",
+    "est_chum_retained": "count",
+    "est_salmon_retained": "count",
+    "est_chinook_jack_retained": "count",
+    "est_coho_jack_retained": "count",
+    "est_white_sturgeon_retained": "count",
+    "est_green_sturgeon_retained": "count",
+    "est_summer_steelhead_retained": "count",
+    "est_winter_steelhead_retained": "count",
 }
 
 FT3S_TO_M3S = 0.028316846592  # exact: 1 ft = 0.3048 m

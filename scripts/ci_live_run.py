@@ -36,6 +36,7 @@ def windows(today: date) -> dict[str, tuple[str, str]]:
         "wdfw_creel": ("2025-08-01", "2025-08-07"),
         "odfw_buoy10": ("2025-08-01", "2025-08-07"),
         "wdfw_ocean_creel": ("2025-07-01", "2025-07-14"),
+        "wdfw_crc": ("2020-08-01", "2020-08-31"),      # 2020 Sport Catch Report PDF (9 MB)
         "nwfsc_trawl": ("2023-05-01", "2023-10-31"),   # one survey season, ~40 tows in the box
     }
 
