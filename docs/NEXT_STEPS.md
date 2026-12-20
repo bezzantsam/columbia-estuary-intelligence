@@ -1,58 +1,59 @@
-# Ingestion foundation: status and ranked next steps (2026-12-20)
+# Ingestion foundation: status and ranked next steps (updated 2026-12-20)
 
 ## Where it stands
 
-`feature/ingestion-foundation` (pushed 2026-12-19/20) holds the platform layer:
-11 registered pipelines plus a bathymetry catalog, one SQLite store, a raw archive, a
-data dictionary and a source inventory. The branch `claude/ingestion-verify-20261220` adds a
-`check` command, documents the `noaa_currents` pipeline (it existed but was missing from both
-docs) and adds a test that fails if a pipeline or variable is ever left out of the docs.
+14 registered pipelines plus a bathymetry catalog, one SQLite store (schema 1.2, with
+migrations), a raw archive, `docs/SOURCE_INVENTORY.md` and `docs/DATA_DICTIONARY.md`.
+Offline suite: 273 passed, 1 skipped (opt-in check over all captured halibut pages), 1 expected
+failure in the satellite QA code.
 
-Test suite on 2026-12-20: 197 passed, 1 expected failure (a known redaction limit in the
-satellite QA code, marked `xfail`). The ingest tests run offline against saved provider
-responses (see `tests/ingest/fixtures/README.md`).
+**Live confirmation.** `.github/workflows/live-ingest.yml` runs on every push to
+`claude/ingestion-verify-20261220` (or by hand). It runs `check --source all`, backfills a short
+real window per source on a GitHub-hosted runner, uploads the store and raw responses as
+14-day artifacts (nothing is committed) and posts a per-source summary as a workflow notice.
+The run on 2026-12-20 (commit e140364) returned real rows from all 14 sources and the
+bathymetry catalog (3,691 USACE surveys, 17 NOAA tiles):
 
-**Live retrieval was not re-run on 2026-12-20.** The cloud machine used for this review is
-blocked by its network settings from every provider host (CO-OPS, USGS, NDBC, NCEI, CoastWatch,
-CMOP, NWFSC, ODFW, WDFW). Two spot checks through a separate fetch tool answered with real
-data that day: CO-OPS Astoria water level for 2026-12-10 (240 six-minute values, preliminary)
-and the WDFW Buoy 10 creel page (2026 season through Sept. 30). The USGS API refused that fetch
-tool (robots rule), so USGS was not re-checked. The live fetches recorded in
-`docs/SOURCE_INVENTORY.md` were made on 2026-12-19/20 from another machine.
+| source | window | rows |
+|---|---|---:|
+| noaa_coops | 2026-12-13..19 | 11,760 |
+| noaa_currents | 2026-12-13..19 | 1,003 |
+| usgs_waterdata | 2026-12-13..19 | 9,079 |
+| ndbc | 2026-12-13..19 | 12,018 |
+| cmop_saturn | 2026-12-13..19 | 4,766 |
+| ncei_ghcnd | 2026-11-24..30 | 42 |
+| erddap_oisst | 2026-11-24..30 (data to 11-28) | 30 |
+| nwfsc_trawl | 2023 season | 225 |
+| odfw_buoy10 | 2025-08-01..07 | 63 |
+| odfw_lcr_summary | 2022 | 168 |
+| odfw_halibut | 2025 season | 281 |
+| wdfw_creel | 2025-08-01..07 | 28 |
+| wdfw_ocean_creel | 2025-07-01..14 | 12 |
+| wdfw_crc | 2020-08 | 58 |
 
-To confirm on a machine that can reach the providers:
-
-```bash
-python -m estuary_intelligence.ingest check --source all
-python -m estuary_intelligence.ingest backfill --source all --start 2026-12-01 --end 2026-12-07
-```
+**Capture.** `.github/workflows/capture.yml` saves real provider files to `captures/` on
+`claude/capture-*` branches (used to build the ODFW, WDFW and eHydro parsers offline).
 
 ## Ranked next steps
 
-1. **Re-confirm every source live** with the two commands above on the Mac, and record the
-   result in the inventory. Nothing else should be trusted as current until this runs.
-2. **Done 2026-12-20: zero catches for Dungeness trawl CPUE** (view `nwfsc_dungeness_per_tow`). `nwfsc_trawl` stores positive catches only.
-   Crab.AI needs a per-tow table that has a zero for every in-box tow with no Dungeness row.
-   Derive it from the `haul` rows (a view, not invented rows). Small and high value.
-3. **ODFW recreational catch parsers**: ORBS halibut done 2026-12-20 as `odfw_halibut` (2005–2026
-   week-by-port tables; 24 printed misprints listed and flagged). Left for halibut: a parser for the
-   2002–2004 charter/private summary pages (archived, not parsed), and a live run to confirm the
-   pages still match the 2026-12-20 capture. Next: the weekly ocean sport salmon PDFs. These close
-   the largest gap in the "ODFW recreational catch" line of the spec.
-4. **Buoy 10 history before 2023**: done as `odfw_lcr_summary` (2008–2022 season totals by
-   state, plus mainstem monthly periods). Left: the 2009 fall and 2013 summer mainstem groups are
-   skipped because the plain text layer cannot place one cell; pypdf's `layout` extraction mode
-   keeps column positions and could recover them. Buoy 10 is season-level only before 2023.
-5. **Estuary salinity and oxygen after Oct 2025.** Only CMOP saturn04 is still live. Retry the
-   NANOOS ERDDAP (timed out on 2026-12-19) from the Mac and look for a replacement mouth station.
-6. **WDFW catch record card and Ocean Sampling Program** annual PDFs (about a two-year lag).
-7. **NOAA estuary juvenile-salmon purse seine** (NWFSC InPort 30834): the data link returned
-   HTTP 504 every time. Ask the contact listed on InPort for an export.
-8. **ODFW crab research pot CPUE**: no public Columbia dataset exists (Yaquina and Alsea only,
-   as figures). This needs a data request to the ODFW shellfish program, not code.
-9. **Done 2026-12-20: eHydro vertical datum** (`fetch-asset` reads it from the survey ZIP's XML into
-   `vertical_datum`, `vertical_units`, `datum_metadata_json`; schema 1.2), so channel depths can
-   be compared with CUDEM (NAVD88) and CO-OPS (MLLW). Still open: converting
-   CRD depths to NAVD88 needs the per-river-mile CRD offset (only stated as text in each survey's abstract).
-10. **Done 2026-12-20: schema versioning** (`schema_info`, `MIGRATIONS`). for `cei.sqlite` (a `schema_version` table and a migration step)
-    before a second app reads the store.
+1. **Longer backfills into a durable store.** Runner artifacts last 14 days. Decide where the
+   store lives (for example a private release asset or a free database tier) before backfilling
+   decades; nothing paid is set up.
+2. **ODFW weekly ocean sport salmon PDFs**: find the index page that links them (not yet
+   located), capture, parse. Largest remaining gap in ODFW recreational catch.
+3. **WDFW Sport Catch Report, more years and Table 4** (annual salmon by area, 1971–2020). Each
+   year is a separate publication page that must be confirmed before use.
+4. **Estuary salinity and oxygen after Oct 2025.** Only CMOP saturn04 is still live. Check the
+   NANOOS ERDDAP from a runner and look for a replacement mouth station.
+5. **Recover skipped rows**: ODFW LCR 2009 fall and 2013 summer mainstem groups (pypdf layout
+   mode), and halibut 2002–2004 summary pages.
+6. **CRD to NAVD88** for eHydro channel depths: the offset is per river mile and only stated as
+   text in each survey abstract (`vertical_datum_note`).
+7. **NOAA estuary juvenile-salmon purse seine** (NWFSC InPort 30834): request drafted to the
+   InPort contact; waiting on the send and a reply.
+8. **ODFW crab research pot data**: request drafted to ODFW's Dungeness contact; waiting on the
+   send and a reply.
+
+Done on 2026-12-20: live confirmation of every source, Dungeness zero-catch per-tow view,
+schema versioning, ODFW halibut 2005–2026, ODFW lower Columbia 2008–2022, WDFW 2020 Sport Catch
+Report tables, eHydro vertical datum on fetch.
