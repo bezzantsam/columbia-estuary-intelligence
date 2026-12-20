@@ -52,6 +52,22 @@ The initial workflow records: eligible clear-pixel fraction, approximate water-p
 
 **Important:** UDM2 and surface reflectance must have identical pixel shape, CRS, and transforms. Misalignment raises an error instead of silently combining incompatible datasets.
 
+## Environmental and fisheries data ingestion (platform foundation)
+
+`estuary_intelligence.ingest` is the shared data layer for future apps such as Crab.AI and CHROME.AI. It uses public sources only, needs no keys, and does not use Planet data. Each pipeline:
+- archives every original response byte for byte in `data/raw/` with a `.meta.json` sidecar,
+- standardizes records to UTC timestamps, WGS84 coordinates and canonical units, keeping the original value and unit,
+- upserts the records into `data/processed/cei.sqlite`. Re-runs replace rows and never duplicate them.
+
+```bash
+python -m estuary_intelligence.ingest sources                       # list pipelines
+python -m estuary_intelligence.ingest backfill --source all --start 2024-01-01 --end 2024-12-31
+python -m estuary_intelligence.ingest update --source all           # newest stored day minus overlap -> today
+python -m estuary_intelligence.ingest export --source usgs_waterdata --output outputs/usgs.csv
+```
+
+To keep the data current, schedule `update --source all` daily with cron or launchd. The repo deliberately contains no hosted scheduler. See `docs/SOURCE_INVENTORY.md` for sources and `docs/DATA_DICTIONARY.md` for the schema. Tests in `tests/ingest/` run offline against trimmed real responses.
+
 ## Core question
 
 *How do patterns of surface reflectance observed near the Columbia River plume vary over time, and how are those variations associated with river discharge and tidal conditions?*
