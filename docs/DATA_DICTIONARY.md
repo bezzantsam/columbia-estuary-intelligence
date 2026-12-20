@@ -517,6 +517,8 @@ stored as printed and flagged. Week rows reading "(Fishery not open this week)" 
 no dates and no numbers and are skipped; the 2007 nearshore "Post season" row (52 lb, no dates) is
 counted in the total check but not stored. Quotas are management figures, not catch, and are not
 stored.
+`plan` fetches the index and requests every linked season page whose year overlaps the window;
+`parse` keeps rows whose printed period overlaps the window (season-total rows: the whole year).
 
 Cadences other than requested intervals are as delivered by the provider; the code does not
 resample. USGS `name` is NULL in `stations` (names above are from module docstrings).
