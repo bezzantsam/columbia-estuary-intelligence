@@ -1,6 +1,6 @@
 # Data dictionary — `estuary_intelligence.ingest`
 
-Schema version `1.0` (`core.SCHEMA_VERSION`). This file describes only what the code in
+Schema version `1.2` (`core.SCHEMA_VERSION`). This file describes only what the code in
 `src/estuary_intelligence/ingest/` does. Registered sources: `noaa_coops`, `usgs_waterdata`,
 `ndbc`, `ncei_ghcnd`, `erddap_oisst`, `wdfw_creel`, `cmop_saturn`, `nwfsc_trawl`, `odfw_buoy10`, `wdfw_ocean_creel`.
 
@@ -113,7 +113,7 @@ Index `obs_var_time (variable, timestamp_utc)`.
 | `status` | TEXT | NOT NULL | `running`, `succeeded`, `failed` |
 | `requests`, `observations` | INTEGER | default 0 | counts |
 | `error` | TEXT | yes | `ExceptionType: message` on failure |
-| `schema_version` | TEXT | NOT NULL | `1.0` |
+| `schema_version` | TEXT | NOT NULL | code's `SCHEMA_VERSION` when the run started (now `1.2`) |
 
 **`bathymetry_assets`** — catalog of bathymetry files (metadata only), written by
 `bathymetry-catalog` (`ingest/bathymetry_catalog.py`). PK `asset_id`; `INSERT OR REPLACE` on each
@@ -133,20 +133,44 @@ pages to `raw_files`.
 | `minlon`, `minlat`, `maxlon`, `maxlat` | REAL | yes | extent, decimal degrees. eHydro: from outline served in EPSG:4326, generalised ≤0.0001° (~10 m). CUDEM: NAD83 from the VRT (incl. half-pixel edge); NULL if the tile is not in the VRT — never derived from the name |
 | `download_url` | TEXT | NOT NULL | survey ZIP or GeoTIFF |
 | `bytes` | INTEGER | yes | CUDEM: S3 object size; eHydro: NULL (not published) |
-| `horizontal_datum`, `vertical_datum` | TEXT | yes | as stated by provider: eHydro `sourceprojection` (CRS of the files in the ZIP), vertical NULL; CUDEM `NAD83`, `NAVD88 height` (metres) |
+| `horizontal_datum` | TEXT | yes | as stated by provider: eHydro `sourceprojection` from the index (CRS of the files in the ZIP; not changed by `fetch-asset`); CUDEM `NAD83` |
+| `vertical_datum` | TEXT | yes | as written by the provider. CUDEM: `NAVD88 height` (metres) from the VRT. eHydro: NULL until the survey ZIP is fetched with `fetch-asset`, then the text the survey's metadata XML states (e.g. `SD (Columbia River Datum: CRD)` for the two Nov 2026 CENWP surveys checked); stays NULL if the XML does not state one |
+| `vertical_units` | TEXT | yes | eHydro only, read with the datum (e.g. `usSurveyFoot`); NULL otherwise. Added in schema 1.2 |
 | `outline_json` | TEXT | yes | eHydro Esri polygon rings `[[[lon,lat],…],…]` (generalised); NULL for tiles |
 | `source_record_json` | TEXT | yes | provider record verbatim (eHydro attributes; CUDEM S3 entry + VRT bounds) |
 | `raw_sha256` | TEXT | yes | raw page the row came from (CUDEM: index page) |
 | `retrieved_at_utc` | TEXT | NOT NULL | when that page was fetched |
+| `datum_metadata_json` | TEXT | yes | eHydro only, set by `fetch-asset` (schema 1.2): `rule`, `member` (ZIP member read), `selected_by` (`job_named_root_xml` / `sole_root_xml`), `member_bytes`, `member_sha256`, `zip_sha256`, `read_at_utc`, and `extracted` (below) or `error` (why no datum was read). Once set, catalog refreshes keep `vertical_datum`, `vertical_units` and this column |
+
+eHydro datum read (`bathymetry_catalog.parse_ehydro_metadata`, run by `fetch-asset` after the
+download is complete and size-checked). The XML read is the root-level ZIP member named
+`<surveyjobidpk>.XML` (case-insensitive), else the only root-level `*.xml`, else none; files in
+sub-folders (such as `<job>_tin/metadata.xml`, ArcGIS geoprocessing history) are never used.
+The surveys are FGDC-STD-001-1998 records. Vertical datum and units come from FGDC
+`spref/vertdef/depthsys` (`depthdn`/`depthdu`), else `altsys` (`altdatum`/`altunits`), else the
+eHydro attribute domains `elevationDatum`/`elevationUOM` when each holds exactly one value; the
+two CENWP surveys checked have no `vertdef` and use the attribute domains. `extracted` also keeps,
+verbatim and NULL when absent: `vertical_datum_note` (the abstract's "Vertical Datum:" passage;
+for CENWP it gives the CRD offset above NAVD 88 at named river miles), `horizontal_datum`
+(`horizdn`), `ellipsoid`, `grid_system`, `grid_zone`, `map_projection`, `planar_units`,
+`publication_date`, `time_period_date`, `survey_date_stamp`, `metadata_date`,
+`metadata_standard(_version)`, `title`, and `attribute_ranges` (each range-domain attribute's
+definition, min, max, unit). Cautions from the captured XML: `time_period_date` is `20140515`
+in both 2026 surveys (template text; use `survey_date`); `Z_depth`, `Z_use` and
+`surveyPointElev` all hold positive values (20.28–73.26 and 20.60–95.87 US survey ft), i.e.
+depths below CRD, positive down, even for the field named "Elev". No conversion to NAVD88 or
+MLLW is done: the offset varies by river mile and is only stated in the note.
 
 Point lookup: `bathymetry_catalog.assets_covering(store, lat, lon, kind=None, exact=True)` —
 bbox filter, then point-in-polygon on survey outlines; newest first. Download one file:
 `python -m estuary_intelligence.ingest fetch-asset <asset_id> [--dest DIR]` (streamed, SHA-256
-and size checked, `.meta.json` beside it; default `data/raw/bathymetry/`; nothing extracted).
+and size checked, `.meta.json` beside it; default `data/raw/bathymetry/`; nothing extracted to
+disk; for eHydro ZIPs the datum is read as above and also written to `.meta.json`).
 
 ### 1.2b Schema version and derived views
 
-- `schema_info` (key, value) holds `schema_version` (now **1.1**). Opening a store runs each
+- `schema_info` (key, value) holds `schema_version` (now **1.2**; 1.1 → 1.2 adds
+  `bathymetry_assets.vertical_units` and `.datum_metadata_json`, via a guarded `ALTER TABLE`). Opening a store runs each
   `MIGRATIONS` step from the stored version up to the code's version; a store made before
   versioning existed is treated as 1.0. A store whose version is newer than the code is refused,
   so older code never writes to it. Bump `SCHEMA_VERSION` with a `MIGRATIONS` entry whenever a

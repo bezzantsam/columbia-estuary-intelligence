@@ -15,6 +15,15 @@ metadata, 6-minute `t`/`v`/`s`/`f`/`q` records) matched a live CO-OPS response f
 The other files were not re-fetched, because this check ran on a machine whose network blocks
 these providers.
 
+**eHydro survey metadata.** The two `ehydro_CL_12_WST_20261124_CS_*` files are members extracted
+unchanged (byte sizes match the ZIP listing) from
+`https://ehydroprod.blob.core.usgovcloudapi.net/ehydro-surveys/CENWP/CENWP_DIS_CL_12_WST_20261124_CS.ZIP`
+(4,679,824 bytes, sha256 `0b2295c4…dc4311`), downloaded on a GitHub runner on 2026-12-20 17:14 UTC:
+`CL_12_WST_20261124_CS.XML` (FGDC record at the ZIP root, sha256 `88690eea…6e7643`, CRLF line
+endings kept) and `CL_12_WST_20261124_CS_tin/metadata.xml` (ArcGIS TIN history, sha256
+`3dc6bcd3…84f905`). Tests wrap them in a ZIP built in the test; the XML bytes are real, the ZIP
+container is not the provider's.
+
 The synthetic files used by the satellite-side tests live in `tests/fixtures/` and are named
 `synthetic_*`; they are not observations and are not used by the ingest pipelines.
 
@@ -31,6 +40,8 @@ The synthetic files used by the satellite-side tests live in `tests/fixtures/` a
 | `cudem_columbia_index_20261220.html` | 4,543 | 2026-12-20 095b056 |
 | `cudem_columbia_s3_listing_20261220.xml` | 7,010 | 2026-12-20 095b056 |
 | `cudem_ninth_mosaic_excerpt_20261220.vrt` | 2,947 | 2026-12-20 095b056 |
+| `ehydro_CL_12_WST_20261124_CS_metadata_20261220.XML` | 27,522 | 2026-12-20 9526bde |
+| `ehydro_CL_12_WST_20261124_CS_tin_metadata_20261220.xml` | 1,396 | 2026-12-20 9526bde |
 | `ehydro_surveyjob_lastpage_20261220.json` | 7,810 | 2026-12-20 095b056 |
 | `ehydro_surveyjob_page1_20261220.json` | 8,354 | 2026-12-20 095b056 |
 | `erddap_oisst_20261101.csv` | 355 | 2026-12-19 9545f18 |
