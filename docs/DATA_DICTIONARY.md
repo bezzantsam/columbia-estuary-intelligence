@@ -115,6 +115,35 @@ Index `obs_var_time (variable, timestamp_utc)`.
 | `error` | TEXT | yes | `ExceptionType: message` on failure |
 | `schema_version` | TEXT | NOT NULL | `1.0` |
 
+**`bathymetry_assets`** — catalog of bathymetry files (metadata only), written by
+`bathymetry-catalog` (`ingest/bathymetry_catalog.py`). PK `asset_id`; `INSERT OR REPLACE` on each
+refresh; assets that vanish upstream are kept (`retrieved_at_utc` = last seen). Runs log to
+`ingest_runs` as `bathymetry_catalog:<provider>` (mode `catalog`; `observations` = assets) and
+pages to `raw_files`.
+
+| column | type | null? | meaning |
+|---|---|---|---|
+| `asset_id` | TEXT | PK | `usace_ehydro:<surveyjobidpk>` or `ncei_cudem19:<tile file stem>` |
+| `provider` | TEXT | NOT NULL | `usace_ehydro` / `ncei_cudem` |
+| `kind` | TEXT | NOT NULL | `survey` / `dem_tile` |
+| `title` | TEXT | yes | eHydro `sdsfeaturename`; CUDEM descriptive title |
+| `survey_date`, `survey_date_end` | TEXT | yes | `YYYY-MM-DD` (UTC date of eHydro epoch-ms start/end); NULL for tiles |
+| `version` | TEXT | yes | CUDEM version from file name (`2024v1`); NULL for surveys |
+| `district`, `channel_area`, `survey_type` | TEXT | yes | eHydro `usacedistrictcode`, `channelareaidfk`, `surveytype` (CS condition, PA pre-dredge, AD after-dredge, BD before-dredge, OT other) |
+| `minlon`, `minlat`, `maxlon`, `maxlat` | REAL | yes | extent, decimal degrees. eHydro: from outline served in EPSG:4326, generalised ≤0.0001° (~10 m). CUDEM: NAD83 from the VRT (incl. half-pixel edge); NULL if the tile is not in the VRT — never derived from the name |
+| `download_url` | TEXT | NOT NULL | survey ZIP or GeoTIFF |
+| `bytes` | INTEGER | yes | CUDEM: S3 object size; eHydro: NULL (not published) |
+| `horizontal_datum`, `vertical_datum` | TEXT | yes | as stated by provider: eHydro `sourceprojection` (CRS of the files in the ZIP), vertical NULL; CUDEM `NAD83`, `NAVD88 height` (metres) |
+| `outline_json` | TEXT | yes | eHydro Esri polygon rings `[[[lon,lat],…],…]` (generalised); NULL for tiles |
+| `source_record_json` | TEXT | yes | provider record verbatim (eHydro attributes; CUDEM S3 entry + VRT bounds) |
+| `raw_sha256` | TEXT | yes | raw page the row came from (CUDEM: index page) |
+| `retrieved_at_utc` | TEXT | NOT NULL | when that page was fetched |
+
+Point lookup: `bathymetry_catalog.assets_covering(store, lat, lon, kind=None, exact=True)` —
+bbox filter, then point-in-polygon on survey outlines; newest first. Download one file:
+`python -m estuary_intelligence.ingest fetch-asset <asset_id> [--dest DIR]` (streamed, SHA-256
+and size checked, `.meta.json` beside it; default `data/raw/bathymetry/`; nothing extracted).
+
 ### 1.3 Upsert / replace semantics
 
 - Observations are written with `INSERT OR REPLACE`: for the same key, the **latest ingest wins**
