@@ -9,11 +9,13 @@ from .nwfsc_trawl import NwfscTrawl
 from .odfw_buoy10 import OdfwBuoy10
 from .odfw_lcr_summary import OdfwLcrSummary
 from .usgs_waterdata import UsgsWaterData
+from .wdfw_crc import WdfwCrc
 from .wdfw_creel import WdfwCreel
 from .wdfw_ocean_creel import WdfwOceanCreel
 
 _SOURCES = (NoaaCoops, NoaaCurrents, UsgsWaterData, Ndbc, NceiGhcnd, ErddapOisst, CmopSaturn,
-            WdfwCreel, WdfwOceanCreel, NwfscTrawl, OdfwBuoy10, OdfwLcrSummary)
+            WdfwCreel, WdfwOceanCreel, NwfscTrawl, OdfwBuoy10, OdfwLcrSummary,
+            WdfwCrc)
 REGISTRY = {cls.source_id: cls for cls in _SOURCES}
 
 

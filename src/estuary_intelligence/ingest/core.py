@@ -36,8 +36,10 @@ UTC_DAY = "utc_day"              # a statistic over the UTC day starting at time
 LOCAL_STANDARD_DAY = "local_standard_day"  # agency daily value over a local standard-time day
 LOCAL_DAY = "local_day"          # agency daily value over a local civil (daylight-time-observing) calendar day
 LOCAL_STAT_WEEK = "local_stat_week"  # agency total over a statistical week (or its open days) of local calendar days starting at timestamp_utc's date; period in qualifier
-LOCAL_PERIOD = "local_period"  # agency total over a printed period (month or part-month, may include closed days) of local calendar days starting at timestamp_utc's date; period in qualifier
+LOCAL_PERIOD = "local_period"  # agency total over a printed multi-day period (month, part-month or a non-standard week; may include closed days) of local calendar days starting at timestamp_utc's date; period in qualifier
 LOCAL_SEASON = "local_season"  # agency season total; timestamp_utc is Jan 1 of the season year, a year label only; printed season dates (if any) in qualifier
+LOCAL_STAT_MONTH = "local_stat_month"  # agency total over the WDFW statistical month (whole Mon-Sun stat weeks) named by timestamp_utc's year-month; exact boundaries not printed
+LOCAL_MONTH = "local_month"      # agency total over the local calendar month starting at timestamp_utc's date
 
 
 @dataclass(frozen=True)
