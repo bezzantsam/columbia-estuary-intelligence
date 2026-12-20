@@ -28,4 +28,25 @@ An entry's "Years" range comes from provider metadata when the provider exposes 
 | NDBC 46089 | It is live, but it sits 85 NM WNW of Tillamook, too far offshore for the estuary, so it was dropped. |
 | USGS stations inside the estuary box (46.0–46.4 N, 124.15–123.2 W) | Only 12010000 (Naselle R.) and 14252950 (depth to bottom, ended 2026-06) are active, so neither was added. |
 
-<!-- FISHERIES-AND-ESTUARY-SECTION -->
+## Fisheries, water-quality, bathymetry and currents (checked 2026-12-19 with curl)
+
+| Topic | Official source and access | Years | Resolution / format | Update | Status |
+|---|---|---|---|---|---|
+| Salinity, DO, temperature, turbidity in the estuary | CMOP SATURN network (OHSU/CRITFC) ERDDAP `https://critfcweb.ohsu.edu/erddap`, tabledap. Stations: saturn04 Astoria (live), saturn02 mouth (to 2025-10), saturn03, saturn07, saturn09 | e.g. saturn02_100_F_CT from 2004; saturn04 oxygen from 2009 | 1–2 min; CSV; depth in cm; `_qc` flags | live (saturn04) | **VERIFIED**, pipeline `cmop_saturn` in progress. Dataset license: "may be redistributed and used without restriction". NCEI archive copies: accessions 0162617 (SATURN-03) and 0162185 (SATURN-09) |
+| Bottom temperature (shelf) | NWFSC Groundfish Bottom Trawl Survey, `https://www.webapps.nwfsc.noaa.gov/trips/api/v1/source/trawl.operation_haul_fact/selection.json?filters=date_dim$year=YYYY` | 2003–2025 | per haul, May–Oct; JSON/CSV | annual | **VERIFIED**. Offshore shelf only: nearest hauls are near 46.2 N, 124.45–124.6 W at 55 m depth or more. No estuary hauls |
+| NOAA trawl catch (incl. Dungeness *Cancer magister*) | Same API, `trawl.catch_fact/selection.csv?filters=field_identified_taxonomy_dim$scientific_name=Cancer%20magister,date_dim$year=YYYY`. Join to hauls on `trawl_id` | 2003–2025 | per haul; CSV | annual | **VERIFIED** (shelf survey, not estuary). Public domain |
+| NOAA estuary juvenile-salmon purse seine (lower Columbia) | NWFSC InPort 30834. Its data link at `webapps.nwfsc.noaa.gov/apex/parrdata/...` returned HTTP 504 on every try | 2006–present | biweekly to monthly | ? | **PARTIAL / unreachable**. Contact the dataset owner listed on InPort |
+| Jones Beach pair trawl | InPort records only ("In Work") | | | | **NOT FOUND** as data |
+| ODFW crab research pots / CPUE | `dfw.state.or.us/MRP/shellfish/crab/research.asp`. Yaquina and Alsea bays only; results shown as figures | 2007– | prose and figures | | **PARTIAL**. No Columbia crab CPUE dataset exists publicly. Pre-season test results come only as notices and PDFs |
+| ODFW recreational catch | Ocean salmon weekly PDFs `dfw.state.or.us/mrp/salmon/docs/Wk_{NN}_{YYYY}_Sport_Salmon_Estimates.pdf`; ORBS halibut HTML tables `MRP/finfish/halibut/estimates.asp` (2002–2026); lower Columbia summary PDFs (2008–2022) and Buoy 10 PDFs `fish/OSCRP/CRM/sport_fishery_updates/docs/B10_{2023..2026}.pdf` | 2002– | weekly / seasonal; PDF and HTML | weekly in season | **PARTIAL**. Needs PDF/HTML parsers. RecFIN not yet checked |
+| WDFW Buoy 10 creel | `https://wdfw.wa.gov/fishing/reports/creel/buoy10` HTML table: daily boats, anglers, Chinook and coho kept | 2019–2026 | daily; HTML | weekly in season, preliminary | **VERIFIED**, pipeline `wdfw_creel` in progress |
+| WDFW ocean creel (Columbia River Area incl. Oregon) | `https://wdfw.wa.gov/fishing/reports/creel/ocean` HTML | several years ("Previous Years") | weekly; HTML | in season | **VERIFIED**, no pipeline yet |
+| WDFW freshwater creel (Socrata) | `https://data.wa.gov/resource/dpqw-kc2b.json` (also `6y4e-8ftk`, `nbd2-vdmz`) | 2020-05 to 2026-12 | JSON API | daily | **VERIFIED**, but no lower Columbia or Buoy 10 rows |
+| WDFW catch record card estimates; Ocean Sampling Program Marine Area 1 | Annual PDFs (e.g. `wdfw.wa.gov/publications/02326`) | ~2-year lag | PDF | annual | **PARTIAL** |
+| Bathymetry: NCEI CUDEM 1/9 arc-second topobathy (~3 m) | `noaa-nos-coastal-lidar-pds.s3.amazonaws.com/dem/NCEI_ninth_Topobathy_2014_8483/columbia_river/ncei19_n46x25_w124x00_2024v1.tif` (index, VRT and tile-index zip in the same folder) | 2024v1 | ~3 m; GeoTIFF (~224 MB per tile) | occasional | **VERIFIED**. Estuary needs tiles n46x25/n46x50 × w124x00/w124x25/w123x75/w123x50 |
+| Bathymetry: USACE eHydro channel surveys | ArcGIS `services7.arcgis.com/n1YM8pTrFmm7L4hs/arcgis/rest/services/eHydro_Survey_Data/FeatureServer/0/query`. Each survey links a ZIP | 1981 to 2026-11 (1,520 surveys in box, CENWP) | per survey; JSON plus ZIP | per survey | **VERIFIED** |
+| Astoria 1/3 arc-second DEM | upwell ERDDAP info page responds, griddap returns 404; NCEI THREDDS timed out | 2012 | | | **PARTIAL** |
+| Tidal current predictions | CO-OPS `currents_predictions`, stations PCT1106 … PCT1176 (12 in box, from mdapi `type=currentpredictions`) | predictions | flood/ebb/slack; JSON/CSV | n/a | **VERIFIED**, no pipeline yet |
+| Observed currents | No active CO-OPS current station or PORTS in the box. Survey stations cl2206 (2022–2024) and CLR2207 have pages only | | | | **NOT FOUND** as live data |
+| NANOOS ERDDAP / NVS | `erddap.nanoos.org` timed out 3 times; NVS is HTML only | | | | **NOT REACHABLE** |
+
