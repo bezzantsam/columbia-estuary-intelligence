@@ -73,6 +73,10 @@ The synthetic files used by the satellite-side tests live in `tests/fixtures/` a
 | `odfw_lcr_2022_20261220.pdf` | 64,202 | 2026-12-20 06d8fa1 |
 | `odfw_lcr_2022_pypdf_text_20261220.txt` | 4,196 | 2026-12-20 06d8fa1 |
 | `odfw_halibut_index_excerpt_20261220.html` | 3,377 | 2026-12-20 aa80242 |
+| `odfw_halcatch_2008_excerpt_20261220.html` | 8,124 | 2026-12-20 (this branch) |
+| `odfw_halcatch_2014_excerpt_20261220.html` | 31,172 | 2026-12-20 (this branch) |
+| `odfw_halcatch_2023_excerpt_20261220.html` | 20,363 | 2026-12-20 (this branch) |
+| `odfw_halcatch_2025_excerpt_20261220.html` | 19,592 | 2026-12-20 (this branch) |
 | `wdfw_publication_02326_excerpt_20261220.html` | 1,771 | 2026-12-20 (this branch) |
 | `usgs_continuous_14246900_00060_page1.json` | 2,787 | 2026-12-19 9545f18 |
 | `usgs_daily_14105700_00060.json` | 2,284 | 2026-12-19 9545f18 |
@@ -95,3 +99,20 @@ GitHub runner (manifest: URL, SHA-256, retrieval time); the `*_pypdf_text_*` fil
 | `odfw_columbia_index_lcr_excerpt_20261220.html` | https://dfw.state.or.us/fish/OSCRP/CRM/sport_fishery_updates/columbia.asp (lines 466–519 verbatim) | page `6c2045db…1167f` | 2026-12-20T17:13:58Z |
 
 `odfw_halibut_index_excerpt_20261220.html`: trimmed excerpt of https://dfw.state.or.us/MRP/finfish/halibut/estimates.asp, captured on a hosted runner 2026-12-20T17:14:01Z (full page sha256 `0ec29908de15bb6b60486c925c3545e389a35e41a21b59061dc781bb11e1448a`). Site chrome, scripts, the methods prose and the worked example were removed; the year list and the footer's "last updated 05/13/2025" lines are verbatim. The page has no catch numbers.
+
+**ODFW ORBS halibut season pages** (`odfw_halibut` tests). Captured 2026-12-20 on a GitHub runner
+(manifest: URL, SHA-256, retrieval time). Each excerpt is whole lines of the captured page, copied
+byte for byte, with an HTML comment `<!-- excerpt: lines a-b of the captured page, verbatim -->`
+before each range (the comments are the only added text). Only whole tables are kept, so every
+printed total in an excerpt still checks; the parser gives the same records from an excerpt as
+from the full page for the tables kept.
+
+| file | source URL | full page sha256 | retrieved (UTC) | lines kept | what it covers |
+|---|---|---|---|---|---|
+| `odfw_halcatch_2008_excerpt_20261220.html` | https://dfw.state.or.us/MRP/finfish/halibut/estimates/halcatch2008.asp | `32944a1b9fb9a884eea6b25f11910a739920056a13882fc4ee06c6c75652cf56` | 2026-12-20T17:32:37Z | 1–6, 62–194, 852–868 | iso-8859-1 template; Columbia "Spring:"/"Summer:" labels side by side; `1,067 *` footnote; South Coast "Total lbs. taken: 0" line |
+| `odfw_halcatch_2014_excerpt_20261220.html` | https://dfw.state.or.us/MRP/finfish/halibut/estimates/halcatch2014.asp | `6ef08699333920047155a8465b70ebcced5af24ffeb2b6e294075e58f0e56ce9` | 2026-12-20T17:32:31Z | 7–9, 437–991 | two-week Washington cells (rowspan); Columbia nearshore "19-23" periods; Central Coast nearshore with errata "2.682", "1.123", week 32 total, "Oct 20-67" |
+| `odfw_halcatch_2023_excerpt_20261220.html` | https://dfw.state.or.us/MRP/finfish/halibut/estimates/halcatch2023.asp | `df4d4506fba46ae3975bbe17ba1cd1207ed15c43f2ba5196c07f19f9d30c668c` | 2026-12-20T17:32:20Z | 7–9, 437–440, 604–608, 860–1062, 1063–1227 | Central Coast summer all-depth (nested table in the "Remaining lbs" cell; three row-total and one table-total misprint); Southern Oregon with week 36 printed twice |
+| `odfw_halcatch_2025_excerpt_20261220.html` | https://dfw.state.or.us/MRP/finfish/halibut/estimates/halcatch2025.asp | `901591bda27145fe24d7802dbb6327fdc8e9bbd4bb0fc68b1e14001ff44b17f3` | 2026-12-20T17:32:18Z | 17–19, 447–661, 1150–1316 | current layout: listed open days ("Jun 9, 10, 12, 13, 15"), nearshore "… beginning May 5" (start only), Southern Oregon `Pounds` column |
+
+The other 21 season pages of that capture are not committed; `CEI_HALIBUT_CAPTURES=<folder>`
+runs `test_every_captured_season_parses_and_uses_every_erratum` over all of them.
