@@ -238,7 +238,8 @@ def test_oisst_rejects_unexpected_columns():
 # --- end to end ------------------------------------------------------------
 
 def test_registry_has_every_pipeline():
-    assert set(REGISTRY) == {"noaa_coops", "usgs_waterdata", "ndbc", "ncei_ghcnd", "erddap_oisst"}
+    assert set(REGISTRY) == {"noaa_coops", "usgs_waterdata", "ndbc", "ncei_ghcnd", "erddap_oisst",
+                             "wdfw_creel"}
     for sid in REGISTRY:
         assert get_source(sid).source_id == sid
 

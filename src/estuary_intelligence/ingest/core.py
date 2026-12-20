@@ -34,6 +34,7 @@ USER_AGENT = "ColumbiaEstuaryIntelligence-ingest/0.1 (research data pipeline)"
 INSTANT = "instant_utc"          # a measurement at timestamp_utc
 UTC_DAY = "utc_day"              # a statistic over the UTC day starting at timestamp_utc
 LOCAL_STANDARD_DAY = "local_standard_day"  # agency daily value over a local standard-time day
+LOCAL_DAY = "local_day"          # agency daily value over a local civil (daylight-time-observing) calendar day
 
 
 @dataclass(frozen=True)
@@ -254,6 +255,8 @@ def _extension(payload: RawPayload) -> str:
         return ".json"
     if "csv" in ctype:
         return ".csv"
+    if "html" in ctype:
+        return ".html"
     if "xml" in ctype:
         return ".xml"
     return ".txt"

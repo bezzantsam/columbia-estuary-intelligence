@@ -28,6 +28,11 @@ CANONICAL_UNITS: dict[str, str] = {
     "wave_period_average": "s",
     "wave_direction_mean": "deg_true",
     "precipitation": "mm",
+    # creel (catch sampling) counts
+    "boats_sampled": "count",
+    "anglers_sampled": "count",
+    "chinook_kept": "count",
+    "coho_kept": "count",
 }
 
 FT3S_TO_M3S = 0.028316846592  # exact: 1 ft = 0.3048 m
@@ -44,7 +49,7 @@ _CONVERTERS = {
 
 _ALIASES = {"degC": "degC", "deg C": "degC", "C": "degC", "m": "m", "m/s": "m/s",
             "hPa": "hPa", "mb": "hPa", "s": "s", "sec": "s", "degT": "deg_true",
-            "deg_true": "deg_true", "mm": "mm", "FNU": "FNU", "m3/s": "m3/s"}
+            "deg_true": "deg_true", "mm": "mm", "FNU": "FNU", "m3/s": "m3/s", "count": "count"}
 
 
 def to_canonical(variable: str, value: float | None, unit: str) -> tuple[float | None, str]:
