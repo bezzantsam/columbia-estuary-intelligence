@@ -144,6 +144,24 @@ bbox filter, then point-in-polygon on survey outlines; newest first. Download on
 `python -m estuary_intelligence.ingest fetch-asset <asset_id> [--dest DIR]` (streamed, SHA-256
 and size checked, `.meta.json` beside it; default `data/raw/bathymetry/`; nothing extracted).
 
+### 1.2b Schema version and derived views
+
+- `schema_info` (key, value) holds `schema_version` (now **1.1**). Opening a store runs each
+  `MIGRATIONS` step from the stored version up to the code's version; a store made before
+  versioning existed is treated as 1.0. A store whose version is newer than the code is refused,
+  so older code never writes to it. Bump `SCHEMA_VERSION` with a `MIGRATIONS` entry whenever a
+  table changes.
+- Views are rebuilt on every open and never change stored values:
+  - `observations_screened`: every observation plus `screen_flag` (see §2.4).
+  - `nwfsc_dungeness_per_tow`: one row per in-box NWFSC survey tow (`trawl_id`, `tow_date`,
+    `latitude`, `longitude`, `depth_m`, `performance`) with Dungeness `crab_count`,
+    `crab_weight_kg`, `crab_cpue_kg_per_ha` as published, and `catch_status`: `caught`,
+    `zero_inferred` (no catch row for the tow although catch rows exist for that year, so the
+    survey recorded no Dungeness) or `unknown` (no catch data for that year in the store). The
+    `*_filled` columns equal the published value, 0 for `zero_inferred`, and NULL for `unknown`
+    or for a published blank (a weight-only record keeps a NULL count). Use the `_filled`
+    columns for CPUE averages that need zero tows; the zeros are inferred, not published.
+
 ### 1.3 Upsert / replace semantics
 
 - Observations are written with `INSERT OR REPLACE`: for the same key, the **latest ingest wins**

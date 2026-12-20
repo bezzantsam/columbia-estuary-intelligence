@@ -31,7 +31,7 @@ python -m estuary_intelligence.ingest backfill --source all --start 2026-12-01 -
 
 1. **Re-confirm every source live** with the two commands above on the Mac, and record the
    result in the inventory. Nothing else should be trusted as current until this runs.
-2. **Zero catches for Dungeness trawl CPUE.** `nwfsc_trawl` stores positive catches only.
+2. **Done 2026-12-20: zero catches for Dungeness trawl CPUE** (view `nwfsc_dungeness_per_tow`). `nwfsc_trawl` stores positive catches only.
    Crab.AI needs a per-tow table that has a zero for every in-box tow with no Dungeness row.
    Derive it from the `haul` rows (a view, not invented rows). Small and high value.
 3. **ODFW recreational catch parsers**: ORBS halibut HTML tables (2002–2026) first, because they
@@ -48,5 +48,5 @@ python -m estuary_intelligence.ingest backfill --source all --start 2026-12-01 -
    as figures). This needs a data request to the ODFW shellfish program, not code.
 9. **eHydro vertical datum**: read it from each survey ZIP's XML when a survey is fetched, so
    channel depths can be compared with CUDEM (NAVD88) and CO-OPS (MLLW).
-10. **Schema versioning** for `cei.sqlite` (a `schema_version` table and a migration step)
+10. **Done 2026-12-20: schema versioning** (`schema_info`, `MIGRATIONS`). for `cei.sqlite` (a `schema_version` table and a migration step)
     before a second app reads the store.

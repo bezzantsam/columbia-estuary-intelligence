@@ -27,7 +27,7 @@ import uuid
 
 import requests
 
-SCHEMA_VERSION = "1.0"
+SCHEMA_VERSION = "1.1"   # bump with a MIGRATIONS entry; see Store._migrate
 USER_AGENT = "ColumbiaEstuaryIntelligence-ingest/0.1 (research data pipeline)"
 
 # Time basis vocabulary (see docs/DATA_DICTIONARY.md).
@@ -340,6 +340,7 @@ CREATE TABLE IF NOT EXISTS raw_files (
     archive_path TEXT, bytes INTEGER NOT NULL, run_id TEXT NOT NULL,
     observations INTEGER NOT NULL, note TEXT
 );
+CREATE TABLE IF NOT EXISTS schema_info (key TEXT PRIMARY KEY, value TEXT NOT NULL);
 CREATE TABLE IF NOT EXISTS ingest_runs (
     run_id TEXT PRIMARY KEY, source_id TEXT NOT NULL, mode TEXT NOT NULL,
     window_start TEXT NOT NULL, window_end TEXT NOT NULL,
@@ -350,6 +351,17 @@ CREATE TABLE IF NOT EXISTS ingest_runs (
 """
 
 
+# from_version -> (to_version, SQL to run). Views are rebuilt on every open, so a change that
+# only adds or edits a view needs an entry with empty SQL.
+MIGRATIONS: dict[str, tuple[str, str]] = {
+    "1.0": ("1.1", ""),   # 1.1 adds schema_info and the nwfsc_dungeness_per_tow view
+}
+
+
+def _version_key(version: str) -> tuple[int, ...]:
+    return tuple(int(part) for part in version.split("."))
+
+
 class Store:
     """SQLite store of standardized observations, stations and run lineage."""
 
@@ -357,8 +369,79 @@ class Store:
         self.path = Path(path)
         self.path.parent.mkdir(parents=True, exist_ok=True)
         self.db = sqlite3.connect(self.path, timeout=300)  # tolerate a concurrent run committing
+        legacy = self._has_table("observations") and not self._has_table("schema_info")
         self.db.executescript(_DDL)
+        self._migrate(legacy)
         self._create_screen_view()
+        self._create_trawl_per_tow_view()
+
+    def _has_table(self, name: str) -> bool:
+        return self.db.execute("SELECT 1 FROM sqlite_master WHERE type='table' AND name=?",
+                               (name,)).fetchone() is not None
+
+    @property
+    def schema_version(self) -> str:
+        row = self.db.execute("SELECT value FROM schema_info WHERE key='schema_version'").fetchone()
+        return row[0]
+
+    def _migrate(self, legacy: bool) -> None:
+        """Bring the store to SCHEMA_VERSION, one MIGRATIONS step at a time.
+
+        A store made before versioning existed (tables present, no ``schema_info``) is 1.0.
+        A store written by newer code than this is refused, so old code never writes to it.
+        """
+        row = self.db.execute("SELECT value FROM schema_info WHERE key='schema_version'").fetchone()
+        current = row[0] if row else ("1.0" if legacy else SCHEMA_VERSION)
+        if _version_key(current) > _version_key(SCHEMA_VERSION):
+            raise RuntimeError(f"store {self.path} is schema {current}, newer than this code "
+                               f"({SCHEMA_VERSION}); update the code before writing to it")
+        while current != SCHEMA_VERSION:
+            if current not in MIGRATIONS:
+                raise RuntimeError(f"no migration from schema {current} to {SCHEMA_VERSION}")
+            target, sql = MIGRATIONS[current]
+            if sql:
+                self.db.executescript(sql)
+            current = target
+        self.db.execute("INSERT OR REPLACE INTO schema_info VALUES ('schema_version', ?)", (current,))
+        self.db.commit()
+
+    def _create_trawl_per_tow_view(self) -> None:
+        """(Re)build ``nwfsc_dungeness_per_tow``: one row per in-box survey tow, with zeros.
+
+        The NWFSC catch table lists only tows that caught Dungeness crab. For CPUE work a tow
+        with no catch row is a zero, but only if the catch data for that tow's year were
+        actually fetched. So ``catch_status`` is ``caught`` (a catch row exists),
+        ``zero_inferred`` (no row, but other catch rows exist for that year) or ``unknown``
+        (no catch rows at all for that year), and the ``*_filled`` columns are 0 only for
+        ``zero_inferred``. Nothing is written to ``observations``; this is a view.
+        """
+        self.db.executescript("""
+DROP VIEW IF EXISTS nwfsc_dungeness_per_tow;
+CREATE VIEW nwfsc_dungeness_per_tow AS
+WITH tows AS (
+    SELECT station_id AS trawl_id, MIN(timestamp_utc) AS tow_date, MIN(latitude) AS latitude,
+           MIN(longitude) AS longitude, MIN(depth_m) AS depth_m, MIN(quality_flag) AS performance
+    FROM observations WHERE source_id = 'nwfsc_trawl' AND dataset = 'haul' GROUP BY station_id),
+catch AS (
+    SELECT station_id AS trawl_id,
+           MAX(CASE WHEN variable = 'dungeness_crab_count' THEN value END) AS crab_count,
+           MAX(CASE WHEN variable = 'dungeness_crab_weight' THEN value END) AS crab_weight_kg,
+           MAX(CASE WHEN variable = 'dungeness_crab_cpue' THEN value END) AS crab_cpue_kg_per_ha
+    FROM observations WHERE source_id = 'nwfsc_trawl' AND dataset = 'catch' GROUP BY station_id),
+catch_years AS (
+    SELECT DISTINCT substr(timestamp_utc, 1, 4) AS yr
+    FROM observations WHERE source_id = 'nwfsc_trawl' AND dataset = 'catch')
+SELECT t.trawl_id, t.tow_date, t.latitude, t.longitude, t.depth_m, t.performance,
+       CASE WHEN c.trawl_id IS NOT NULL THEN 'caught'
+            WHEN y.yr IS NOT NULL THEN 'zero_inferred' ELSE 'unknown' END AS catch_status,
+       c.crab_count, c.crab_weight_kg, c.crab_cpue_kg_per_ha,
+       CASE WHEN c.trawl_id IS NOT NULL THEN c.crab_count WHEN y.yr IS NOT NULL THEN 0 END AS crab_count_filled,
+       CASE WHEN c.trawl_id IS NOT NULL THEN c.crab_weight_kg WHEN y.yr IS NOT NULL THEN 0 END AS crab_weight_kg_filled,
+       CASE WHEN c.trawl_id IS NOT NULL THEN c.crab_cpue_kg_per_ha WHEN y.yr IS NOT NULL THEN 0 END AS crab_cpue_kg_per_ha_filled
+FROM tows t
+LEFT JOIN catch c ON c.trawl_id = t.trawl_id
+LEFT JOIN catch_years y ON y.yr = substr(t.tow_date, 1, 4);
+""")
 
     def _create_screen_view(self) -> None:
         """(Re)build ``observations_screened``: every observation plus ``screen_flag``.
