@@ -4,6 +4,8 @@
     python -m estuary_intelligence.ingest backfill --source usgs_waterdata --start 2024-01-01 --end 2024-12-31
     python -m estuary_intelligence.ingest update --source all
     python -m estuary_intelligence.ingest export --source ndbc --output outputs/ndbc.csv
+    python -m estuary_intelligence.ingest bathymetry-catalog
+    python -m estuary_intelligence.ingest fetch-asset usace_ehydro:CL_07_PIL_20240917_CS
 
 Raw responses go to ``data/raw`` and the standardized store to
 ``data/processed/cei.sqlite`` (both git-ignored). Re-running any command is
@@ -44,6 +46,12 @@ def main(argv: list[str] | None = None) -> int:
     e = sub.add_parser("export", help="write stored observations to CSV")
     e.add_argument("--source", choices=sorted(REGISTRY), required=True)
     e.add_argument("--output", type=Path, required=True)
+    c = sub.add_parser("bathymetry-catalog", help="refresh the eHydro survey and CUDEM tile catalog")
+    c.add_argument("--bbox", type=lambda t: tuple(float(v) for v in t.split(",")),
+                   default=None, help="minlon,minlat,maxlon,maxlat for eHydro (default: estuary box)")
+    f = sub.add_parser("fetch-asset", help="download one catalogued bathymetry file (streamed, sha256)")
+    f.add_argument("asset_id")
+    f.add_argument("--dest", type=Path, default=None, help="default: <data-dir>/raw/bathymetry")
     args = p.parse_args(argv)
 
     if args.command == "sources":
@@ -55,6 +63,8 @@ def main(argv: list[str] | None = None) -> int:
     try:
         if args.command == "export":
             return _export(store, args.source, args.output)
+        if args.command in ("bathymetry-catalog", "fetch-asset"):
+            return _bathymetry(store, args)
         failures = 0
         for sid in _ids(args.source):
             source = get_source(sid)
@@ -95,3 +105,24 @@ def _export(store: Store, source_id: str, output: Path) -> int:
             n += 1
     print(f"wrote {n} rows to {output}")
     return 0
+
+
+def _bathymetry(store: Store, args) -> int:
+    from . import bathymetry_catalog as bc
+    if args.command == "fetch-asset":
+        path, sha, n = bc.fetch_asset(store, args.asset_id,
+                                      args.dest or args.data_dir / "raw" / "bathymetry")
+        print(json.dumps({"path": str(path), "sha256": sha, "bytes": n}))
+        return 0
+    failures = 0
+    for provider, refresh in (("usace_ehydro", lambda f: bc.refresh_ehydro(store, f, args.bbox or bc.ESTUARY_BBOX)),
+                              ("ncei_cudem", lambda f: bc.refresh_cudem(store, f))):
+        fetcher = Fetcher(RawArchive(args.data_dir / "raw", f"{bc.SOURCE_ID}/{provider}"), min_interval=1.0)
+        try:
+            report = refresh(fetcher)
+        except Exception as exc:
+            print(f"[fail] {provider}: {type(exc).__name__}: {exc}", file=sys.stderr)
+            failures += 1
+            continue
+        print(json.dumps({k: v for k, v in asdict(report).items()}))
+    return 1 if failures else 0
