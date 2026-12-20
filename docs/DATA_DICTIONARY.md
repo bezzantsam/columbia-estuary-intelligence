@@ -1,8 +1,10 @@
 # Data dictionary — `estuary_intelligence.ingest`
 
-Schema version `1.0` (`core.SCHEMA_VERSION`). This file describes only what the code in
+Schema version `1.2` (`core.SCHEMA_VERSION`). This file describes only what the code in
 `src/estuary_intelligence/ingest/` does. Registered sources: `noaa_coops`, `usgs_waterdata`,
-`ndbc`, `ncei_ghcnd`, `erddap_oisst`, `wdfw_creel`, `cmop_saturn`, `nwfsc_trawl`, `odfw_buoy10`, `wdfw_ocean_creel`.
+`ndbc`, `ncei_ghcnd`, `erddap_oisst`, `wdfw_creel`, `cmop_saturn`, `nwfsc_trawl`, `odfw_buoy10`, `wdfw_ocean_creel`,
+`odfw_lcr_summary`.
+`ndbc`, `ncei_ghcnd`, `erddap_oisst`, `wdfw_creel`, `cmop_saturn`, `nwfsc_trawl`, `odfw_buoy10`, `wdfw_ocean_creel`, `wdfw_crc`.
 
 ## 1. Storage layout
 
@@ -23,7 +25,10 @@ data/raw/<source_id>/<dataset>/<YYYY-MM-DD>/<sha256>.meta.json
   `.pdf` if Content-Type contains `pdf` or the URL ends `.pdf`; then `.json`,
   `.csv`, `.html`, `.xml` by Content-Type (checked in that order); else `.txt`. The WDFW
   creel page is archived as `.html`; ODFW Buoy 10 PDFs as `.pdf` and the ODFW index page
-  (fetched in `plan()` to discover PDF links) under `odfw_buoy10/index_page/` (not in `raw_files`).
+  (fetched in `plan()` to discover PDF links) under `odfw_buoy10/index_page/` (not in `raw_files`);
+  `odfw_lcr_summary` likewise (PDFs `.pdf`, index page under `odfw_lcr_summary/index_page/`).
+  Likewise the WDFW Sport Catch Report PDF is archived as `.pdf` under `wdfw_crc/sport_catch_report_pdf/`
+  and its publication page (fetched in `plan()`) under `wdfw_crc/publication_page/` (not in `raw_files`).
 - Written for every response with HTTP 200 or an allowed status (NDBC and CMOP 404s are archived too).
   Files stay on disk even if the run later fails and the database rolls back.
 - The ERDDAP `info/<dataset>/index.csv` lookup is archived under `erddap_oisst/info/` but
@@ -53,7 +58,8 @@ data/raw/<source_id>/<dataset>/<YYYY-MM-DD>/<sha256>.meta.json
 | `dataset` | TEXT | NOT NULL | provider product/collection (see §4) |
 | `station_id` | TEXT | NOT NULL | provider station id, or OISST cell id |
 | `timestamp_utc` | TEXT | NOT NULL | `YYYY-MM-DDTHH:MM:SSZ`; interpret with `time_basis` |
-| `time_basis` | TEXT | NOT NULL | `instant_utc` / `utc_day` / `local_standard_day` / `local_day` / `local_stat_week` (§2.1) |
+| `time_basis` | TEXT | NOT NULL | `instant_utc` / `utc_day` / `local_standard_day` / `local_day` / `local_stat_week` / `local_period` / `local_season` (§2.1) |
+| `time_basis` | TEXT | NOT NULL | `instant_utc` / `utc_day` / `local_standard_day` / `local_day` / `local_stat_week` / `local_period` / `local_stat_month` / `local_month` (§2.1) |
 | `variable` | TEXT | NOT NULL | canonical variable name (§3) |
 | `aggregation` | TEXT | NOT NULL | e.g. `instantaneous`, `daily_mean` (§3) |
 | `value` | REAL | yes | value in canonical `unit`; NULL = provider missing/blank |
@@ -113,7 +119,7 @@ Index `obs_var_time (variable, timestamp_utc)`.
 | `status` | TEXT | NOT NULL | `running`, `succeeded`, `failed` |
 | `requests`, `observations` | INTEGER | default 0 | counts |
 | `error` | TEXT | yes | `ExceptionType: message` on failure |
-| `schema_version` | TEXT | NOT NULL | `1.0` |
+| `schema_version` | TEXT | NOT NULL | code's `SCHEMA_VERSION` when the run started (now `1.2`) |
 
 **`bathymetry_assets`** — catalog of bathymetry files (metadata only), written by
 `bathymetry-catalog` (`ingest/bathymetry_catalog.py`). PK `asset_id`; `INSERT OR REPLACE` on each
@@ -133,20 +139,44 @@ pages to `raw_files`.
 | `minlon`, `minlat`, `maxlon`, `maxlat` | REAL | yes | extent, decimal degrees. eHydro: from outline served in EPSG:4326, generalised ≤0.0001° (~10 m). CUDEM: NAD83 from the VRT (incl. half-pixel edge); NULL if the tile is not in the VRT — never derived from the name |
 | `download_url` | TEXT | NOT NULL | survey ZIP or GeoTIFF |
 | `bytes` | INTEGER | yes | CUDEM: S3 object size; eHydro: NULL (not published) |
-| `horizontal_datum`, `vertical_datum` | TEXT | yes | as stated by provider: eHydro `sourceprojection` (CRS of the files in the ZIP), vertical NULL; CUDEM `NAD83`, `NAVD88 height` (metres) |
+| `horizontal_datum` | TEXT | yes | as stated by provider: eHydro `sourceprojection` from the index (CRS of the files in the ZIP; not changed by `fetch-asset`); CUDEM `NAD83` |
+| `vertical_datum` | TEXT | yes | as written by the provider. CUDEM: `NAVD88 height` (metres) from the VRT. eHydro: NULL until the survey ZIP is fetched with `fetch-asset`, then the text the survey's metadata XML states (e.g. `SD (Columbia River Datum: CRD)` for the two Nov 2026 CENWP surveys checked); stays NULL if the XML does not state one |
+| `vertical_units` | TEXT | yes | eHydro only, read with the datum (e.g. `usSurveyFoot`); NULL otherwise. Added in schema 1.2 |
 | `outline_json` | TEXT | yes | eHydro Esri polygon rings `[[[lon,lat],…],…]` (generalised); NULL for tiles |
 | `source_record_json` | TEXT | yes | provider record verbatim (eHydro attributes; CUDEM S3 entry + VRT bounds) |
 | `raw_sha256` | TEXT | yes | raw page the row came from (CUDEM: index page) |
 | `retrieved_at_utc` | TEXT | NOT NULL | when that page was fetched |
+| `datum_metadata_json` | TEXT | yes | eHydro only, set by `fetch-asset` (schema 1.2): `rule`, `member` (ZIP member read), `selected_by` (`job_named_root_xml` / `sole_root_xml`), `member_bytes`, `member_sha256`, `zip_sha256`, `read_at_utc`, and `extracted` (below) or `error` (why no datum was read). Once set, catalog refreshes keep `vertical_datum`, `vertical_units` and this column |
+
+eHydro datum read (`bathymetry_catalog.parse_ehydro_metadata`, run by `fetch-asset` after the
+download is complete and size-checked). The XML read is the root-level ZIP member named
+`<surveyjobidpk>.XML` (case-insensitive), else the only root-level `*.xml`, else none; files in
+sub-folders (such as `<job>_tin/metadata.xml`, ArcGIS geoprocessing history) are never used.
+The surveys are FGDC-STD-001-1998 records. Vertical datum and units come from FGDC
+`spref/vertdef/depthsys` (`depthdn`/`depthdu`), else `altsys` (`altdatum`/`altunits`), else the
+eHydro attribute domains `elevationDatum`/`elevationUOM` when each holds exactly one value; the
+two CENWP surveys checked have no `vertdef` and use the attribute domains. `extracted` also keeps,
+verbatim and NULL when absent: `vertical_datum_note` (the abstract's "Vertical Datum:" passage;
+for CENWP it gives the CRD offset above NAVD 88 at named river miles), `horizontal_datum`
+(`horizdn`), `ellipsoid`, `grid_system`, `grid_zone`, `map_projection`, `planar_units`,
+`publication_date`, `time_period_date`, `survey_date_stamp`, `metadata_date`,
+`metadata_standard(_version)`, `title`, and `attribute_ranges` (each range-domain attribute's
+definition, min, max, unit). Cautions from the captured XML: `time_period_date` is `20140515`
+in both 2026 surveys (template text; use `survey_date`); `Z_depth`, `Z_use` and
+`surveyPointElev` all hold positive values (20.28–73.26 and 20.60–95.87 US survey ft), i.e.
+depths below CRD, positive down, even for the field named "Elev". No conversion to NAVD88 or
+MLLW is done: the offset varies by river mile and is only stated in the note.
 
 Point lookup: `bathymetry_catalog.assets_covering(store, lat, lon, kind=None, exact=True)` —
 bbox filter, then point-in-polygon on survey outlines; newest first. Download one file:
 `python -m estuary_intelligence.ingest fetch-asset <asset_id> [--dest DIR]` (streamed, SHA-256
-and size checked, `.meta.json` beside it; default `data/raw/bathymetry/`; nothing extracted).
+and size checked, `.meta.json` beside it; default `data/raw/bathymetry/`; nothing extracted to
+disk; for eHydro ZIPs the datum is read as above and also written to `.meta.json`).
 
 ### 1.2b Schema version and derived views
 
-- `schema_info` (key, value) holds `schema_version` (now **1.1**). Opening a store runs each
+- `schema_info` (key, value) holds `schema_version` (now **1.2**; 1.1 → 1.2 adds
+  `bathymetry_assets.vertical_units` and `.datum_metadata_json`, via a guarded `ALTER TABLE`). Opening a store runs each
   `MIGRATIONS` step from the stored version up to the code's version; a store made before
   versioning existed is treated as 1.0. A store whose version is newer than the code is refused,
   so older code never writes to it. Bump `SCHEMA_VERSION` with a `MIGRATIONS` entry whenever a
@@ -167,12 +197,13 @@ and size checked, `.meta.json` beside it; default `data/raw/bathymetry/`; nothin
 - Observations are written with `INSERT OR REPLACE`: for the same key, the **latest ingest wins**
   and the whole row (value, flags, `raw_sha256`, `run_id`) is replaced. A later NULL replaces an
   earlier value. Rows the provider no longer returns are never deleted.
-- Each date chunk (`max_chunk_days`: CO-OPS 30, USGS 30, CMOP 31, OISST 92, NDBC/NCEI/WDFW creel/NWFSC/ODFW 366, WDFW ocean 7320 — both of its pages hold every season)
+- Each date chunk (`max_chunk_days`: CO-OPS 30, USGS 30, CMOP 31, OISST 92, NDBC/NCEI/WDFW creel/NWFSC/ODFW (both) 366, WDFW ocean 7320 — both of its pages hold every season)
   commits on success; a failure rolls back the current
   chunk only. Re-running the same command is safe and resumes an interrupted backfill.
 - **Provisional → approved:** `update` re-reads from (newest stored date for the source −
   `update_overlap_days`) to today (UTC): CO-OPS 3 d, USGS 7 d, NDBC 2 d, NCEI 10 d, OISST 14 d,
-  WDFW creel 14 d, WDFW ocean 28 d, CMOP 3 d, ODFW 21 d, NWFSC 366 d (survey years are published after the season).
+  WDFW creel 14 d, WDFW ocean 28 d, CMOP 3 d, ODFW Buoy 10 21 d, NWFSC 366 d (survey years are published after the season),
+  ODFW LCR summary 366 d (one PDF per finished year; `plan` selects PDFs by calendar year, so an update re-reads the latest linked year).
   Revisions older than the overlap are picked up only by re-running `backfill` over that window.
   The newest date is taken across all stations/datasets of the source.
 - **NDBC realtime vs archive:** realtime2, annual and monthly files are all stored under
@@ -196,6 +227,12 @@ and size checked, `.meta.json` beside it; default `data/raw/bathymetry/`; nothin
 | `local_standard_day` | **a date label**, written as `<date>T00:00:00Z`; the value covers the station's local standard-time day, not the UTC day starting then | USGS `daily` (agency daily statistics), NCEI GHCN-Daily |
 | `local_day` | **a date label** as above, but the day is a local civil calendar day (America/Los_Angeles, daylight time observed) | WDFW creel sample date; NWFSC trawl haul date (API `datetime_utc_iso` is date-only; tow clock times `sampling_start/end_hhmmss` have no stated zone and go in `qualifier`) |
 | `local_stat_week` | **a date label**: first local calendar date of a WDFW statistical week (Mon–Sun) or of the open days of it; the period's first/last dates are in `qualifier` as `stat_week=NN; period=YYYY-MM-DD/YYYY-MM-DD` | WDFW ocean quota report |
+| `local_period` | **a date label**: first local calendar day of a printed period (a month, part-month or listed days, e.g. "May 2,3,9 & 16-31"); the value is a total over that period. First/last printed day in `qualifier` as `period=YYYY-MM-DD/YYYY-MM-DD`; the span may include closed days | ODFW LCR summary mainstem rows |
+| `local_season` | **a year label** `YYYY-01-01T00:00:00Z`: the value is a season total for that year's fishery, not a Jan 1 value. Season dates are in `qualifier` (`season_printed=…`) only where the PDF prints them on the row | ODFW LCR summary Buoy 10 rows |
+| `local_stat_week` | **a date label**: first local calendar date of a WDFW statistical week (Mon–Sun) or of the open days of it; the period's first/last dates are in `qualifier` as `stat_week=NN; period=YYYY-MM-DD/YYYY-MM-DD` (`wdfw_crc`: the report prints no week number, so `period=…; week_ending=YYYY-MM-DD`) | WDFW ocean quota report; `wdfw_crc` Area 1 weekly tables ("Week Ending" a Sunday) |
+| `local_period` | **a date label**: first local calendar date of a multi-day period the agency printed as one row that is not a single statistical week or month (e.g. "Sep 28-Oct 31"); `period=YYYY-MM-DD/YYYY-MM-DD` in `qualifier` | `wdfw_crc` Buoy 10 weekly table's last row |
+| `local_stat_month` | **a date label**: the 1st of the month whose name the agency printed, but the value covers the WDFW **statistical** month — whole Mon–Sun statistical weeks approximating that calendar month; the exact boundaries are not printed, so do not treat it as the calendar month | `wdfw_crc` freshwater salmon by month (Table 23 in 2020) |
+| `local_month` | **a date label**: the 1st of the local calendar month the value covers | `wdfw_crc` sturgeon and steelhead by month (report Methods: calendar months) |
 
 CMOP SATURN uses `instant_utc` (ERDDAP `time`, UTC). Do not join `local_standard_day` / `local_day` rows to instants by timestamp arithmetic; compare dates.
 
@@ -210,7 +247,9 @@ CMOP SATURN uses `instant_utc` (ERDDAP `time`, UTC). Do not join `local_standard
 | erddap_oisst | grid cell centre from the CSV |
 | wdfw_creel | none — page gives no coordinates; lat/lon NULL |
 | odfw_buoy10 | none — PDFs give no coordinates; lat/lon NULL |
+| odfw_lcr_summary | none — fishery areas, not points; lat/lon NULL |
 | wdfw_ocean_creel | none — a management area, not a point; lat/lon NULL |
+| wdfw_crc | none — WDFW catch areas / river sections, not points; lat/lon NULL |
 | cmop_saturn | ERDDAP `latitude`/`longitude` per row (nominal station position); `stations` uses the first row's position, else the constants in `cmop_saturn.py` |
 | nwfsc_trawl | haul `latitude_dd`/`longitude_dd`; catch rows take the position of their haul (joined on `trawl_id`) |
 
@@ -233,7 +272,7 @@ provider's text. Unknown unit combinations raise an error (no mixed units are st
 | bottom_temperature | degC | bottom_salinity | PSU |
 | bottom_dissolved_oxygen | mg/L | dungeness_crab_count | count |
 | dungeness_crab_weight | kg | dungeness_crab_cpue | kg/ha |
-| est_* and sampled_*/reported_* (ODFW Buoy 10, §3) | count | | |
+| est_* and sampled_*/reported_* (ODFW Buoy 10 and LCR summary, §3) | count | days_open_chinook | d |
 | boats_sampled, anglers_sampled, chinook_kept, coho_kept | count | anglers, chinook_landed, coho_landed, pink_landed, chinook_landed_cumulative, coho_landed_cumulative | count |
 
 Conversions applied: `ft^3/s`/`ft3/s` → m3/s × 0.028316846592 (exact, from 1 ft = 0.3048 m);
@@ -262,7 +301,9 @@ NULL on every row is dropped, because it means the buoy has no such sensor (e.g.
 | erddap_oisst | NULL (none provided) | NULL |
 | wdfw_creel | see below | the row's Comments / Retention-allowed text; for `asterisk_footnote` the year's `*` footnote is appended (`; `) |
 | nwfsc_trawl | haul `performance` (`Satisfactory` / `Unsatisfactory`); nothing filtered | `sampling_start_hhmmss=…;sampling_end_hhmmss=…;station_invalid=…` |
+| odfw_lcr_summary | `closed` (cell "Closed" → NULL); `not_reported` (cell "-" → NULL); `blank` (no Days-for-Chinook cell → NULL); `preliminary` (row labelled "(Prelim)": Washington Buoy 10 2014; a `closed`/`not_reported` cell keeps that flag); NULL otherwise. Never 0 for Closed/- | `<year> <layout>; row=<row label as printed>` (Buoy 10, plus `; season_printed=…` when printed); mainstem `<year> <layout>; period=first/last; row=…` |
 | odfw_buoy10 | `blank` (day row printed with no numbers → NULL); `zero_effort` (boats and anglers/trips both 0: effort zeros kept, catch columns NULL with original "0" — no effort is not zero catch); NULL otherwise | `<year> <layout>` (`catch_summary` or `sample_summary`) |
+| wdfw_crc | `blank` → value NULL, `original_value` "" for every printed cell left blank (including species blank all season and weeks printed with no numbers); never 0. NULL otherwise | `report=YYYY; table=N` plus `period=…; week_ending=…` (weekly), `period=…` (`local_period` row), `stat_month=Mon; license_year=YYYY-YYYY; crc=NNN` (salmon monthly), `license_year=…` (sturgeon), `license_year=…; crc=NNN` (steelhead) |
 | wdfw_ocean_creel | NULL for a plain count; `missing` (blank), `not_reported` (`-`/`—`), `fishery_closed` ("closed") → value NULL, never 0; `zero_effort` on weekly rows whose counts are all literal 0 (0 kept) | `stat_week=NN; period=start/end`; cumulative rows also get the area section's `*` footnotes (e.g. non-retention mortality assessed to the guideline) |
 | cmop_saturn | `<var>_qc` byte, raw text (NULL if blank): 0 no_qc_performed, 1 good_data, 2 probably_good_data, 3 value_changed, 4 bad_data_that_are_potentially_useful, 5 bad_data, 6 not_used, 7 not_used, 8 interpolated_value, 9 missing_value. Nothing is filtered on it | NULL |
 
@@ -328,6 +369,37 @@ ODFW per-angler rate columns are derived (retained ÷ trips/anglers) and not sto
 sums exactly to them (estimated boats: within 0.5 per day) and raises otherwise. The season-only
 "Clatsop Spit" shore line and "Combined Grand Total" have no daily rows and are only reported in
 the run note; the PDF itself is archived.
+
+`odfw_lcr_summary` (season / period totals; aggregation `season_total` for Buoy 10 rows,
+`period_total` for mainstem rows). The PDFs never say "estimate", but every figure is a
+fishery-wide total (Oregon Buoy 10 2022: 60,041 angler trips; ODFW's 2023 Buoy 10 summary prints
+56,648 "Est. Angler Trips"), so the `est_` names are used; names shared with `odfw_buoy10` mean the
+same quantity at a coarser resolution:
+
+| variable | unit | aggregations | sources | notes |
+|---|---|---|---|---|
+| est_angler_trips | count | season_total, period_total | odfw_lcr_summary (all years) | "Salmonid Anglers" (2011 labels the figure "salmonid angler trips") |
+| est_adult_chinook_retained, est_adult_chinook_released | count | season_total, period_total | odfw_lcr_summary | "Adult Chin. Kept / Rel'd". Not the same as `est_chinook_*` (odfw_buoy10, Chinook not split by age) |
+| est_jack_chinook_retained | count | season_total, period_total | odfw_lcr_summary | "Jack Chin. Kept"; Buoy 10 rows are 0 or Closed every year |
+| est_jack_chinook_released | count | season_total, period_total | odfw_lcr_summary (2016–2022) | "Jack Chin. Rel." |
+| est_steelhead_retained, est_steelhead_released | count | season_total, period_total | odfw_lcr_summary | "Sthd Kept / Rel'd" (2017: "Total Sthd") |
+| est_steelhead_{unclipped,clipped,unknown_origin}_released | count | season_total, period_total | odfw_lcr_summary (2017 only) | released steelhead by clip status; checked to add up to est_steelhead_released |
+| est_sockeye_retained, est_sockeye_released | count | season_total, period_total | odfw_lcr_summary | |
+| est_adult_coho_retained, est_adult_coho_released | count | season_total, period_total | odfw_lcr_summary (all years but 2011) | "Adult Coho Kept / Rel." (2008/2009/2012 print "Adult"/"Ad." above the coho columns) |
+| est_coho_retained, est_coho_released | count | season_total, period_total | odfw_lcr_summary (2011) | 2011 header says only "Coho Kept / Rel." (not split by age), as in odfw_buoy10 |
+| est_jack_coho_retained | count | season_total, period_total | odfw_lcr_summary (2010, 2013–2022) | "Coho Jx. Kept" / "Jack Coho Kept". 2012's "Coho Jacks" column does not say kept or released and is not stored |
+| est_jack_coho_released | count | season_total, period_total | odfw_lcr_summary (2016–2022) | |
+| days_open_chinook | d | season_total, period_total | odfw_lcr_summary (2014–2016, 2018–2022) | "# Days (open) for Chinook" as printed; NULL (`blank`) where the cell is empty. Not checked on Buoy 10 rows (ODFW's Buoy 10 total sometimes adds the states' days, sometimes not) |
+
+Not stored: the derived CPUE columns (2021–2022), group totals (spring/summer/fall), cross
+totals, and the Buoy 10 Total when the Oregon and Washington rows are printed. All are used to
+check the parse (§4 notes). Plausible ranges (screened view): `est_angler_trips` 0–1,000,000, the
+other LCR catch variables (and the shared `est_steelhead_*`, `est_coho_*`) 0–500,000,
+`days_open_chinook` 0–366; these also screen the matching `odfw_buoy10` rows.
+| est_{chinook,coho,pink,sockeye,chum}_retained, est_salmon_retained, est_angler_trips | count | stat_week_estimate / period_estimate | wdfw_crc (Area 1 ocean and Buoy 10 weekly tables) | WDFW harvest (kept-fish) **estimates** from creel surveys, by species; `est_salmon_retained` is the printed "Total Salmon" (salmon only, no steelhead — unlike ODFW's `est_total_retained`). Salmon-per-trip is derived and only checked |
+| est_{chinook,coho,pink,sockeye,chum}_retained, est_jack_chinook_retained, est_jack_coho_retained | count | stat_month_estimate | wdfw_crc (freshwater salmon by month, CRC 519 Buoy 10 and 521 Columbia below Bonneville) | WDFW harvest estimates per statistical month (creel-based for the Columbia below Bonneville per the report). Jacks are separate rows; adult Chinook/Coho exclude jacks. Block and row totals are checked, not stored |
+| est_white_sturgeon_retained, est_green_sturgeon_retained | count | calendar_month_estimate | wdfw_crc (sturgeon by area and month) | WDFW sport sturgeon harvest estimates (creel-based for the lower Columbia up to McNary Dam, catch record cards elsewhere). Green retention is prohibited; no Green rows in 2020 |
+| est_summer_steelhead_retained, est_winter_steelhead_retained | count | calendar_month_estimate | wdfw_crc (steelhead by area and month, Columbia R. Mainstem sections) | WDFW steelhead harvest estimates from catch record cards, by run as printed ("S" May–Oct, "W" Nov–Apr; above Bonneville all "S") |
 | anglers | count | stat_week_total | wdfw_ocean_creel | "Number of anglers" in the week; WDFW's catch-per-angler-trip column divides by it, so it counts angler trips |
 | chinook_landed, coho_landed, pink_landed | count | stat_week_total | wdfw_ocean_creel | "Number of Chinook/coho", "Pink Catch" — landed catch WDFW tallies against quotas. The page does not say sampled vs expanded estimate; treat as WDFW's in-season quota figures. Pink absent 2016–2018 |
 | chinook_landed_cumulative, coho_landed_cumulative | count | season_cumulative | wdfw_ocean_creel | season total through the period's end, as WDFW printed it (may include non-retention mortality — see qualifier) |
@@ -359,7 +431,22 @@ unmapped ids are stored as the raw id text.
 | wdfw_creel | buoy10_creel | `buoy10` | Buoy 10 salmon fishery, WDFW creel (single page, 2014–current, https://wdfw.wa.gov/fishing/reports/creel/buoy10) | boats_sampled, anglers_sampled, chinook_kept, coho_kept | daily in season (Aug–Oct) |
 | wdfw_creel | buoy10_creel | `buoy10_private`, `buoy10_charter`, `buoy10_jetty` | same, days split by stratum (from comment); strata not summed | same | same |
 | odfw_buoy10 | buoy10_summary | `buoy10_odfw` | Buoy 10 salmon fishery, ODFW Oregon summary (one PDF per season, linked from the ODFW Columbia sport-fishery page) | est_* (2023, 2025, 2026) or sampled_*/reported_* (2024) | daily in season (~Jul 31–Nov 2) |
+| odfw_lcr_summary | lcr_season_summary | `buoy10_oregon`, `buoy10_washington` | Buoy 10 fishery by state, from the ODFW lower Columbia season summary (one single-page PDF per year, 2008–2009 and 2013–2022) | est_*, days_open_chinook | one season total per year |
+| odfw_lcr_summary | lcr_season_summary | `buoy10_both_states` | Buoy 10 fishery, both states (2010–2012: only a combined row is printed) | est_* | one season total per year |
+| odfw_lcr_summary | lcr_season_summary | `lcr_mainstem` | Lower Columbia mainstem below Bonneville Dam, both states (area per row in `qualifier`; Feb rows 2014+ cover Buoy 10 to I-5) | est_*, days_open_chinook | monthly / part-month periods, Feb–Oct |
 | wdfw_ocean_creel | ocean_salmon_quota_report | `ocean_ma1_columbia` | Columbia River Area incl. Oregon (Leadbetter Pt WA – Cape Falcon OR), from https://wdfw.wa.gov/fishing/reports/creel/ocean (current season) and its linked `/archives` page (2016–previous season) | anglers, chinook/coho/pink_landed, *_cumulative | weekly in season (late Jun–Sep) |
+
+`wdfw_crc` (WDFW Washington State Sport Catch Report PDF, discovered from https://wdfw.wa.gov/publications/02326 — the 2020 report, license year Apr 2020–Mar 2021; other years' publication pages not yet verified). No coordinates. Station ids are WDFW catch areas, shared across species where the area is the same:
+
+| station_id | name | datasets |
+|---|---|---|
+| marine_area_1_ocean | WDFW Marine Area 1 (Ilwaco): ocean west of the Buoy 10 line, north to Leadbetter Point | salmon_area1_weekly |
+| columbia_r_01_buoy10 | Buoy 10 line to Rocky Pt.–Tongue Pt. line (salmon CRC 519, "Area 1A"; steelhead section Columbia R 01, CRC 519) | salmon_area1_weekly, freshwater_salmon_monthly, steelhead_monthly |
+| columbia_below_bonneville | "Columbia - below Bonneville" as printed (salmon CRC 521; Buoy 10 reported separately) | freshwater_salmon_monthly |
+| columbia_r_02 … columbia_r_16 | "Columbia R NN: …" sections as printed (02 Tongue Pt./Rocky Pt.–Longview Br., 03 Longview–I-5 Br., 04 I-5 Br.–Bonneville Dam, …). Note steelhead CRC 521 is section 02, not the salmon CRC 521 area | sturgeon_monthly, steelhead_monthly |
+| cowlitz_r_below_mayfield_dam | Cowlitz R. below Mayfield Dam (sturgeon row) | sturgeon_monthly |
+
+Cadence: weekly in season (Area 1 ocean late Jun–Jul, Buoy 10 Aug–Oct) and monthly over the April–March license year; one report a year, published ~2 years later (2020 report: July 2022).
 
 `cmop_saturn` (ERDDAP `https://critfcweb.ohsu.edu/erddap`); dataset = ERDDAP id `<station>_<depth cm>_<sensor>_<CT|Oxygen>`. CT → water_temperature, salinity; Oxygen → dissolved_oxygen, dissolved_oxygen_saturation. Cadence as delivered (CT ~2 min, some 15 s; oxygen ~5–30 min); windows before the listed start are skipped.
 
@@ -376,6 +463,19 @@ unmapped ids are stored as the raw id text.
 bottom_salinity, bottom_dissolved_oxygen) and `catch` (dungeness_crab_count/_weight/_cpue). Only
 project "Groundfish Slope and Shelf Combination Survey" (WCGBTS) hauls inside `nwfsc_trawl.BOX`
 (lat 45.8–46.8, lon −125.0 to −123.8) are kept. Cadence: ~35–42 tows a year in the box, May–Oct.
+
+`odfw_lcr_summary` checks and gaps. Each PDF's header block must match one of nine known
+layouts exactly. Mainstem rows must add up exactly to their printed spring/summer/fall totals
+(days open too); Oregon + Washington Buoy 10 must equal the printed Buoy 10 Total; every other
+printed total row must equal a sum of the printed group totals and the Buoy 10 total (two printed
+errata are listed in `KNOWN_TOTAL_ERRATA`: the 2021 and 2022 grand totals leave out the mainstem
+fall steelhead kept). A mainstem group is not stored, with the reason in the run note, when a row
+has the wrong number of cells or its periods do not advance: 2009 fall ("Aug" printed twice) and
+2013 summer (a blank cell whose column cannot be told from the text layer). Rows per year over all
+15 PDFs (2026-12-20 capture): 2008 120, 2009 90, 2010 121, 2011 120, 2012 130, 2013 121, 2014 144,
+2015 144, 2016 168, 2017 208, 2018 196, 2019 168, 2020 168, 2021 168, 2022 168.
+`plan` requests every linked PDF whose calendar year overlaps the window; Buoy 10 season rows are
+written by any window that overlaps their year, mainstem rows only when their period start is inside it.
 
 Cadences other than requested intervals are as delivered by the provider; the code does not
 resample. USGS `name` is NULL in `stations` (names above are from module docstrings).

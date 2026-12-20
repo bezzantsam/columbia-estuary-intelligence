@@ -27,7 +27,7 @@ import uuid
 
 import requests
 
-SCHEMA_VERSION = "1.1"   # bump with a MIGRATIONS entry; see Store._migrate
+SCHEMA_VERSION = "1.2"   # bump with a MIGRATIONS entry; see Store._migrate
 USER_AGENT = "ColumbiaEstuaryIntelligence-ingest/0.1 (research data pipeline)"
 
 # Time basis vocabulary (see docs/DATA_DICTIONARY.md).
@@ -36,6 +36,10 @@ UTC_DAY = "utc_day"              # a statistic over the UTC day starting at time
 LOCAL_STANDARD_DAY = "local_standard_day"  # agency daily value over a local standard-time day
 LOCAL_DAY = "local_day"          # agency daily value over a local civil (daylight-time-observing) calendar day
 LOCAL_STAT_WEEK = "local_stat_week"  # agency total over a statistical week (or its open days) of local calendar days starting at timestamp_utc's date; period in qualifier
+LOCAL_PERIOD = "local_period"  # agency total over a printed multi-day period (month, part-month or a non-standard week; may include closed days) of local calendar days starting at timestamp_utc's date; period in qualifier
+LOCAL_SEASON = "local_season"  # agency season total; timestamp_utc is Jan 1 of the season year, a year label only; printed season dates (if any) in qualifier
+LOCAL_STAT_MONTH = "local_stat_month"  # agency total over the WDFW statistical month (whole Mon-Sun stat weeks) named by timestamp_utc's year-month; exact boundaries not printed
+LOCAL_MONTH = "local_month"      # agency total over the local calendar month starting at timestamp_utc's date
 
 
 @dataclass(frozen=True)
@@ -351,10 +355,37 @@ CREATE TABLE IF NOT EXISTS ingest_runs (
 """
 
 
-# from_version -> (to_version, SQL to run). Views are rebuilt on every open, so a change that
-# only adds or edits a view needs an entry with empty SQL.
-MIGRATIONS: dict[str, tuple[str, str]] = {
+def add_missing_columns(db: sqlite3.Connection, table: str, columns: dict[str, str]) -> list[str]:
+    """``ALTER TABLE ... ADD COLUMN`` for each column the table lacks; no-op if the table is absent.
+
+    Used by migrations and by modules that create their own tables lazily, so an existing
+    store gains new columns without losing rows. Returns the names added.
+    """
+    if db.execute("SELECT 1 FROM sqlite_master WHERE type='table' AND name=?", (table,)).fetchone() is None:
+        return []
+    have = {row[1] for row in db.execute(f"PRAGMA table_info({table})")}
+    added = []
+    for name, decl in columns.items():
+        if name not in have:
+            db.execute(f"ALTER TABLE {table} ADD COLUMN {name} {decl}")
+            added.append(name)
+    return added
+
+
+# Columns added to ``bathymetry_assets`` in schema 1.2 (datum read from each eHydro survey ZIP).
+# The table itself is created lazily by ``bathymetry_catalog.ensure_table``.
+BATHYMETRY_COLUMNS_1_2 = {"vertical_units": "TEXT", "datum_metadata_json": "TEXT"}
+
+
+def _migrate_1_1_to_1_2(db: sqlite3.Connection) -> None:
+    add_missing_columns(db, "bathymetry_assets", BATHYMETRY_COLUMNS_1_2)
+
+
+# from_version -> (to_version, SQL script or callable(db)). Views are rebuilt on every open,
+# so a change that only adds or edits a view needs an entry with empty SQL.
+MIGRATIONS: dict[str, tuple[str, str | Callable[[sqlite3.Connection], None]]] = {
     "1.0": ("1.1", ""),   # 1.1 adds schema_info and the nwfsc_dungeness_per_tow view
+    "1.1": ("1.2", _migrate_1_1_to_1_2),   # 1.2 adds bathymetry_assets.vertical_units, .datum_metadata_json
 }
 
 
@@ -399,7 +430,9 @@ class Store:
             if current not in MIGRATIONS:
                 raise RuntimeError(f"no migration from schema {current} to {SCHEMA_VERSION}")
             target, sql = MIGRATIONS[current]
-            if sql:
+            if callable(sql):
+                sql(self.db)
+            elif sql:
                 self.db.executescript(sql)
             current = target
         self.db.execute("INSERT OR REPLACE INTO schema_info VALUES ('schema_version', ?)", (current,))

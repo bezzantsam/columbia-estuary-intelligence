@@ -71,6 +71,30 @@ CANONICAL_UNITS: dict[str, str] = {
     "pink_landed": "count",
     "chinook_landed_cumulative": "count",
     "coho_landed_cumulative": "count",
+    # ODFW lower Columbia season/period summaries (season or period totals, fishery-wide)
+    "est_adult_chinook_retained": "count",
+    "est_adult_chinook_released": "count",
+    "est_jack_chinook_retained": "count",
+    "est_jack_chinook_released": "count",
+    "est_steelhead_unclipped_released": "count",
+    "est_steelhead_clipped_released": "count",
+    "est_steelhead_unknown_origin_released": "count",
+    "est_sockeye_retained": "count",
+    "est_sockeye_released": "count",
+    "est_adult_coho_retained": "count",
+    "est_adult_coho_released": "count",
+    "est_jack_coho_retained": "count",
+    "est_jack_coho_released": "count",
+    "days_open_chinook": "d",
+    # WDFW Sport Catch Report (catch record card / creel harvest estimates); also uses
+    # est_chinook_retained, est_coho_retained, est_angler_trips above
+    "est_pink_retained": "count",
+    "est_chum_retained": "count",
+    "est_salmon_retained": "count",
+    "est_white_sturgeon_retained": "count",
+    "est_green_sturgeon_retained": "count",
+    "est_summer_steelhead_retained": "count",
+    "est_winter_steelhead_retained": "count",
 }
 
 FT3S_TO_M3S = 0.028316846592  # exact: 1 ft = 0.3048 m
@@ -91,7 +115,7 @@ _CONVERTERS = {
 _ALIASES = {"degC": "degC", "deg C": "degC", "C": "degC", "m": "m", "m/s": "m/s",
             "hPa": "hPa", "mb": "hPa", "s": "s", "sec": "s", "degT": "deg_true",
             "deg_true": "deg_true", "mm": "mm", "FNU": "FNU", "m3/s": "m3/s", "count": "count",
-            "PSU": "PSU", "mg/L": "mg/L", "%": "%", "kg": "kg", "kg/ha": "kg/ha"}
+            "PSU": "PSU", "mg/L": "mg/L", "%": "%", "kg": "kg", "kg/ha": "kg/ha", "d": "d"}
 
 
 def to_canonical(variable: str, value: float | None, unit: str) -> tuple[float | None, str]:
@@ -145,4 +169,25 @@ PLAUSIBLE_RANGES: dict[str, tuple[float, float]] = {
     "bottom_dissolved_oxygen": (0.0, 25.0),      # mg/L
     "dungeness_crab_weight": (0.0, 10000.0),     # kg per haul
     "dungeness_crab_cpue": (0.0, 100000.0),      # kg/ha
+    # ODFW lower Columbia summaries: season/period totals for the whole fishery. Largest
+    # printed figures 2008-2022 are ~100,000 angler trips in a month or Buoy 10 season.
+    "est_angler_trips": (0.0, 1000000.0),
+    "est_steelhead_retained": (0.0, 500000.0),
+    "est_steelhead_released": (0.0, 500000.0),
+    "est_coho_retained": (0.0, 500000.0),
+    "est_coho_released": (0.0, 500000.0),
+    "est_adult_chinook_retained": (0.0, 500000.0),
+    "est_adult_chinook_released": (0.0, 500000.0),
+    "est_jack_chinook_retained": (0.0, 500000.0),
+    "est_jack_chinook_released": (0.0, 500000.0),
+    "est_steelhead_unclipped_released": (0.0, 500000.0),
+    "est_steelhead_clipped_released": (0.0, 500000.0),
+    "est_steelhead_unknown_origin_released": (0.0, 500000.0),
+    "est_sockeye_retained": (0.0, 500000.0),
+    "est_sockeye_released": (0.0, 500000.0),
+    "est_adult_coho_retained": (0.0, 500000.0),
+    "est_adult_coho_released": (0.0, 500000.0),
+    "est_jack_coho_retained": (0.0, 500000.0),
+    "est_jack_coho_released": (0.0, 500000.0),
+    "days_open_chinook": (0.0, 366.0),           # days in one period/season row
 }
