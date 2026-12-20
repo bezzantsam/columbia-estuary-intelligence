@@ -1,0 +1,153 @@
+"""Save real provider files on a hosted runner so new parsers can be built and tested
+against them. Every file goes to ``captures/<UTC date>/`` with a manifest entry recording
+URL, final URL, HTTP status, SHA-256, bytes and retrieval time. Files are saved exactly as
+received. Only addresses already recorded in docs/SOURCE_INVENTORY.md, or linked from those
+pages, are fetched.
+"""
+from __future__ import annotations
+
+from datetime import datetime, timezone
+import hashlib
+from html.parser import HTMLParser
+import io
+import json
+from pathlib import Path
+import re
+import sys
+from urllib.parse import urljoin, urlparse
+import zipfile
+
+import requests
+
+UA = "ColumbiaEstuaryIntelligence-capture/0.1 (research data pipeline)"
+MAX_FILE = 15_000_000
+MAX_TOTAL = 120_000_000
+
+ODFW_COLUMBIA = "https://dfw.state.or.us/fish/OSCRP/CRM/sport_fishery_updates/columbia.asp"
+ODFW_HALIBUT = "https://dfw.state.or.us/MRP/finfish/halibut/estimates.asp"
+WDFW_CRC = "https://wdfw.wa.gov/publications/02326"
+EHYDRO = ("https://services7.arcgis.com/n1YM8pTrFmm7L4hs/arcgis/rest/services/"
+          "eHydro_Survey_Data/FeatureServer/0/query")
+ESTUARY = (-124.3, 46.0, -123.2, 46.4)
+
+
+class Links(HTMLParser):
+    def __init__(self):
+        super().__init__()
+        self.links: list[tuple[str, str]] = []
+        self._href, self._text = None, []
+
+    def handle_starttag(self, tag, attrs):
+        if tag == "a":
+            self._href, self._text = dict(attrs).get("href"), []
+
+    def handle_data(self, data):
+        if self._href is not None:
+            self._text.append(data)
+
+    def handle_endtag(self, tag):
+        if tag == "a" and self._href:
+            self.links.append((self._href, " ".join("".join(self._text).split())))
+            self._href = None
+
+
+class Capture:
+    def __init__(self, root: Path):
+        self.root = root
+        root.mkdir(parents=True, exist_ok=True)
+        self.manifest: list[dict] = []
+        self.total = 0
+        self.session = requests.Session()
+        self.session.headers["User-Agent"] = UA
+
+    def get(self, url: str, name: str, params: dict | None = None, keep: bool = True) -> bytes | None:
+        rec = {"name": name, "url": url, "params": params,
+               "retrieved_at_utc": datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")}
+        try:
+            r = self.session.get(url, params=params, timeout=90)
+            body = r.content
+            rec.update(status=r.status_code, final_url=r.url, bytes=len(body),
+                       content_type=r.headers.get("Content-Type"),
+                       sha256=hashlib.sha256(body).hexdigest())
+        except requests.RequestException as exc:
+            rec.update(status=None, error=f"{type(exc).__name__}: {exc}"[:400])
+            self.manifest.append(rec)
+            return None
+        if keep and r.status_code == 200 and len(body) <= MAX_FILE and self.total + len(body) <= MAX_TOTAL:
+            (self.root / name).write_bytes(body)
+            self.total += len(body)
+            rec["saved"] = name
+        else:
+            rec["saved"] = None
+        self.manifest.append(rec)
+        return body if r.status_code == 200 else None
+
+    def write_manifest(self):
+        (self.root / "manifest.json").write_text(json.dumps(self.manifest, indent=2))
+
+
+def safe(text: str) -> str:
+    return re.sub(r"[^A-Za-z0-9._-]+", "_", text)[:120]
+
+
+def pdf_links(html: bytes, base: str, host: str) -> list[tuple[str, str]]:
+    p = Links()
+    p.feed(html.decode("utf-8", errors="replace"))
+    out = []
+    for href, text in p.links:
+        url = urljoin(base, href)
+        if url.lower().endswith(".pdf") and urlparse(url).hostname == host:
+            out.append((url, text))
+    return out
+
+
+def main() -> int:
+    day = datetime.now(timezone.utc).strftime("%Y-%m-%d")
+    cap = Capture(Path("captures") / day)
+
+    page = cap.get(ODFW_COLUMBIA, "odfw_columbia_index.html")
+    if page:
+        links = pdf_links(page, ODFW_COLUMBIA, "dfw.state.or.us")
+        (cap.root / "odfw_columbia_pdf_links.json").write_text(json.dumps(links, indent=2))
+        for url, _ in links:
+            name = "odfw_" + safe(Path(urlparse(url).path).name)
+            if not name.lower().startswith("odfw_b10_"):   # B10 PDFs already have a pipeline
+                cap.get(url, name)
+
+    cap.get(ODFW_HALIBUT, "odfw_halibut_estimates.html")
+
+    pub = cap.get(WDFW_CRC, "wdfw_publication_02326.html")
+    if pub:
+        for url, _ in pdf_links(pub, WDFW_CRC, "wdfw.wa.gov")[:3]:
+            cap.get(url, "wdfw_" + safe(Path(urlparse(url).path).name))
+
+    q = {"where": "1=1", "geometry": ",".join(map(str, ESTUARY)), "geometryType": "esriGeometryEnvelope",
+         "inSR": "4326", "spatialRel": "esriSpatialRelIntersects", "outFields": "*",
+         "orderByFields": "surveydatestart DESC", "resultRecordCount": "3",
+         "returnGeometry": "false", "f": "json"}
+    body = cap.get(EHYDRO, "ehydro_newest3.json", params=q)
+    if body:
+        for feat in json.loads(body).get("features", [])[:2]:
+            a = feat.get("attributes", {})
+            url = a.get("sourcedatalocation")
+            if not url:
+                continue
+            z = cap.get(url, "ehydro_" + safe(str(a.get("surveyjobidpk", "survey"))) + ".zip", keep=False)
+            if z:
+                with zipfile.ZipFile(io.BytesIO(z)) as zf:
+                    for info in zf.infolist():
+                        if info.filename.lower().endswith(".xml") and info.file_size < 2_000_000:
+                            out = cap.root / ("ehydro_" + safe(str(a.get("surveyjobidpk"))) + "__"
+                                              + safe(Path(info.filename).name))
+                            out.write_bytes(zf.read(info))
+                    (cap.root / ("ehydro_" + safe(str(a.get("surveyjobidpk"))) + "__zip_listing.json")).write_text(
+                        json.dumps([[i.filename, i.file_size] for i in zf.infolist()], indent=2))
+    cap.write_manifest()
+    ok = sum(1 for m in cap.manifest if m.get("status") == 200)
+    print(f"::notice title=Capture summary::{ok} of {len(cap.manifest)} requests returned 200; "
+          f"{cap.total} bytes saved under {cap.root}")
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())

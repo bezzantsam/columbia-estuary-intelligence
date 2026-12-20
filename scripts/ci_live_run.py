@@ -64,13 +64,12 @@ def main(argv=None) -> int:
     results = {}
     for sid, (start, end) in windows(args.today).items():
         status = checks.get(sid, {}).get("status", "not_checked")
-        if status == "unreachable":
-            results[sid] = {"check": status, "backfill": "skipped",
-                            "error": checks[sid].get("error")}
-            continue
+        # Backfill even when the quick check failed: the check uses one 30 s try, while a
+        # backfill retries with backoff (NCEI timed out on the check on 2026-12-20).
         code, text = run(["backfill", "--source", sid, "--start", start, "--end", end], args.data_dir)
         results[sid] = {"check": status, "window": [start, end],
-                        "backfill": "ok" if code == 0 else "failed", "log": text[-2000:]}
+                        "backfill": "ok" if code == 0 else "failed", "log": text[-2000:],
+                        "check_error": checks.get(sid, {}).get("error")}
     code, text = run(["bathymetry-catalog"], args.data_dir)
     results["bathymetry_catalog"] = {"backfill": "ok" if code == 0 else "failed", "log": text[-2000:]}
 
