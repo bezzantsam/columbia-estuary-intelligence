@@ -2,11 +2,7 @@
 
 Schema version `1.0` (`core.SCHEMA_VERSION`). This file describes only what the code in
 `src/estuary_intelligence/ingest/` does. Registered sources: `noaa_coops`, `usgs_waterdata`,
-`ndbc`, `ncei_ghcnd`, `erddap_oisst`.
-
-> **Pending:** a `wdfw_creel` source (WDFW recreational creel/catch, count variables) may be
-> added. It did not exist when this was written; its variables and canonical units must be
-> added to `units.CANONICAL_UNITS` and to sections 3–4 below when it lands.
+`ndbc`, `ncei_ghcnd`, `erddap_oisst`, `wdfw_creel`, `cmop_saturn`.
 
 ## 1. Storage layout
 
@@ -24,8 +20,9 @@ data/raw/<source_id>/<dataset>/<YYYY-MM-DD>/<sha256>.meta.json
 - The body is the HTTP response bytes, unchanged (gzip stays gzipped). `<sha256>` is the
   SHA-256 of those bytes. An identical body retrieved the same day is stored once.
 - `<ext>`: `.gz` if the URL ends in `.gz` or Content-Type contains `gzip`; else `.json`,
-  `.csv`, `.xml` by Content-Type; else `.txt`.
-- Written for every response with HTTP 200 or an allowed status (NDBC 404s are archived too).
+  `.csv`, `.html`, `.xml` by Content-Type (checked in that order); else `.txt`. The WDFW
+  creel page is archived as `.html`.
+- Written for every response with HTTP 200 or an allowed status (NDBC and CMOP 404s are archived too).
   Files stay on disk even if the run later fails and the database rolls back.
 - The ERDDAP `info/<dataset>/index.csv` lookup is archived under `erddap_oisst/info/` but
   is not listed in `raw_files`.
@@ -54,7 +51,7 @@ data/raw/<source_id>/<dataset>/<YYYY-MM-DD>/<sha256>.meta.json
 | `dataset` | TEXT | NOT NULL | provider product/collection (see §4) |
 | `station_id` | TEXT | NOT NULL | provider station id, or OISST cell id |
 | `timestamp_utc` | TEXT | NOT NULL | `YYYY-MM-DDTHH:MM:SSZ`; interpret with `time_basis` |
-| `time_basis` | TEXT | NOT NULL | `instant_utc` / `utc_day` / `local_standard_day` (§2.1) |
+| `time_basis` | TEXT | NOT NULL | `instant_utc` / `utc_day` / `local_standard_day` / `local_day` (§2.1) |
 | `variable` | TEXT | NOT NULL | canonical variable name (§3) |
 | `aggregation` | TEXT | NOT NULL | e.g. `instantaneous`, `daily_mean` (§3) |
 | `value` | REAL | yes | value in canonical `unit`; NULL = provider missing/blank |
@@ -63,7 +60,7 @@ data/raw/<source_id>/<dataset>/<YYYY-MM-DD>/<sha256>.meta.json
 | `original_unit` | TEXT | yes | provider's unit as written |
 | `latitude`, `longitude` | REAL | yes | WGS84 decimal degrees (§2.2) |
 | `vertical_datum` | TEXT | yes | `MLLW` for CO-OPS water level rows; otherwise NULL |
-| `depth_m` | REAL | yes | `0.0` for OISST; NULL elsewhere |
+| `depth_m` | REAL | yes | `0.0` for OISST; CMOP nominal depth below surface (`depth2` cm ÷ 100); NULL elsewhere |
 | `quality_flag` | TEXT | yes | provider quality/approval code (§2.5) |
 | `qualifier` | TEXT | yes | provider qualifier/attribute text (§2.5) |
 | `raw_sha256` | TEXT | yes | SHA-256 of the raw file this row was parsed from |
@@ -80,8 +77,8 @@ Index `obs_var_time (variable, timestamp_utc)`.
 | `source_id`, `station_id` | TEXT | NOT NULL | key |
 | `name` | TEXT | yes | provider name (NULL for USGS — not in the response used) |
 | `latitude`, `longitude` | REAL | yes | WGS84 decimal degrees |
-| `horizontal_datum` | TEXT | yes | always `WGS84` as written by current sources |
-| `extra_json` | TEXT | yes | JSON: NCEI `elevation_m`; NDBC `coordinates_from`; OISST `grid`, `dataset` |
+| `horizontal_datum` | TEXT | yes | `WGS84`; NULL for `wdfw_creel` (no coordinates) |
+| `extra_json` | TEXT | yes | JSON: NCEI `elevation_m`; NDBC `coordinates_from`; OISST `grid`, `dataset`; WDFW `page`; CMOP `network`, `erddap` |
 | `updated_at_utc` | TEXT | NOT NULL | last write |
 
 **`raw_files`** — one row per fetched page (no primary key; re-fetches append rows).
@@ -93,13 +90,13 @@ Index `obs_var_time (variable, timestamp_utc)`.
 | `station_id` | TEXT | yes | |
 | `request_url` | TEXT | NOT NULL | |
 | `request_params_json` | TEXT | yes | sorted JSON of query params |
-| `http_status` | INTEGER | NOT NULL | 200, or 404 for unpublished NDBC files |
+| `http_status` | INTEGER | NOT NULL | 200, or 404 for unpublished NDBC files / CMOP empty windows |
 | `retrieved_at_utc` | TEXT | NOT NULL | |
 | `archive_path` | TEXT | yes | path of the raw file |
 | `bytes` | INTEGER | NOT NULL | |
 | `run_id` | TEXT | NOT NULL | |
 | `observations` | INTEGER | NOT NULL | rows parsed from this page |
-| `note` | TEXT | yes | e.g. `provider reported no data: …`, `not published by NDBC (HTTP 404): …` |
+| `note` | TEXT | yes | e.g. `provider reported no data: …`, `not published by NDBC (HTTP 404): …`, `provider reported no data for this window (HTTP 404 no matching results)` (CMOP), `page has no creel rows in this window …` (WDFW) |
 
 **`ingest_runs`** — one row per source per CLI run.
 
@@ -121,10 +118,12 @@ Index `obs_var_time (variable, timestamp_utc)`.
 - Observations are written with `INSERT OR REPLACE`: for the same key, the **latest ingest wins**
   and the whole row (value, flags, `raw_sha256`, `run_id`) is replaced. A later NULL replaces an
   earlier value. Rows the provider no longer returns are never deleted.
-- Each date chunk (`max_chunk_days`) commits on success; a failure rolls back the current
+- Each date chunk (`max_chunk_days`: CO-OPS 30, USGS 30, CMOP 31, OISST 92, NDBC/NCEI/WDFW 366)
+  commits on success; a failure rolls back the current
   chunk only. Re-running the same command is safe and resumes an interrupted backfill.
 - **Provisional → approved:** `update` re-reads from (newest stored date for the source −
-  `update_overlap_days`) to today (UTC): CO-OPS 3 d, USGS 7 d, NDBC 2 d, NCEI 10 d, OISST 14 d.
+  `update_overlap_days`) to today (UTC): CO-OPS 3 d, USGS 7 d, NDBC 2 d, NCEI 10 d, OISST 14 d,
+  WDFW 14 d, CMOP 3 d.
   Revisions older than the overlap are picked up only by re-running `backfill` over that window.
   The newest date is taken across all stations/datasets of the source.
 - **NDBC realtime vs archive:** realtime2, annual and monthly files are all stored under
@@ -146,8 +145,9 @@ Index `obs_var_time (variable, timestamp_utc)`.
 | `instant_utc` | the measurement instant in UTC | CO-OPS (requested `time_zone=gmt`), USGS `continuous` (tz-aware ISO times converted), NDBC (files are UTC) |
 | `utc_day` | start (00:00Z) of the UTC day the statistic covers | OISST (ERDDAP stamps days at 12:00Z; truncated to 00:00Z) |
 | `local_standard_day` | **a date label**, written as `<date>T00:00:00Z`; the value covers the station's local standard-time day, not the UTC day starting then | USGS `daily` (agency daily statistics), NCEI GHCN-Daily |
+| `local_day` | **a date label** as above, but the day is a local civil calendar day (America/Los_Angeles, daylight time observed) | WDFW creel sample date |
 
-Do not join `local_standard_day` rows to instants by timestamp arithmetic; compare dates.
+CMOP SATURN uses `instant_utc` (ERDDAP `time`, UTC). Do not join `local_standard_day` / `local_day` rows to instants by timestamp arithmetic; compare dates.
 
 ### 2.2 Coordinates (WGS84 decimal degrees, negative = west)
 
@@ -158,6 +158,8 @@ Do not join `local_standard_day` rows to instants by timestamp arithmetic; compa
 | ndbc | constants in `ndbc.py` taken from NDBC `activestations.xml` |
 | ncei_ghcnd | record `LATITUDE`/`LONGITUDE` |
 | erddap_oisst | grid cell centre from the CSV |
+| wdfw_creel | none — page gives no coordinates; lat/lon NULL |
+| cmop_saturn | ERDDAP `latitude`/`longitude` per row (nominal station position); `stations` uses the first row's position, else the constants in `cmop_saturn.py` |
 
 ### 2.3 Units
 
@@ -171,11 +173,16 @@ provider's text. Unknown unit combinations raise an error (no mixed units are st
 | air_temperature, air_temperature_max/min, dewpoint_temperature | degC | air_pressure | hPa |
 | discharge, discharge_tidally_filtered | m3/s | turbidity | FNU |
 | wave_height_significant | m | wave_period_dominant, wave_period_average | s |
-| precipitation | mm | | |
+| precipitation | mm | salinity | PSU |
+| dissolved_oxygen | mg/L | dissolved_oxygen_saturation | % |
+| boats_sampled, anglers_sampled, chinook_kept, coho_kept | count | | |
 
 Conversions applied: `ft^3/s`/`ft3/s` → m3/s × 0.028316846592 (exact, from 1 ft = 0.3048 m);
-`ft` → m × 0.3048; `degF` → degC (v − 32) × 5/9; `_FNU` → FNU (identity, USGS label).
-Aliases treated as identical: `deg C`/`C`→degC, `mb`→hPa, `sec`→s, `degT`→deg_true.
+`ft` → m × 0.3048; `degF` → degC (v − 32) × 5/9; `_FNU` → FNU (identity, USGS label);
+`ml/L` → mg/L × 1.42905 (dissolved O2; 31.9988 g/mol ÷ 22.3916 L/mol, ideal gas at STP).
+Aliases treated as identical: `deg C`/`C`→degC, `mb`→hPa, `sec`→s, `degT`→deg_true. CMOP ERDDAP
+units are mapped before conversion: `degree_C`→degC, `1`→PSU (practical salinity, numerically
+identical), `ml/l`→ml/L, `percent`→%; `original_unit` keeps the ERDDAP text.
 
 ### 2.4 Nulls
 
@@ -194,6 +201,20 @@ NULL on every row is dropped, because it means the buoy has no such sensor (e.g.
 | ndbc | `realtime_unqc` (realtime2, not QC'd) or `ndbc_archive_qc` (annual/monthly archive) | NULL |
 | ncei_ghcnd | 2nd field of `<ELEMENT>_ATTRIBUTES` (GHCN quality flag); NULL when blank. Non-blank = failed an NCEI check; value kept | full attribute string `measurement,quality,source[,obs time]` |
 | erddap_oisst | NULL (none provided) | NULL |
+| wdfw_creel | see below | the row's Comments / Retention-allowed text; for `asterisk_footnote` the year's `*` footnote is appended (`; `) |
+| cmop_saturn | `<var>_qc` byte, raw text (NULL if blank): 0 no_qc_performed, 1 good_data, 2 probably_good_data, 3 value_changed, 4 bad_data_that_are_potentially_useful, 5 bad_data, 6 not_used, 7 not_used, 8 interpolated_value, 9 missing_value. Nothing is filtered on it | NULL |
+
+`wdfw_creel` `quality_flag` (missing is never treated as zero):
+
+| flag | meaning | value |
+|---|---|---|
+| `not_sampled` | comment says no/not sampled, or the cell reads "No sample"/"Not sampled" | NULL for every variable in the row, even where WDFW typed 0 |
+| `fishery_closed` | comment starts with "Closed" | NULL for every variable in the row |
+| `retention_closed` | cell reads "CLOSED"/"Retention closed" | NULL |
+| `missing` | blank, `—` or `-` cell | NULL |
+| `zero_effort` | all four counts are literal 0 with no explanatory comment | 0 kept |
+| `asterisk_footnote` | count written `2*` / `*1` | number kept |
+| NULL | plain integer count | count |
 
 ## 3. Variable vocabulary
 
@@ -218,6 +239,14 @@ NULL on every row is dropped, because it means the buoy has no such sensor (e.g.
 | wave_period_dominant / _average | s | instantaneous | ndbc (DPD / APD) | |
 | wave_direction_mean | deg_true | instantaneous | ndbc (MWD) | |
 | precipitation | mm | daily_total | ncei_ghcnd (PRCP) | local standard day |
+| water_temperature | degC | instantaneous | cmop_saturn (CT `temperature`) | also listed above for CO-OPS/USGS |
+| salinity | PSU | instantaneous | cmop_saturn (CT `salinity`) | practical salinity |
+| dissolved_oxygen | mg/L | instantaneous | cmop_saturn (Oxygen `oxygen`) | from ml/L × 1.42905; `original_value` keeps ml/l |
+| dissolved_oxygen_saturation | % | instantaneous | cmop_saturn (Oxygen `oxygensat`) | percent saturation |
+| boats_sampled | count | daily_count | wdfw_creel | boats interviewed by WDFW samplers that day — a sample count, not a fishery-wide estimate |
+| anglers_sampled | count | daily_count | wdfw_creel | anglers interviewed |
+| chinook_kept | count | daily_count | wdfw_creel | Chinook kept by sampled anglers; released fish not reported |
+| coho_kept | count | daily_count | wdfw_creel | coho kept by sampled anglers |
 
 USGS `aggregation` is mapped from `statistic_id`: 00011 instantaneous, 00003 daily_mean,
 00001 daily_max, 00002 daily_min, 00008 daily_median (configured daily series request 00003 only);
@@ -242,6 +271,18 @@ unmapped ids are stored as the raw id text.
 | ndbc | stdmet | 46243 | Clatsop Spit, OR (CDIP 162) (46.215, −124.129) | waves, sea temp (no wind sensor) | as published in file |
 | ncei_ghcnd | daily-summaries | USW00094224 | Astoria Regional Airport | TMAX, TMIN, PRCP, AWND, WSF2, WDF2 | daily |
 | erddap_oisst | oisst_v21_daily | `oisst_<lat>_<lon>` (3-dp cell centre) | OISST cells, lat 46.125–46.375, lon −124.625 to −124.125 (≤6 cells) | sea_surface_temperature | daily, ~2-week lag; request clipped to `time_coverage_end` |
+| wdfw_creel | buoy10_creel | `buoy10` | Buoy 10 salmon fishery, WDFW creel (single page, 2014–current, https://wdfw.wa.gov/fishing/reports/creel/buoy10) | boats_sampled, anglers_sampled, chinook_kept, coho_kept | daily in season (Aug–Oct) |
+| wdfw_creel | buoy10_creel | `buoy10_private`, `buoy10_charter`, `buoy10_jetty` | same, days split by stratum (from comment); strata not summed | same | same |
+
+`cmop_saturn` (ERDDAP `https://critfcweb.ohsu.edu/erddap`); dataset = ERDDAP id `<station>_<depth cm>_<sensor>_<CT|Oxygen>`. CT → water_temperature, salinity; Oxygen → dissolved_oxygen, dissolved_oxygen_saturation. Cadence as delivered (CT ~2 min, some 15 s; oxygen ~5–30 min); windows before the listed start are skipped.
+
+| station_id | name (nominal lat, lon) | datasets (start) |
+|---|---|---|
+| saturn02 | Offshore Buoy (SATURN-02) (46.17345, −124.12717) | saturn02_100_P_CT (2016-05-27), saturn02_100_P_Oxygen (2017-05-30) |
+| saturn03 | Saturn Estuary Station 03 (46.19973, −123.94001) | saturn03_240_A_CT, saturn03_1300_R_CT (2020-10-01); saturn03_240_A_Oxygen, saturn03_1300_R_Oxygen (2016-01-01) |
+| saturn04 | Mott Basin (SATURN-04) (46.20361, −123.75857) | saturn04_30_B_CT (2020-10-01), saturn04_30_F_Oxygen (2009-09-24) |
+| saturn07 | SATURN-07 (46.286, −124.01513) | saturn07_100_F_CT, saturn07_100_F_Oxygen (2022-01-01) |
+| saturn09 | SATURN-09 (46.1765, −123.86927) | saturn09_50_F_CT, saturn09_50_F_Oxygen (2020-12-10) |
 
 Cadences other than requested intervals are as delivered by the provider; the code does not
 resample. USGS `name` is NULL in `stations` (names above are from module docstrings).
