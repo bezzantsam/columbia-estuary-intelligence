@@ -218,8 +218,8 @@ def _find_code_rows(rws: list[list[Word]], codes) -> list[tuple[int, str]]:
     return hits
 
 
-def _month_columns(rws: list[list[Word]], start: int, where: str) -> tuple[int, dict[str, float], float]:
-    """Index of the month header row at/after ``start``, {month or Total: right edge}, Species-col x."""
+def _month_columns(rws: list[list[Word]], start: int, where: str) -> tuple[int, dict[str, float]]:
+    """Index of the month header row at/after ``start`` and {month or Total: header right edge}."""
     for i in range(start, min(start + 8, len(rws))):
         texts = [w.text for w in rws[i]]
         hdr = ["Apr" if t == "April" else t for t in texts]
@@ -232,7 +232,7 @@ def _month_columns(rws: list[list[Word]], start: int, where: str) -> tuple[int, 
             cols["Total"] = total[0].x1
             if [m for m in sorted(cols, key=cols.get)] != MONTHS + ["Total"]:
                 raise ValueError(f"{where}: month headers out of order")
-            return i, cols, 0.0
+            return i, cols
     raise ValueError(f"{where}: month header row (Apr ... Mar) not found")
 
 
@@ -353,7 +353,7 @@ def parse_salmon_monthly(pages: dict[int, list[Word]]) -> dict:
     years = _years(m, "salmon monthly")
     table_no = int(m.group(1))
     where = f"Table {table_no} (page {page})"
-    hi, cols, _ = _month_columns(rws, ti + 1, where)
+    hi, cols = _month_columns(rws, ti + 1, where)
     species_hdr = [w for j in range(ti + 1, hi + 1) for w in rws[j] if w.text == "Species"]
     if len(species_hdr) != 1:
         raise ValueError(f"{where}: Species header not found")
@@ -399,7 +399,7 @@ def parse_sturgeon(pages: dict[int, list[Word]]) -> dict:
     years = _years(m, "sturgeon")
     table_no = int(m.group(1))
     where = f"Table {table_no} (page {page})"
-    hi, cols, _ = _month_columns(rws, ti + 1, where)
+    hi, cols = _month_columns(rws, ti + 1, where)
     species_hdr = [w for j in range(ti + 1, hi + 1) for w in rws[j] if w.text == "Species"]
     if len(species_hdr) != 1:
         raise ValueError(f"{where}: Species header not found")
@@ -451,7 +451,7 @@ def parse_steelhead(pages: dict[int, list[Word]]) -> dict:
     years = _years(m, "steelhead")
     table_no = int(m.group(1))
     where = f"Table {table_no} (page {page})"
-    hi, cols, _ = _month_columns(rws, ti + 1, where)
+    hi, cols = _month_columns(rws, ti + 1, where)
     hdr = {w.text: w for j in range(ti + 1, hi + 1) for w in rws[j] if w.text in ("Area", "Code", "Run")}
     if set(hdr) != {"Area", "Code", "Run"}:
         raise ValueError(f"{where}: Area/Code/Run headers not found")
