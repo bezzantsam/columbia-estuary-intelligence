@@ -108,6 +108,7 @@ def _odfw_halibut_module():
     path = Path(__file__).resolve().parents[1] / "src/estuary_intelligence/ingest/sources/odfw_halibut.py"
     spec = importlib.util.spec_from_file_location("odfw_halibut_index", path)
     module = importlib.util.module_from_spec(spec)
+    sys.modules[spec.name] = module     # dataclasses look their module up here while executing
     spec.loader.exec_module(module)
     return module
 

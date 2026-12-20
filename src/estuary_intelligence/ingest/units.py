@@ -95,10 +95,13 @@ CANONICAL_UNITS: dict[str, str] = {
     "est_green_sturgeon_retained": "count",
     "est_summer_steelhead_retained": "count",
     "est_winter_steelhead_retained": "count",
+    # ODFW ORBS sport halibut landings (pounds net weight, headed and gutted, printed per port)
+    "est_halibut_landed_net_weight": "kg",
 }
 
 FT3S_TO_M3S = 0.028316846592  # exact: 1 ft = 0.3048 m
 FT_TO_M = 0.3048
+LB_TO_KG = 0.45359237   # exact: international avoirdupois pound
 O2_ML_PER_L_TO_MG_PER_L = 1.42905  # 31.9988 g/mol O2 / 22.3916 L/mol (ideal gas, STP)
 
 # (provider unit as written, canonical unit) -> converter
@@ -110,6 +113,7 @@ _CONVERTERS = {
     ("_FNU", "FNU"): lambda v: v,
     ("cm/s", "m/s"): lambda v: v / 100.0,
     ("ml/L", "mg/L"): lambda v: v * O2_ML_PER_L_TO_MG_PER_L,
+    ("lb", "kg"): lambda v: v * LB_TO_KG,
 }
 
 _ALIASES = {"degC": "degC", "deg C": "degC", "C": "degC", "m": "m", "m/s": "m/s",
@@ -190,4 +194,7 @@ PLAUSIBLE_RANGES: dict[str, tuple[float, float]] = {
     "est_jack_coho_retained": (0.0, 500000.0),
     "est_jack_coho_released": (0.0, 500000.0),
     "days_open_chinook": (0.0, 366.0),           # days in one period/season row
+    # ODFW halibut: one port/state per week or period. Largest printed weekly port figure
+    # 2005-2026 is 42,040 lb (Newport, June 2013) = 19,069 kg.
+    "est_halibut_landed_net_weight": (0.0, 50000.0),   # kg
 }

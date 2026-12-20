@@ -34,12 +34,11 @@ python -m estuary_intelligence.ingest backfill --source all --start 2026-12-01 -
 2. **Done 2026-12-20: zero catches for Dungeness trawl CPUE** (view `nwfsc_dungeness_per_tow`). `nwfsc_trawl` stores positive catches only.
    Crab.AI needs a per-tow table that has a zero for every in-box tow with no Dungeness row.
    Derive it from the `haul` rows (a view, not invented rows). Small and high value.
-3. **ODFW recreational catch parsers**: ORBS halibut first, because it is HTML. The index page
-   `estimates.asp` turned out (2026-12-20 capture) to hold only links to 25 per-season pages, no numbers.
-   Next: run the capture workflow on a `claude/capture-*` branch (it now saves every linked
-   `halcatchYYYY` page), then write the table parser and register `odfw_halibut`. Then the weekly
-   ocean sport salmon PDFs. These close the largest gap in the
-   "ODFW recreational catch" line of the spec.
+3. **ODFW recreational catch parsers**: ORBS halibut done 2026-12-20 as `odfw_halibut` (2005–2026
+   week-by-port tables; 24 printed misprints listed and flagged). Left for halibut: a parser for the
+   2002–2004 charter/private summary pages (archived, not parsed), and a live run to confirm the
+   pages still match the 2026-12-20 capture. Next: the weekly ocean sport salmon PDFs. These close
+   the largest gap in the "ODFW recreational catch" line of the spec.
 4. **Buoy 10 history before 2023**: done as `odfw_lcr_summary` (2008–2022 season totals by
    state, plus mainstem monthly periods). Left: the 2009 fall and 2013 summer mainstem groups are
    skipped because the plain text layer cannot place one cell; pypdf's `layout` extraction mode
