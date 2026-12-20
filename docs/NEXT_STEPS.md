@@ -37,8 +37,10 @@ python -m estuary_intelligence.ingest backfill --source all --start 2026-12-01 -
 3. **ODFW recreational catch parsers**: ORBS halibut HTML tables (2002–2026) first, because they
    are HTML; then the weekly ocean sport salmon PDFs. These close the largest gap in the
    "ODFW recreational catch" line of the spec.
-4. **Buoy 10 history before 2023** from the ODFW lower Columbia summary PDFs (2008–2022), so
-   CHROME.AI has more than four seasons of Oregon-side estimates.
+4. **Buoy 10 history before 2023**: done as `odfw_lcr_summary` (2008–2022 season totals by
+   state, plus mainstem monthly periods). Left: the 2009 fall and 2013 summer mainstem groups are
+   skipped because the plain text layer cannot place one cell; pypdf's `layout` extraction mode
+   keeps column positions and could recover them. Buoy 10 is season-level only before 2023.
 5. **Estuary salinity and oxygen after Oct 2025.** Only CMOP saturn04 is still live. Retry the
    NANOOS ERDDAP (timed out on 2026-12-19) from the Mac and look for a replacement mouth station.
 6. **WDFW catch record card and Ocean Sampling Program** annual PDFs (about a two-year lag).
