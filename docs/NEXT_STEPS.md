@@ -46,7 +46,9 @@ python -m estuary_intelligence.ingest backfill --source all --start 2026-12-01 -
    HTTP 504 every time. Ask the contact listed on InPort for an export.
 8. **ODFW crab research pot CPUE**: no public Columbia dataset exists (Yaquina and Alsea only,
    as figures). This needs a data request to the ODFW shellfish program, not code.
-9. **eHydro vertical datum**: read it from each survey ZIP's XML when a survey is fetched, so
-   channel depths can be compared with CUDEM (NAVD88) and CO-OPS (MLLW).
+9. **Done 2026-12-20: eHydro vertical datum** (`fetch-asset` reads it from the survey ZIP's XML into
+   `vertical_datum`, `vertical_units`, `datum_metadata_json`; schema 1.2), so channel depths can
+   be compared with CUDEM (NAVD88) and CO-OPS (MLLW). Still open: converting
+   CRD depths to NAVD88 needs the per-river-mile CRD offset (only stated as text in each survey's abstract).
 10. **Done 2026-12-20: schema versioning** (`schema_info`, `MIGRATIONS`). for `cei.sqlite` (a `schema_version` table and a migration step)
     before a second app reads the store.

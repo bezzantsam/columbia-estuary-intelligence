@@ -131,7 +131,11 @@ def _bathymetry(store: Store, args) -> int:
     if args.command == "fetch-asset":
         path, sha, n = bc.fetch_asset(store, args.asset_id,
                                       args.dest or args.data_dir / "raw" / "bathymetry")
-        print(json.dumps({"path": str(path), "sha256": sha, "bytes": n}))
+        vdatum, vunits = store.db.execute(
+            "SELECT vertical_datum, vertical_units FROM bathymetry_assets WHERE asset_id=?",
+            (args.asset_id,)).fetchone()
+        print(json.dumps({"path": str(path), "sha256": sha, "bytes": n,
+                          "vertical_datum": vdatum, "vertical_units": vunits}))
         return 0
     failures = 0
     for provider, refresh in (("usace_ehydro", lambda f: bc.refresh_ehydro(store, f, args.bbox or bc.ESTUARY_BBOX)),
