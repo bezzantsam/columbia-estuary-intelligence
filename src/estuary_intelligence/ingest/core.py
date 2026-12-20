@@ -299,6 +299,8 @@ def _extension(payload: RawPayload) -> str:
     url = payload.request.url.lower()
     if url.endswith(".gz") or "gzip" in ctype:
         return ".gz"
+    if "pdf" in ctype or url.endswith(".pdf"):
+        return ".pdf"
     if "json" in ctype:
         return ".json"
     if "csv" in ctype:

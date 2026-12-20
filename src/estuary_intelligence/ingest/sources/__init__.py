@@ -4,11 +4,12 @@ from .erddap_oisst import ErddapOisst
 from .ncei_ghcnd import NceiGhcnd
 from .ndbc import Ndbc
 from .noaa_coops import NoaaCoops
+from .odfw_buoy10 import OdfwBuoy10
 from .usgs_waterdata import UsgsWaterData
 from .wdfw_creel import WdfwCreel
 
 REGISTRY = {cls.source_id: cls for cls in (NoaaCoops, UsgsWaterData, Ndbc, NceiGhcnd, ErddapOisst,
-                                                 WdfwCreel, CmopSaturn)}
+                                                 WdfwCreel, CmopSaturn, OdfwBuoy10)}
 
 
 def get_source(source_id: str):
