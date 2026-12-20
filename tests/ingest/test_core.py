@@ -156,3 +156,17 @@ def test_min_interval_spaces_requests():
     now[0] += 1.0
     f.get(Request("https://example.test/b", None, "ds"))
     assert sleeps == [3.0]
+
+
+def test_api_key_never_reaches_archive_or_store(tmp_path, store):
+    from estuary_intelligence.ingest.core import RawArchive
+    secret = "s3cr3t-key-value"
+    req = Request("https://example.test/items", {"site": "X", "api_key": secret}, "ds", "X")
+    session = FakeSession([("", FakeResponse(b"{}", url=f"https://example.test/items?site=X&api_key={secret}"))])
+    payload = Fetcher(RawArchive(tmp_path, "src"), session=session).get(req)
+    store.start_run("src", "backfill", date(2026, 1, 1), date(2026, 1, 1))
+    store.record_raw(payload, "src", "run", 0, None)
+    store.commit()
+    on_disk = "".join(p.read_text() for p in tmp_path.rglob("*.meta.json"))
+    in_db = repr(store.db.execute("SELECT * FROM raw_files").fetchall())
+    assert secret not in on_disk and secret not in in_db and "REDACTED" in on_disk

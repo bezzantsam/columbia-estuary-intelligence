@@ -155,6 +155,27 @@ def chunk_windows(start: date, end: date, max_days: int) -> list[tuple[date, dat
     return windows
 
 
+SECRET_PARAMS = ("api_key", "apikey", "token", "key")
+
+
+def redact_params(params: dict | None) -> dict | None:
+    """Copy of request parameters with credentials replaced, for anything written to disk."""
+    if not params:
+        return params
+    return {k: ("REDACTED" if k.lower() in SECRET_PARAMS else v) for k, v in params.items()}
+
+
+def redact_url(url: str) -> str:
+    """URL with credential query parameters replaced (e.g. a provider echoing api_key)."""
+    from urllib.parse import parse_qsl, urlencode, urlsplit, urlunsplit
+    parts = urlsplit(url)
+    if not parts.query:
+        return url
+    query = urlencode([(k, "REDACTED" if k.lower() in SECRET_PARAMS else v)
+                       for k, v in parse_qsl(parts.query, keep_blank_values=True)])
+    return urlunsplit(parts._replace(query=query))
+
+
 class Fetcher:
     """HTTP GET with timeouts, bounded retries and raw archiving.
 
@@ -227,7 +248,7 @@ class Fetcher:
             request=request, status=status, content=content,
             content_type=(response.headers or {}).get("Content-Type"),
             retrieved_at_utc=iso_utc(utc_now()),
-            final_url=str(getattr(response, "url", request.url)), sha256=digest,
+            final_url=redact_url(str(getattr(response, "url", request.url))), sha256=digest,
         )
         if self.archive is not None:
             path = self.archive.write(payload)
@@ -258,7 +279,7 @@ class RawArchive:
         meta = {
             "schema_version": SCHEMA_VERSION, "source_id": self.source_id,
             "dataset": req.dataset, "station_id": req.station_id,
-            "request_url": req.url, "request_params": req.params,
+            "request_url": redact_url(req.url), "request_params": redact_params(req.params),
             "final_url": payload.final_url, "http_status": payload.status,
             "content_type": payload.content_type, "bytes": len(payload.content),
             "sha256": payload.sha256, "retrieved_at_utc": payload.retrieved_at_utc,
@@ -361,8 +382,8 @@ class Store:
         r = payload.request
         self.db.execute(
             "INSERT INTO raw_files VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?)",
-            (payload.sha256, source_id, r.dataset, r.station_id, r.url,
-             json.dumps(r.params, sort_keys=True) if r.params else None, payload.status,
+            (payload.sha256, source_id, r.dataset, r.station_id, redact_url(r.url),
+             json.dumps(redact_params(r.params), sort_keys=True) if r.params else None, payload.status,
              payload.retrieved_at_utc, payload.archive_path, len(payload.content), run_id,
              n_obs, note))
 
