@@ -37,6 +37,13 @@ CANONICAL_UNITS: dict[str, str] = {
     "anglers_sampled": "count",
     "chinook_kept": "count",
     "coho_kept": "count",
+    # trawl survey (per haul; near-bottom values measured at the trawl gear)
+    "bottom_temperature": "degC",
+    "bottom_salinity": "PSU",
+    "bottom_dissolved_oxygen": "mg/L",
+    "dungeness_crab_count": "count",
+    "dungeness_crab_weight": "kg",
+    "dungeness_crab_cpue": "kg/ha",   # catch weight per hectare swept
 }
 
 FT3S_TO_M3S = 0.028316846592  # exact: 1 ft = 0.3048 m
@@ -57,7 +64,7 @@ _CONVERTERS = {
 _ALIASES = {"degC": "degC", "deg C": "degC", "C": "degC", "m": "m", "m/s": "m/s",
             "hPa": "hPa", "mb": "hPa", "s": "s", "sec": "s", "degT": "deg_true",
             "deg_true": "deg_true", "mm": "mm", "FNU": "FNU", "m3/s": "m3/s", "count": "count",
-            "PSU": "PSU", "mg/L": "mg/L", "%": "%"}
+            "PSU": "PSU", "mg/L": "mg/L", "%": "%", "kg": "kg", "kg/ha": "kg/ha"}
 
 
 def to_canonical(variable: str, value: float | None, unit: str) -> tuple[float | None, str]:

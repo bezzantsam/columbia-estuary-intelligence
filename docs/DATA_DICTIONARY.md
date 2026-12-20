@@ -2,7 +2,7 @@
 
 Schema version `1.0` (`core.SCHEMA_VERSION`). This file describes only what the code in
 `src/estuary_intelligence/ingest/` does. Registered sources: `noaa_coops`, `usgs_waterdata`,
-`ndbc`, `ncei_ghcnd`, `erddap_oisst`, `wdfw_creel`, `cmop_saturn`.
+`ndbc`, `ncei_ghcnd`, `erddap_oisst`, `wdfw_creel`, `cmop_saturn`, `nwfsc_trawl`.
 
 ## 1. Storage layout
 
@@ -60,7 +60,7 @@ data/raw/<source_id>/<dataset>/<YYYY-MM-DD>/<sha256>.meta.json
 | `original_unit` | TEXT | yes | provider's unit as written |
 | `latitude`, `longitude` | REAL | yes | WGS84 decimal degrees (§2.2) |
 | `vertical_datum` | TEXT | yes | `MLLW` for CO-OPS water level rows; otherwise NULL |
-| `depth_m` | REAL | yes | `0.0` for OISST; CMOP nominal depth below surface (`depth2` cm ÷ 100); NULL elsewhere |
+| `depth_m` | REAL | yes | `0.0` for OISST; CMOP nominal depth below surface (`depth2` cm ÷ 100); NWFSC haul bottom depth (`depth_hi_prec_m`); NULL elsewhere |
 | `quality_flag` | TEXT | yes | provider quality/approval code (§2.5) |
 | `qualifier` | TEXT | yes | provider qualifier/attribute text (§2.5) |
 | `raw_sha256` | TEXT | yes | SHA-256 of the raw file this row was parsed from |
@@ -78,7 +78,7 @@ Index `obs_var_time (variable, timestamp_utc)`.
 | `name` | TEXT | yes | provider name (NULL for USGS — not in the response used) |
 | `latitude`, `longitude` | REAL | yes | WGS84 decimal degrees |
 | `horizontal_datum` | TEXT | yes | `WGS84`; NULL for `wdfw_creel` (no coordinates) |
-| `extra_json` | TEXT | yes | JSON: NCEI `elevation_m`; NDBC `coordinates_from`; OISST `grid`, `dataset`; WDFW `page`; CMOP `network`, `erddap` |
+| `extra_json` | TEXT | yes | JSON: NCEI `elevation_m`; NDBC `coordinates_from`; OISST `grid`, `dataset`; WDFW `page`; CMOP `network`, `erddap`; NWFSC `project`, `vessel`, `date`, `pass`, `leg`, `depth_m`, `performance`, `area_swept_ha`, `gear_start`, `gear_end` |
 | `updated_at_utc` | TEXT | NOT NULL | last write |
 
 **`raw_files`** — one row per fetched page (no primary key; re-fetches append rows).
@@ -118,12 +118,12 @@ Index `obs_var_time (variable, timestamp_utc)`.
 - Observations are written with `INSERT OR REPLACE`: for the same key, the **latest ingest wins**
   and the whole row (value, flags, `raw_sha256`, `run_id`) is replaced. A later NULL replaces an
   earlier value. Rows the provider no longer returns are never deleted.
-- Each date chunk (`max_chunk_days`: CO-OPS 30, USGS 30, CMOP 31, OISST 92, NDBC/NCEI/WDFW 366)
+- Each date chunk (`max_chunk_days`: CO-OPS 30, USGS 30, CMOP 31, OISST 92, NDBC/NCEI/WDFW/NWFSC 366)
   commits on success; a failure rolls back the current
   chunk only. Re-running the same command is safe and resumes an interrupted backfill.
 - **Provisional → approved:** `update` re-reads from (newest stored date for the source −
   `update_overlap_days`) to today (UTC): CO-OPS 3 d, USGS 7 d, NDBC 2 d, NCEI 10 d, OISST 14 d,
-  WDFW 14 d, CMOP 3 d.
+  WDFW 14 d, CMOP 3 d, NWFSC 366 d (survey years are published after the season).
   Revisions older than the overlap are picked up only by re-running `backfill` over that window.
   The newest date is taken across all stations/datasets of the source.
 - **NDBC realtime vs archive:** realtime2, annual and monthly files are all stored under
@@ -145,7 +145,7 @@ Index `obs_var_time (variable, timestamp_utc)`.
 | `instant_utc` | the measurement instant in UTC | CO-OPS (requested `time_zone=gmt`), USGS `continuous` (tz-aware ISO times converted), NDBC (files are UTC) |
 | `utc_day` | start (00:00Z) of the UTC day the statistic covers | OISST (ERDDAP stamps days at 12:00Z; truncated to 00:00Z) |
 | `local_standard_day` | **a date label**, written as `<date>T00:00:00Z`; the value covers the station's local standard-time day, not the UTC day starting then | USGS `daily` (agency daily statistics), NCEI GHCN-Daily |
-| `local_day` | **a date label** as above, but the day is a local civil calendar day (America/Los_Angeles, daylight time observed) | WDFW creel sample date |
+| `local_day` | **a date label** as above, but the day is a local civil calendar day (America/Los_Angeles, daylight time observed) | WDFW creel sample date; NWFSC trawl haul date (API `datetime_utc_iso` is date-only; tow clock times `sampling_start/end_hhmmss` have no stated zone and go in `qualifier`) |
 
 CMOP SATURN uses `instant_utc` (ERDDAP `time`, UTC). Do not join `local_standard_day` / `local_day` rows to instants by timestamp arithmetic; compare dates.
 
@@ -160,6 +160,7 @@ CMOP SATURN uses `instant_utc` (ERDDAP `time`, UTC). Do not join `local_standard
 | erddap_oisst | grid cell centre from the CSV |
 | wdfw_creel | none — page gives no coordinates; lat/lon NULL |
 | cmop_saturn | ERDDAP `latitude`/`longitude` per row (nominal station position); `stations` uses the first row's position, else the constants in `cmop_saturn.py` |
+| nwfsc_trawl | haul `latitude_dd`/`longitude_dd`; catch rows take the position of their haul (joined on `trawl_id`) |
 
 ### 2.3 Units
 
@@ -176,6 +177,9 @@ provider's text. Unknown unit combinations raise an error (no mixed units are st
 | precipitation | mm | salinity | PSU |
 | dissolved_oxygen | mg/L | dissolved_oxygen_saturation | % |
 | boats_sampled, anglers_sampled, chinook_kept, coho_kept | count | | |
+| bottom_temperature | degC | bottom_salinity | PSU |
+| bottom_dissolved_oxygen | mg/L | dungeness_crab_count | count |
+| dungeness_crab_weight | kg | dungeness_crab_cpue | kg/ha |
 
 Conversions applied: `ft^3/s`/`ft3/s` → m3/s × 0.028316846592 (exact, from 1 ft = 0.3048 m);
 `ft` → m × 0.3048; `degF` → degC (v − 32) × 5/9; `_FNU` → FNU (identity, USGS label);
@@ -202,6 +206,7 @@ NULL on every row is dropped, because it means the buoy has no such sensor (e.g.
 | ncei_ghcnd | 2nd field of `<ELEMENT>_ATTRIBUTES` (GHCN quality flag); NULL when blank. Non-blank = failed an NCEI check; value kept | full attribute string `measurement,quality,source[,obs time]` |
 | erddap_oisst | NULL (none provided) | NULL |
 | wdfw_creel | see below | the row's Comments / Retention-allowed text; for `asterisk_footnote` the year's `*` footnote is appended (`; `) |
+| nwfsc_trawl | haul `performance` (`Satisfactory` / `Unsatisfactory`); nothing filtered | `sampling_start_hhmmss=…;sampling_end_hhmmss=…;station_invalid=…` |
 | cmop_saturn | `<var>_qc` byte, raw text (NULL if blank): 0 no_qc_performed, 1 good_data, 2 probably_good_data, 3 value_changed, 4 bad_data_that_are_potentially_useful, 5 bad_data, 6 not_used, 7 not_used, 8 interpolated_value, 9 missing_value. Nothing is filtered on it | NULL |
 
 `wdfw_creel` `quality_flag` (missing is never treated as zero):
@@ -247,6 +252,12 @@ NULL on every row is dropped, because it means the buoy has no such sensor (e.g.
 | anglers_sampled | count | daily_count | wdfw_creel | anglers interviewed |
 | chinook_kept | count | daily_count | wdfw_creel | Chinook kept by sampled anglers; released fish not reported |
 | coho_kept | count | daily_count | wdfw_creel | coho kept by sampled anglers |
+| bottom_temperature | degC | haul_derived | nwfsc_trawl (`temperature_at_gear_c_der`) | near-bottom, at the trawl gear; NWFSC-derived per tow |
+| bottom_salinity | PSU | haul_derived | nwfsc_trawl (`salinity_at_gear_psu_der`) | |
+| bottom_dissolved_oxygen | mg/L | haul_derived | nwfsc_trawl (`o2_at_gear_ml_per_l_der`) | from ml/L × 1.42905 |
+| dungeness_crab_count | count | haul_total | nwfsc_trawl catch (`total_catch_numbers`) | NULL when blank (weight-only record). **No row ≠ zero:** catch_fact lists positive catches only; derive zeros from `haul` rows yourself |
+| dungeness_crab_weight | kg | haul_total | nwfsc_trawl catch (`total_catch_wt_kg`) | |
+| dungeness_crab_cpue | kg/ha | haul_derived | nwfsc_trawl catch (`cpue_kg_per_ha_der`) | catch weight per hectare swept, NWFSC-derived |
 
 USGS `aggregation` is mapped from `statistic_id`: 00011 instantaneous, 00003 daily_mean,
 00001 daily_max, 00002 daily_min, 00008 daily_median (configured daily series request 00003 only);
@@ -283,6 +294,12 @@ unmapped ids are stored as the raw id text.
 | saturn04 | Mott Basin (SATURN-04) (46.20361, −123.75857) | saturn04_30_B_CT (2020-10-01), saturn04_30_F_Oxygen (2009-09-24) |
 | saturn07 | SATURN-07 (46.286, −124.01513) | saturn07_100_F_CT, saturn07_100_F_Oxygen (2022-01-01) |
 | saturn09 | SATURN-09 (46.1765, −123.86927) | saturn09_50_F_CT, saturn09_50_F_Oxygen (2020-12-10) |
+
+`nwfsc_trawl` (`https://www.webapps.nwfsc.noaa.gov/trips/api/v1/source`): one station per tow,
+`station_id` = `trawl_id`, name `<vessel> <date> tow <n>`. Datasets `haul` (bottom_temperature,
+bottom_salinity, bottom_dissolved_oxygen) and `catch` (dungeness_crab_count/_weight/_cpue). Only
+project "Groundfish Slope and Shelf Combination Survey" (WCGBTS) hauls inside `nwfsc_trawl.BOX`
+(lat 45.8–46.8, lon −125.0 to −123.8) are kept. Cadence: ~35–42 tows a year in the box, May–Oct.
 
 Cadences other than requested intervals are as delivered by the provider; the code does not
 resample. USGS `name` is NULL in `stations` (names above are from module docstrings).
