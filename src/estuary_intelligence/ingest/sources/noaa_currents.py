@@ -51,6 +51,9 @@ class NoaaCurrents:
     title = "NOAA CO-OPS tidal current predictions (flood/ebb/slack events)"
     max_chunk_days = 31
     update_overlap_days = 1
+    # 19 stations x one request per month: CO-OPS answered a fast multi-year
+    # backfill with HTTP 403 "Forbidden" partway through (2026-12-20), so pace.
+    min_request_interval = 2.0
 
     def __init__(self, stations: dict | None = None):
         self.stations = stations or STATIONS
