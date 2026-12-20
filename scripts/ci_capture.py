@@ -2,7 +2,7 @@
 against them. Every file goes to ``captures/<UTC date>/`` with a manifest entry recording
 URL, final URL, HTTP status, SHA-256, bytes and retrieval time. Files are saved exactly as
 received. Only addresses already recorded in docs/SOURCE_INVENTORY.md, or linked from those
-pages, are fetched.
+pages, are fetched. Run by .github/workflows/capture.yml on claude/capture-* branches.
 """
 from __future__ import annotations
 
