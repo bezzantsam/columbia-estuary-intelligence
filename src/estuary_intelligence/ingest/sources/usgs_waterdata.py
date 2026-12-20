@@ -54,6 +54,7 @@ class UsgsWaterData:
     max_chunk_days = 30          # 5-minute series: ~8,640 rows per series per window
     update_overlap_days = 7      # provisional values are revised; re-read a week
     page_size = 10000
+    min_request_interval = 4.0   # keyless callers hit HTTP 429 at full speed (Dec 2026)
 
     def __init__(self, series: list | None = None):
         self.series = series or SERIES

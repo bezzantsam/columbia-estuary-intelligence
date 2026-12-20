@@ -133,3 +133,26 @@ def test_update_window_starts_from_latest_minus_overlap(store):
     run_source(src, date(2026, 1, 3), date(2026, 1, 3), store,
                Fetcher(None, session=_tiny_session(["2026-01-03"])))
     assert update_window(store, src, today=date(2026, 1, 10)) == (date(2026, 1, 2), date(2026, 1, 10))
+
+
+def test_rate_limit_honours_retry_after_and_waits_at_least_a_minute():
+    req = Request("https://example.test/data", None, "ds")
+    responses = [FakeResponse(b"slow down", 429), FakeResponse(b"busy", 503), FakeResponse(b"{}", 200)]
+    responses[1].headers["Retry-After"] = "120"
+    session = FakeSession([])
+    session.get = lambda url, params=None, timeout=None, headers=None: responses.pop(0)
+    sleeps = []
+    Fetcher(None, session=session, sleep=sleeps.append).get(req)
+    assert sleeps == [60.0, 120.0]
+
+
+def test_min_interval_spaces_requests():
+    now = [0.0]
+    sleeps = []
+    session = FakeSession([("", FakeResponse(b"{}"))])
+    f = Fetcher(None, session=session, sleep=lambda s: (sleeps.append(s), now.__setitem__(0, now[0] + s)),
+                min_interval=4.0, clock=lambda: now[0])
+    f.get(Request("https://example.test/a", None, "ds"))
+    now[0] += 1.0
+    f.get(Request("https://example.test/b", None, "ds"))
+    assert sleeps == [3.0]

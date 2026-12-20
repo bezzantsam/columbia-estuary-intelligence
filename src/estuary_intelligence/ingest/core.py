@@ -166,15 +166,42 @@ class Fetcher:
     RETRY_STATUSES = (429, 500, 502, 503, 504)
 
     def __init__(self, archive: "RawArchive | None", session: Any = None,
-                 timeout: float = 60, retries: int = 3, backoff: float = 2.0,
-                 sleep: Callable[[float], None] = time.sleep):
+                 timeout: float = 60, retries: int = 5, backoff: float = 2.0,
+                 sleep: Callable[[float], None] = time.sleep, min_interval: float = 0.0,
+                 max_wait: float = 900.0, clock: Callable[[], float] = time.monotonic):
         self.archive = archive
         self.session = session if session is not None else requests.Session()
         self.timeout, self.retries, self.backoff, self.sleep = timeout, retries, backoff, sleep
+        self.min_interval, self.max_wait, self.clock = min_interval, max_wait, clock
+        self._last_request: float | None = None
+
+    def _pace(self) -> None:
+        """Keep at least ``min_interval`` seconds between requests (polite crawling)."""
+        if self.min_interval and self._last_request is not None:
+            wait = self.min_interval - (self.clock() - self._last_request)
+            if wait > 0:
+                self.sleep(wait)
+        self._last_request = self.clock()
+
+    def _retry_delay(self, attempt: int, response: Any = None) -> float:
+        """Server's Retry-After (seconds) if given, else exponential backoff; 429 waits longer."""
+        delay = self.backoff * (2 ** attempt)
+        if response is not None:
+            header = (response.headers or {}).get("Retry-After")
+            try:
+                if header is not None:
+                    delay = max(delay, float(header))
+            except ValueError:
+                pass
+            if int(response.status_code) == 429:
+                delay = max(delay, 60.0 * (attempt + 1))
+        return min(delay, self.max_wait)
 
     def get(self, request: Request) -> RawPayload:
         last_error: Exception | None = None
         for attempt in range(self.retries + 1):
+            response = None
+            self._pace()
             try:
                 response = self.session.get(request.url, params=request.params,
                                             timeout=self.timeout,
@@ -190,7 +217,7 @@ class Fetcher:
                 if status not in self.RETRY_STATUSES:
                     break
             if attempt < self.retries:
-                self.sleep(self.backoff * (2 ** attempt))
+                self.sleep(self._retry_delay(attempt, response))
         raise SourceUnavailable(str(last_error)) from last_error
 
     def _payload(self, request: Request, response: Any, status: int) -> RawPayload:

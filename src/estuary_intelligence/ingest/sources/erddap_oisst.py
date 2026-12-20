@@ -28,6 +28,7 @@ class ErddapOisst:
     source_id = SOURCE_ID
     title = "NOAA OISST v2.1 daily sea-surface temperature (ERDDAP)"
     max_chunk_days = 92       # NOAA ERDDAP returned repeated 503s for year-long requests
+    min_request_interval = 5.0
     update_overlap_days = 14   # preliminary days are replaced by final values
 
     def __init__(self, coverage_end: date | None = None):

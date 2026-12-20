@@ -67,7 +67,8 @@ def main(argv: list[str] | None = None) -> int:
                     print(f"[skip] {exc}", file=sys.stderr)
                     failures += 1
                     continue
-            fetcher = Fetcher(RawArchive(args.data_dir / "raw", sid))
+            fetcher = Fetcher(RawArchive(args.data_dir / "raw", sid),
+                              min_interval=getattr(source, "min_request_interval", 0.0))
             try:
                 report = run_source(source, start, end, store, fetcher, mode=args.command)
             except Exception as exc:
