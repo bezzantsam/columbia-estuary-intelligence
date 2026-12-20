@@ -170,3 +170,22 @@ def test_api_key_never_reaches_archive_or_store(tmp_path, store):
     on_disk = "".join(p.read_text() for p in tmp_path.rglob("*.meta.json"))
     in_db = repr(store.db.execute("SELECT * FROM raw_files").fetchall())
     assert secret not in on_disk and secret not in in_db and "REDACTED" in on_disk
+
+
+def test_screened_view_flags_but_never_changes_values(store):
+    rows = [Observation("s", "d", "st", f"2026-01-0{i}T00:00:00Z", "instant_utc", var, "instantaneous",
+                        val, unit, None, None)
+            for i, (var, val, unit) in enumerate([("dissolved_oxygen", -1.93, "mg/L"),
+                                                  ("dissolved_oxygen", 8.1, "mg/L"),
+                                                  ("salinity", None, "PSU"),
+                                                  ("discharge", -5521.8, "m3/s")], start=1)]
+    store.upsert_observations(rows, "run")
+    flags = store.db.execute("SELECT value, screen_flag FROM observations_screened ORDER BY timestamp_utc").fetchall()
+    assert flags == [(-1.93, "out_of_plausible_range"), (8.1, "pass"), (None, "null_value"),
+                     (-5521.8, "pass")]   # tidal reversal at Port Westward is real
+
+
+def test_every_canonical_variable_has_a_plausible_range_or_is_a_count():
+    from estuary_intelligence.ingest.units import CANONICAL_UNITS, PLAUSIBLE_RANGES
+    missing = [v for v, u in CANONICAL_UNITS.items() if v not in PLAUSIBLE_RANGES and u != "count"]
+    assert missing == []

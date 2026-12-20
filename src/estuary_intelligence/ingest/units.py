@@ -31,6 +31,7 @@ CANONICAL_UNITS: dict[str, str] = {
     "wave_period_average": "s",
     "wave_direction_mean": "deg_true",
     "precipitation": "mm",
+    "current_velocity_major_predicted": "m/s",
     # creel (catch sampling) counts
     "boats_sampled": "count",
     "anglers_sampled": "count",
@@ -49,6 +50,7 @@ _CONVERTERS = {
     ("ft", "m"): lambda v: v * FT_TO_M,
     ("degF", "degC"): lambda v: (v - 32.0) * 5.0 / 9.0,
     ("_FNU", "FNU"): lambda v: v,
+    ("cm/s", "m/s"): lambda v: v / 100.0,
     ("ml/L", "mg/L"): lambda v: v * O2_ML_PER_L_TO_MG_PER_L,
 }
 
@@ -72,3 +74,36 @@ def to_canonical(variable: str, value: float | None, unit: str) -> tuple[float |
     if conv is None:
         raise ValueError(f"cannot convert {variable} from {unit!r} to {target!r}")
     return (None if value is None else conv(value)), target
+
+
+# Physically plausible bounds (inclusive) in canonical units, for the
+# ``observations_screened`` view. A value outside them is flagged, never
+# deleted or changed. Bounds are generous: they catch sensor faults (e.g.
+# negative oxygen) and unit mistakes, not unusual-but-real events.
+PLAUSIBLE_RANGES: dict[str, tuple[float, float]] = {
+    "water_level": (-3.0, 6.0),                  # m relative to MLLW, Astoria-scale tides
+    "water_level_predicted": (-3.0, 6.0),
+    "gage_height": (-5.0, 30.0),
+    "water_temperature": (-2.0, 35.0),
+    "sea_surface_temperature": (-2.0, 35.0),
+    "air_temperature": (-40.0, 50.0),
+    "air_temperature_max": (-40.0, 50.0),
+    "air_temperature_min": (-40.0, 50.0),
+    "dewpoint_temperature": (-50.0, 40.0),
+    "wind_speed": (0.0, 75.0),
+    "wind_gust": (0.0, 100.0),
+    "wind_direction": (0.0, 360.0),
+    "air_pressure": (870.0, 1085.0),
+    "discharge": (-30000.0, 60000.0),            # m3/s; negative = tidal reversal (real)
+    "discharge_tidally_filtered": (0.0, 60000.0),
+    "turbidity": (0.0, 4000.0),
+    "wave_height_significant": (0.0, 30.0),
+    "wave_period_dominant": (0.0, 40.0),
+    "wave_period_average": (0.0, 40.0),
+    "wave_direction_mean": (0.0, 360.0),
+    "precipitation": (0.0, 500.0),
+    "salinity": (0.0, 42.0),
+    "dissolved_oxygen": (0.0, 25.0),             # mg/L
+    "dissolved_oxygen_saturation": (0.0, 250.0),  # %
+    "current_velocity_major_predicted": (-5.0, 5.0),
+}

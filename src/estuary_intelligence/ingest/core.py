@@ -355,6 +355,23 @@ class Store:
         self.path.parent.mkdir(parents=True, exist_ok=True)
         self.db = sqlite3.connect(self.path)
         self.db.executescript(_DDL)
+        self._create_screen_view()
+
+    def _create_screen_view(self) -> None:
+        """(Re)build ``observations_screened``: every observation plus ``screen_flag``.
+
+        screen_flag = 'null_value' | 'out_of_plausible_range' | 'no_range_defined' | 'pass'.
+        The view only adds a flag; stored values are never altered or removed.
+        """
+        from .units import PLAUSIBLE_RANGES
+        cases = " ".join(
+            f"WHEN variable = '{v}' THEN CASE WHEN value BETWEEN {lo!r} AND {hi!r} "
+            f"THEN 'pass' ELSE 'out_of_plausible_range' END"
+            for v, (lo, hi) in sorted(PLAUSIBLE_RANGES.items()))
+        self.db.executescript(
+            "DROP VIEW IF EXISTS observations_screened;"
+            "CREATE VIEW observations_screened AS SELECT *, CASE WHEN value IS NULL THEN 'null_value' "
+            f"{cases} ELSE 'no_range_defined' END AS screen_flag FROM observations;")
 
     def close(self) -> None:
         self.db.close()
