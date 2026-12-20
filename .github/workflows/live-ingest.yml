@@ -1,0 +1,42 @@
+name: Live ingestion check
+
+# Runs the real pipelines against the public agency sites from a GitHub-hosted runner,
+# for when no local machine is available. Data goes to workflow artifacts only (14 days);
+# nothing is committed. No secrets are used. No schedule: push to this branch or run by hand.
+on:
+  push:
+    branches: [claude/ingestion-verify-20261220]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  live:
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - name: Install
+        run: python -m pip install -e '.[pdf]' pytest
+      - name: Offline tests
+        run: python -m pytest -q
+      - name: Check sources and backfill a short real window
+        run: python scripts/ci_live_run.py --data-dir data --out outputs/live_run
+      - name: Write summary
+        if: always()
+        run: cat outputs/live_run/summary.md >> "$GITHUB_STEP_SUMMARY" || true
+      - name: Upload store, raw responses and summary
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: live-ingest-${{ github.run_id }}
+          path: |
+            data/processed/cei.sqlite
+            data/raw/
+            outputs/live_run/
+          retention-days: 14
+          if-no-files-found: warn
