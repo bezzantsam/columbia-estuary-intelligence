@@ -1,4 +1,5 @@
 """Registry of ingestion sources that were verified reachable."""
+from .cmop_saturn import CmopSaturn
 from .erddap_oisst import ErddapOisst
 from .ncei_ghcnd import NceiGhcnd
 from .ndbc import Ndbc
@@ -7,7 +8,7 @@ from .usgs_waterdata import UsgsWaterData
 from .wdfw_creel import WdfwCreel
 
 REGISTRY = {cls.source_id: cls for cls in (NoaaCoops, UsgsWaterData, Ndbc, NceiGhcnd, ErddapOisst,
-                                                 WdfwCreel)}
+                                                 WdfwCreel, CmopSaturn)}
 
 
 def get_source(source_id: str):

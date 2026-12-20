@@ -23,6 +23,9 @@ CANONICAL_UNITS: dict[str, str] = {
     "discharge": "m3/s",
     "discharge_tidally_filtered": "m3/s",
     "turbidity": "FNU",
+    "salinity": "PSU",              # practical salinity (dimensionless, PSS-78)
+    "dissolved_oxygen": "mg/L",
+    "dissolved_oxygen_saturation": "%",
     "wave_height_significant": "m",
     "wave_period_dominant": "s",
     "wave_period_average": "s",
@@ -37,6 +40,7 @@ CANONICAL_UNITS: dict[str, str] = {
 
 FT3S_TO_M3S = 0.028316846592  # exact: 1 ft = 0.3048 m
 FT_TO_M = 0.3048
+O2_ML_PER_L_TO_MG_PER_L = 1.42905  # 31.9988 g/mol O2 / 22.3916 L/mol (ideal gas, STP)
 
 # (provider unit as written, canonical unit) -> converter
 _CONVERTERS = {
@@ -45,11 +49,13 @@ _CONVERTERS = {
     ("ft", "m"): lambda v: v * FT_TO_M,
     ("degF", "degC"): lambda v: (v - 32.0) * 5.0 / 9.0,
     ("_FNU", "FNU"): lambda v: v,
+    ("ml/L", "mg/L"): lambda v: v * O2_ML_PER_L_TO_MG_PER_L,
 }
 
 _ALIASES = {"degC": "degC", "deg C": "degC", "C": "degC", "m": "m", "m/s": "m/s",
             "hPa": "hPa", "mb": "hPa", "s": "s", "sec": "s", "degT": "deg_true",
-            "deg_true": "deg_true", "mm": "mm", "FNU": "FNU", "m3/s": "m3/s", "count": "count"}
+            "deg_true": "deg_true", "mm": "mm", "FNU": "FNU", "m3/s": "m3/s", "count": "count",
+            "PSU": "PSU", "mg/L": "mg/L", "%": "%"}
 
 
 def to_canonical(variable: str, value: float | None, unit: str) -> tuple[float | None, str]:
