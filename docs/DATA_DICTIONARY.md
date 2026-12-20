@@ -423,6 +423,8 @@ has the wrong number of cells or its periods do not advance: 2009 fall ("Aug" pr
 2013 summer (a blank cell whose column cannot be told from the text layer). Rows per year over all
 15 PDFs (2026-12-20 capture): 2008 120, 2009 90, 2010 121, 2011 120, 2012 130, 2013 121, 2014 144,
 2015 144, 2016 168, 2017 208, 2018 196, 2019 168, 2020 168, 2021 168, 2022 168.
+`plan` requests every linked PDF whose calendar year overlaps the window; Buoy 10 season rows are
+written by any window that overlaps their year, mainstem rows only when their period start is inside it.
 
 Cadences other than requested intervals are as delivered by the provider; the code does not
 resample. USGS `name` is NULL in `stations` (names above are from module docstrings).
