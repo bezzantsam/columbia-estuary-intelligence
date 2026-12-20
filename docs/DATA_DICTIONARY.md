@@ -359,8 +359,9 @@ same quantity at a coarser resolution:
 
 Not stored: the derived CPUE columns (2021–2022), group totals (spring/summer/fall), cross
 totals, and the Buoy 10 Total when the Oregon and Washington rows are printed. All are used to
-check the parse (§4 notes). `est_angler_trips` has a plausible range of 0–1,000,000 so the
-screened view covers both ODFW sources.
+check the parse (§4 notes). Plausible ranges (screened view): `est_angler_trips` 0–1,000,000, the
+other LCR catch variables (and the shared `est_steelhead_*`, `est_coho_*`) 0–500,000,
+`days_open_chinook` 0–366; these also screen the matching `odfw_buoy10` rows.
 | anglers | count | stat_week_total | wdfw_ocean_creel | "Number of anglers" in the week; WDFW's catch-per-angler-trip column divides by it, so it counts angler trips |
 | chinook_landed, coho_landed, pink_landed | count | stat_week_total | wdfw_ocean_creel | "Number of Chinook/coho", "Pink Catch" — landed catch WDFW tallies against quotas. The page does not say sampled vs expanded estimate; treat as WDFW's in-season quota figures. Pink absent 2016–2018 |
 | chinook_landed_cumulative, coho_landed_cumulative | count | season_cumulative | wdfw_ocean_creel | season total through the period's end, as WDFW printed it (may include non-retention mortality — see qualifier) |

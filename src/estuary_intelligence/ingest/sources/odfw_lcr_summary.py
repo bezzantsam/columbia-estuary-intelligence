@@ -7,7 +7,7 @@ no URL is constructed. The links point to two folders (``LCR recreational/``
 for 2008-2020, ``sport_fishery_updates/docs/`` for 2021-2022) and the 2021 file
 name differs from its link text, so selection goes by link text and the year in
 the file name must agree with it. Verified 2026-12-20: all 15 years link to a
-PDF with a real text layer (no OCR).
+PDF with a real text layer (no OCR) in the capture made that day.
 
 What a PDF holds (one table, rows in this order):
 

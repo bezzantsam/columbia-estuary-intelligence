@@ -163,6 +163,10 @@ PLAUSIBLE_RANGES: dict[str, tuple[float, float]] = {
     # ODFW lower Columbia summaries: season/period totals for the whole fishery. Largest
     # printed figures 2008-2022 are ~100,000 angler trips in a month or Buoy 10 season.
     "est_angler_trips": (0.0, 1000000.0),
+    "est_steelhead_retained": (0.0, 500000.0),
+    "est_steelhead_released": (0.0, 500000.0),
+    "est_coho_retained": (0.0, 500000.0),
+    "est_coho_released": (0.0, 500000.0),
     "est_adult_chinook_retained": (0.0, 500000.0),
     "est_adult_chinook_released": (0.0, 500000.0),
     "est_jack_chinook_retained": (0.0, 500000.0),
