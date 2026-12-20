@@ -79,7 +79,26 @@ def main(argv=None) -> int:
         results.setdefault(sid, {})["store"] = s
     (args.out / "summary.json").write_text(json.dumps(results, indent=2))
     (args.out / "summary.md").write_text(markdown(results, args.today))
+    annotate(results)
     return 1 if any(r.get("backfill") == "failed" for r in results.values()) else 0
+
+
+def annotate(results: dict) -> None:
+    """Print the per-source result as one GitHub Actions notice (readable through the
+    check-run annotations API without downloading artifacts)."""
+    lines = []
+    for sid in sorted(results):
+        r, s = results[sid], results[sid].get("store", {})
+        w = "..".join(r.get("window", []))
+        extra = ", ".join(f"{k}={v}" for k, v in s.items() if k.startswith("assets_"))
+        lines.append(f"{sid} check={r.get('check', '-')} backfill={r.get('backfill', '-')} window={w} "
+                     f"rows={s.get('rows', 0)} stations={s.get('stations', 0)} "
+                     f"first={s.get('first_utc', '')} last={s.get('last_utc', '')} {extra}".rstrip())
+        if r.get("backfill") in ("failed", "skipped"):
+            detail = (r.get("error") or r.get("log") or "").strip().splitlines()
+            lines.append(f"  error: {detail[-1][:300] if detail else ''}")
+    body = "\n".join(lines).replace("%", "%25").replace("\r", "").replace("\n", "%0A")
+    print(f"::notice title=Live ingestion summary::{body}")
 
 
 def store_stats(path: Path) -> dict:
