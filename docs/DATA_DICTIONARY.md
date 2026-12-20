@@ -211,6 +211,7 @@ provider's text. Unknown unit combinations raise an error (no mixed units are st
 | precipitation | mm | salinity | PSU |
 | dissolved_oxygen | mg/L | dissolved_oxygen_saturation | % |
 | boats_sampled, anglers_sampled, chinook_kept, coho_kept | count | | |
+| current_velocity_major_predicted | m/s | | |
 | bottom_temperature | degC | bottom_salinity | PSU |
 | bottom_dissolved_oxygen | mg/L | dungeness_crab_count | count |
 | dungeness_crab_weight | kg | dungeness_crab_cpue | kg/ha |
@@ -269,6 +270,7 @@ NULL on every row is dropped, because it means the buoy has no such sensor (e.g.
 | discharge | m3/s | instantaneous, daily_mean | usgs 14246900, 14144700, 14105700 | Port Westward (14246900) and Vancouver (14144700) are tidal: instantaneous discharge goes **negative on flood tide** — a real tidal reversal, not an error. Use `discharge_tidally_filtered` for net flow |
 | discharge_tidally_filtered | m3/s | instantaneous, daily_mean | usgs 14246900 | USGS parameter 72137, tide-filtered net flow |
 | turbidity | FNU | instantaneous | usgs 14246900 | |
+| current_velocity_major_predicted | m/s | event_max_flood, event_max_ebb, event_slack | noaa_currents | **prediction**, not a measurement. Along the principal axis, positive on flood, negative on ebb (from cm/s ÷ 100). `depth_m` = prediction bin depth; `qualifier` JSON holds bin and mean flood/ebb directions (deg true). Plausible range ±5 m/s |
 | water_temperature | degC | instantaneous | noaa_coops 9440422, usgs 14105700 | |
 | sea_surface_temperature | degC | instantaneous; daily_mean_gridded | ndbc (WTMP); erddap_oisst | OISST is a 0.25° **gridded daily mean** (cell average), not a point reading; land cells NULL |
 | air_temperature | degC | instantaneous | noaa_coops 9439040, ndbc (ATMP) | |
@@ -325,6 +327,7 @@ unmapped ids are stored as the raw id text.
 | noaa_coops | air_temperature | 9439040 | Astoria, OR | air_temperature | 6 min |
 | noaa_coops | wind | 9439040 | Astoria, OR | wind_speed, wind_direction, wind_gust | 6 min |
 | noaa_coops | water_temperature | 9440422 | Longview, WA | water_temperature | 6 min |
+| noaa_currents | currents_predictions | PCT1106 … PCT1251 (19) | CO-OPS current-prediction stations, Sand Island Tower to Walker Island; names and coordinates in `noaa_currents.STATIONS` (from CO-OPS mdapi) | current_velocity_major_predicted | one row per flood/ebb/slack event |
 | usgs_waterdata | continuous | USGS-14246900 | Columbia R. at Port Westward nr Quincy, OR | discharge, discharge_tidally_filtered, turbidity, gage_height | as published (5-min per code comment) |
 | usgs_waterdata | continuous | USGS-14144700 | Columbia R. at Vancouver, WA | discharge | as published |
 | usgs_waterdata | continuous | USGS-14105700 | Columbia R. at The Dalles, OR | discharge, water_temperature | as published |
