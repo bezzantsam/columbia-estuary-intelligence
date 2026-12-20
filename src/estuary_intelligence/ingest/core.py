@@ -35,6 +35,7 @@ INSTANT = "instant_utc"          # a measurement at timestamp_utc
 UTC_DAY = "utc_day"              # a statistic over the UTC day starting at timestamp_utc
 LOCAL_STANDARD_DAY = "local_standard_day"  # agency daily value over a local standard-time day
 LOCAL_DAY = "local_day"          # agency daily value over a local civil (daylight-time-observing) calendar day
+LOCAL_STAT_WEEK = "local_stat_week"  # agency total over a statistical week (or its open days) of local calendar days starting at timestamp_utc's date; period in qualifier
 
 
 @dataclass(frozen=True)

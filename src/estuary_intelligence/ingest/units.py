@@ -64,6 +64,13 @@ CANONICAL_UNITS: dict[str, str] = {
     "reported_chinook_released": "count",
     "reported_coho_released": "count",
     "reported_steelhead_released": "count",
+    # WDFW ocean sport salmon quota report (weekly landed catch / anglers)
+    "anglers": "count",
+    "chinook_landed": "count",
+    "coho_landed": "count",
+    "pink_landed": "count",
+    "chinook_landed_cumulative": "count",
+    "coho_landed_cumulative": "count",
 }
 
 FT3S_TO_M3S = 0.028316846592  # exact: 1 ft = 0.3048 m
