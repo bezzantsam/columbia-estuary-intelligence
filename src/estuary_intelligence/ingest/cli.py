@@ -1,6 +1,7 @@
 """Command line for the ingestion pipelines.
 
     python -m estuary_intelligence.ingest sources
+    python -m estuary_intelligence.ingest check --source all
     python -m estuary_intelligence.ingest backfill --source usgs_waterdata --start 2024-01-01 --end 2024-12-31
     python -m estuary_intelligence.ingest update --source all
     python -m estuary_intelligence.ingest export --source ndbc --output outputs/ndbc.csv
@@ -37,6 +38,8 @@ def main(argv: list[str] | None = None) -> int:
     p.add_argument("--data-dir", type=Path, default=DEFAULT_DATA)
     sub = p.add_subparsers(dest="command", required=True)
     sub.add_parser("sources", help="list available pipelines")
+    k = sub.add_parser("check", help="test that each source answers from this machine (writes nothing)")
+    k.add_argument("--source", choices=[*sorted(REGISTRY), "all"], default="all")
     b = sub.add_parser("backfill", help="ingest an explicit inclusive date window")
     b.add_argument("--source", choices=[*sorted(REGISTRY), "all"], required=True)
     b.add_argument("--start", type=date.fromisoformat, required=True)
@@ -58,6 +61,9 @@ def main(argv: list[str] | None = None) -> int:
         for sid, cls in sorted(REGISTRY.items()):
             print(f"{sid:16} {cls.title}")
         return 0
+
+    if args.command == "check":
+        return _check(_ids(args.source))
 
     store = Store(args.data_dir / "processed" / "cei.sqlite")
     try:
@@ -89,6 +95,19 @@ def main(argv: list[str] | None = None) -> int:
         return 1 if failures else 0
     finally:
         store.close()
+
+
+def _check(source_ids: list[str]) -> int:
+    from .check import check_source
+    bad = 0
+    for sid in source_ids:
+        source = get_source(sid)
+        fetcher = Fetcher(None, retries=0, timeout=30,
+                          min_interval=getattr(source, "min_request_interval", 0.0))
+        result = check_source(source, fetcher)
+        bad += result.status == "unreachable"
+        print(json.dumps(result.as_dict()))
+    return 1 if bad else 0
 
 
 def _export(store: Store, source_id: str, output: Path) -> int:
