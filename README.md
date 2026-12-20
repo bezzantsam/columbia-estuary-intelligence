@@ -66,7 +66,7 @@ python -m estuary_intelligence.ingest update --source all           # newest sto
 python -m estuary_intelligence.ingest export --source usgs_waterdata --output outputs/usgs.csv
 ```
 
-To keep the data current, schedule `update --source all` daily with cron or launchd. The repo deliberately contains no hosted scheduler. See `docs/SOURCE_INVENTORY.md` for sources and `docs/DATA_DICTIONARY.md` for the schema. Tests in `tests/ingest/` run offline against trimmed real responses.
+To keep the data current, run `scripts/install_daily_update.sh`. It installs a per-user launchd job that runs `scripts/daily_update.sh` at 06:15 every day, with logs in `outputs/logs/`; remove it with `--uninstall`. The repo deliberately contains no hosted scheduler. Use the `observations_screened` view to get each value with a `screen_flag` (`pass`, `out_of_plausible_range`, `null_value`, `no_range_defined`). See `docs/SOURCE_INVENTORY.md` for sources and `docs/DATA_DICTIONARY.md` for the schema. Tests in `tests/ingest/` run offline against trimmed real responses.
 
 ## Core question
 

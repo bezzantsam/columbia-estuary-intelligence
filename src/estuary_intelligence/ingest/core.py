@@ -353,7 +353,7 @@ class Store:
     def __init__(self, path: str | Path):
         self.path = Path(path)
         self.path.parent.mkdir(parents=True, exist_ok=True)
-        self.db = sqlite3.connect(self.path)
+        self.db = sqlite3.connect(self.path, timeout=300)  # tolerate a concurrent run committing
         self.db.executescript(_DDL)
         self._create_screen_view()
 
