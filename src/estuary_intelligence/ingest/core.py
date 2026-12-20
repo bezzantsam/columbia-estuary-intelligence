@@ -1,0 +1,426 @@
+"""Shared ingestion machinery: requests, raw archive, standard records, store.
+
+Every pipeline follows the same path:
+
+1. A source plans HTTP requests for a date window (``Source.plan``).
+2. Each response body is written unchanged to the raw archive, content-addressed
+   by SHA-256, with a JSON sidecar recording URL, parameters and retrieval time.
+3. The source parses the raw bytes into standard :class:`Observation` rows.
+4. Rows are upserted into a SQLite store keyed so that re-running a window
+   replaces earlier values (provisional -> approved revisions) and never
+   duplicates them.
+
+No step interpolates, fills gaps or invents values. Null source values stay
+null. Nothing here deploys anything or needs credentials.
+"""
+from __future__ import annotations
+
+from dataclasses import asdict, dataclass, field
+from datetime import date, datetime, timedelta, timezone
+import hashlib
+import json
+from pathlib import Path
+import sqlite3
+import time
+from typing import Any, Callable, Iterable, Protocol
+import uuid
+
+import requests
+
+SCHEMA_VERSION = "1.0"
+USER_AGENT = "ColumbiaEstuaryIntelligence-ingest/0.1 (research data pipeline)"
+
+# Time basis vocabulary (see docs/DATA_DICTIONARY.md).
+INSTANT = "instant_utc"          # a measurement at timestamp_utc
+UTC_DAY = "utc_day"              # a statistic over the UTC day starting at timestamp_utc
+LOCAL_STANDARD_DAY = "local_standard_day"  # agency daily value over a local standard-time day
+
+
+@dataclass(frozen=True)
+class Request:
+    """One HTTP GET the source wants made, plus context the parser needs."""
+    url: str
+    params: dict | None
+    dataset: str
+    station_id: str | None = None
+    context: dict = field(default_factory=dict)
+    allow_status: tuple[int, ...] = ()   # non-200 statuses that mean "not published", not failure
+
+
+@dataclass(frozen=True)
+class RawPayload:
+    request: Request
+    status: int
+    content: bytes
+    content_type: str | None
+    retrieved_at_utc: str
+    final_url: str
+    sha256: str
+    archive_path: str | None = None
+
+
+@dataclass
+class Observation:
+    """One standardized value. Field meanings are in docs/DATA_DICTIONARY.md."""
+    source_id: str
+    dataset: str
+    station_id: str
+    timestamp_utc: str
+    time_basis: str
+    variable: str
+    aggregation: str
+    value: float | None
+    unit: str
+    original_value: str | None
+    original_unit: str | None
+    latitude: float | None = None
+    longitude: float | None = None
+    vertical_datum: str | None = None
+    depth_m: float | None = None
+    quality_flag: str | None = None
+    qualifier: str | None = None
+    raw_sha256: str | None = None
+
+
+@dataclass
+class Station:
+    source_id: str
+    station_id: str
+    name: str | None
+    latitude: float | None
+    longitude: float | None
+    horizontal_datum: str | None = "WGS84"
+    extra: dict = field(default_factory=dict)
+
+
+@dataclass
+class ParseResult:
+    observations: list[Observation] = field(default_factory=list)
+    stations: list[Station] = field(default_factory=list)
+    next_request: Request | None = None
+    note: str | None = None   # e.g. "provider reported no data for this window"
+
+
+class Source(Protocol):
+    source_id: str
+    title: str
+    max_chunk_days: int
+    update_overlap_days: int
+
+    def plan(self, start: date, end: date, fetch: "Fetcher") -> list[Request]: ...
+
+    def parse(self, payload: RawPayload) -> ParseResult: ...
+
+
+class SourceUnavailable(RuntimeError):
+    """The provider could not be reached or returned an unusable response."""
+
+
+def utc_now() -> datetime:
+    return datetime.now(timezone.utc)
+
+
+def iso_utc(dt: datetime) -> str:
+    """Canonical timestamp text: ISO-8601, UTC, seconds precision, 'Z' suffix."""
+    if dt.tzinfo is None:
+        raise ValueError("naive datetime; attach a timezone before converting")
+    return dt.astimezone(timezone.utc).replace(microsecond=0).strftime("%Y-%m-%dT%H:%M:%SZ")
+
+
+def parse_number(text: Any, missing: Iterable[str] = ()) -> float | None:
+    """Float or None. Blank, provider missing sentinels and non-finite values become None."""
+    if text is None:
+        return None
+    s = str(text).strip()
+    if s in ("", "-", "MM", "null", "None", "NaN", "nan") or s in set(missing):
+        return None
+    value = float(s)
+    if value != value or value in (float("inf"), float("-inf")):
+        return None
+    return value
+
+
+def chunk_windows(start: date, end: date, max_days: int) -> list[tuple[date, date]]:
+    """Split inclusive [start, end] into inclusive windows of at most max_days days."""
+    if end < start:
+        raise ValueError("end precedes start")
+    if max_days < 1:
+        raise ValueError("max_days must be positive")
+    windows, cursor = [], start
+    while cursor <= end:
+        stop = min(end, cursor + timedelta(days=max_days - 1))
+        windows.append((cursor, stop))
+        cursor = stop + timedelta(days=1)
+    return windows
+
+
+class Fetcher:
+    """HTTP GET with timeouts, bounded retries and raw archiving.
+
+    ``session`` only needs a ``get(url, params=..., timeout=..., headers=...)``
+    method returning an object with ``status_code``, ``content``, ``headers``
+    and ``url``; tests pass an offline fake.
+    """
+
+    RETRY_STATUSES = (429, 500, 502, 503, 504)
+
+    def __init__(self, archive: "RawArchive | None", session: Any = None,
+                 timeout: float = 60, retries: int = 3, backoff: float = 2.0,
+                 sleep: Callable[[float], None] = time.sleep):
+        self.archive = archive
+        self.session = session if session is not None else requests.Session()
+        self.timeout, self.retries, self.backoff, self.sleep = timeout, retries, backoff, sleep
+
+    def get(self, request: Request) -> RawPayload:
+        last_error: Exception | None = None
+        for attempt in range(self.retries + 1):
+            try:
+                response = self.session.get(request.url, params=request.params,
+                                            timeout=self.timeout,
+                                            headers={"User-Agent": USER_AGENT})
+            except requests.RequestException as exc:
+                last_error = exc
+            else:
+                status = int(response.status_code)
+                if status == 200 or status in request.allow_status:
+                    return self._payload(request, response, status)
+                last_error = SourceUnavailable(
+                    f"HTTP {status} from {request.url}: {response.content[:300]!r}")
+                if status not in self.RETRY_STATUSES:
+                    break
+            if attempt < self.retries:
+                self.sleep(self.backoff * (2 ** attempt))
+        raise SourceUnavailable(str(last_error)) from last_error
+
+    def _payload(self, request: Request, response: Any, status: int) -> RawPayload:
+        content = bytes(response.content)
+        digest = hashlib.sha256(content).hexdigest()
+        payload = RawPayload(
+            request=request, status=status, content=content,
+            content_type=(response.headers or {}).get("Content-Type"),
+            retrieved_at_utc=iso_utc(utc_now()),
+            final_url=str(getattr(response, "url", request.url)), sha256=digest,
+        )
+        if self.archive is not None:
+            path = self.archive.write(payload)
+            payload = RawPayload(**{**payload.__dict__, "archive_path": str(path)})
+        return payload
+
+
+class RawArchive:
+    """Write-once store of original response bodies.
+
+    Layout: ``<root>/<source_id>/<dataset>/<YYYY-MM-DD retrieved>/<sha256>.<ext>``
+    with ``<sha256>.meta.json`` (request URL, parameters, status, retrieval time) beside it. Identical bodies are stored once per day.
+    """
+
+    def __init__(self, root: str | Path, source_id: str):
+        self.root = Path(root)
+        self.source_id = source_id
+
+    def write(self, payload: RawPayload) -> Path:
+        req = payload.request
+        folder = self.root / self.source_id / _safe(req.dataset) / payload.retrieved_at_utc[:10]
+        folder.mkdir(parents=True, exist_ok=True)
+        body = folder / f"{payload.sha256}{_extension(payload)}"
+        if not body.exists():
+            tmp = body.with_suffix(body.suffix + ".part")
+            tmp.write_bytes(payload.content)
+            tmp.replace(body)
+        meta = {
+            "schema_version": SCHEMA_VERSION, "source_id": self.source_id,
+            "dataset": req.dataset, "station_id": req.station_id,
+            "request_url": req.url, "request_params": req.params,
+            "final_url": payload.final_url, "http_status": payload.status,
+            "content_type": payload.content_type, "bytes": len(payload.content),
+            "sha256": payload.sha256, "retrieved_at_utc": payload.retrieved_at_utc,
+        }
+        sidecar = folder / f"{payload.sha256}.meta.json"
+        if not sidecar.exists():
+            sidecar.write_text(json.dumps(meta, indent=2, sort_keys=True) + "\n", encoding="utf-8")
+        return body
+
+
+def _safe(text: str) -> str:
+    return "".join(c if c.isalnum() or c in "-_." else "_" for c in text)
+
+
+def _extension(payload: RawPayload) -> str:
+    ctype = (payload.content_type or "").lower()
+    url = payload.request.url.lower()
+    if url.endswith(".gz") or "gzip" in ctype:
+        return ".gz"
+    if "json" in ctype:
+        return ".json"
+    if "csv" in ctype:
+        return ".csv"
+    if "xml" in ctype:
+        return ".xml"
+    return ".txt"
+
+
+OBSERVATION_COLUMNS = [f for f in Observation.__dataclass_fields__]
+KEY_COLUMNS = ("source_id", "dataset", "station_id", "variable", "aggregation", "timestamp_utc")
+
+_DDL = f"""
+CREATE TABLE IF NOT EXISTS observations (
+    source_id TEXT NOT NULL, dataset TEXT NOT NULL, station_id TEXT NOT NULL,
+    timestamp_utc TEXT NOT NULL, time_basis TEXT NOT NULL,
+    variable TEXT NOT NULL, aggregation TEXT NOT NULL,
+    value REAL, unit TEXT NOT NULL, original_value TEXT, original_unit TEXT,
+    latitude REAL, longitude REAL, vertical_datum TEXT, depth_m REAL,
+    quality_flag TEXT, qualifier TEXT, raw_sha256 TEXT,
+    ingested_at_utc TEXT NOT NULL, run_id TEXT NOT NULL,
+    PRIMARY KEY ({", ".join(KEY_COLUMNS)})
+);
+CREATE INDEX IF NOT EXISTS obs_var_time ON observations (variable, timestamp_utc);
+CREATE TABLE IF NOT EXISTS stations (
+    source_id TEXT NOT NULL, station_id TEXT NOT NULL, name TEXT,
+    latitude REAL, longitude REAL, horizontal_datum TEXT, extra_json TEXT,
+    updated_at_utc TEXT NOT NULL, PRIMARY KEY (source_id, station_id)
+);
+CREATE TABLE IF NOT EXISTS raw_files (
+    sha256 TEXT NOT NULL, source_id TEXT NOT NULL, dataset TEXT NOT NULL,
+    station_id TEXT, request_url TEXT NOT NULL, request_params_json TEXT,
+    http_status INTEGER NOT NULL, retrieved_at_utc TEXT NOT NULL,
+    archive_path TEXT, bytes INTEGER NOT NULL, run_id TEXT NOT NULL,
+    observations INTEGER NOT NULL, note TEXT
+);
+CREATE TABLE IF NOT EXISTS ingest_runs (
+    run_id TEXT PRIMARY KEY, source_id TEXT NOT NULL, mode TEXT NOT NULL,
+    window_start TEXT NOT NULL, window_end TEXT NOT NULL,
+    started_at_utc TEXT NOT NULL, finished_at_utc TEXT,
+    status TEXT NOT NULL, requests INTEGER DEFAULT 0, observations INTEGER DEFAULT 0,
+    error TEXT, schema_version TEXT NOT NULL
+);
+"""
+
+
+class Store:
+    """SQLite store of standardized observations, stations and run lineage."""
+
+    def __init__(self, path: str | Path):
+        self.path = Path(path)
+        self.path.parent.mkdir(parents=True, exist_ok=True)
+        self.db = sqlite3.connect(self.path)
+        self.db.executescript(_DDL)
+
+    def close(self) -> None:
+        self.db.close()
+
+    def start_run(self, source_id: str, mode: str, start: date, end: date) -> str:
+        run_id = uuid.uuid4().hex
+        self.db.execute(
+            "INSERT INTO ingest_runs (run_id, source_id, mode, window_start, window_end,"
+            " started_at_utc, status, schema_version) VALUES (?,?,?,?,?,?,?,?)",
+            (run_id, source_id, mode, start.isoformat(), end.isoformat(),
+             iso_utc(utc_now()), "running", SCHEMA_VERSION))
+        self.db.commit()
+        return run_id
+
+    def finish_run(self, run_id: str, status: str, requests_made: int,
+                   observations: int, error: str | None = None) -> None:
+        self.db.execute(
+            "UPDATE ingest_runs SET finished_at_utc=?, status=?, requests=?, observations=?, error=?"
+            " WHERE run_id=?",
+            (iso_utc(utc_now()), status, requests_made, observations, error, run_id))
+        self.db.commit()
+
+    def record_raw(self, payload: RawPayload, source_id: str, run_id: str, n_obs: int,
+                   note: str | None) -> None:
+        r = payload.request
+        self.db.execute(
+            "INSERT INTO raw_files VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?)",
+            (payload.sha256, source_id, r.dataset, r.station_id, r.url,
+             json.dumps(r.params, sort_keys=True) if r.params else None, payload.status,
+             payload.retrieved_at_utc, payload.archive_path, len(payload.content), run_id,
+             n_obs, note))
+
+    def upsert_observations(self, rows: list[Observation], run_id: str) -> int:
+        if not rows:
+            return 0
+        now = iso_utc(utc_now())
+        cols = OBSERVATION_COLUMNS + ["ingested_at_utc", "run_id"]
+        sql = (f"INSERT OR REPLACE INTO observations ({', '.join(cols)}) "
+               f"VALUES ({', '.join('?' * len(cols))})")
+        self.db.executemany(sql, [tuple(asdict(r)[c] for c in OBSERVATION_COLUMNS) + (now, run_id)
+                                  for r in rows])
+        return len(rows)
+
+    def upsert_stations(self, stations: list[Station]) -> None:
+        now = iso_utc(utc_now())
+        self.db.executemany(
+            "INSERT OR REPLACE INTO stations VALUES (?,?,?,?,?,?,?,?)",
+            [(s.source_id, s.station_id, s.name, s.latitude, s.longitude, s.horizontal_datum,
+              json.dumps(s.extra, sort_keys=True), now) for s in stations])
+
+    def latest_timestamp(self, source_id: str) -> str | None:
+        row = self.db.execute("SELECT MAX(timestamp_utc) FROM observations WHERE source_id=?",
+                              (source_id,)).fetchone()
+        return row[0] if row else None
+
+    def commit(self) -> None:
+        self.db.commit()
+
+
+@dataclass
+class RunReport:
+    source_id: str
+    mode: str
+    start: str
+    end: str
+    status: str
+    requests: int = 0
+    observations: int = 0
+    notes: list[str] = field(default_factory=list)
+    error: str | None = None
+
+
+def run_source(source: Source, start: date, end: date, store: Store, fetcher: Fetcher,
+               mode: str = "backfill", max_pages: int = 200) -> RunReport:
+    """Fetch, archive, parse and store one source over inclusive [start, end].
+
+    Each chunk commits on success, so an interrupted backfill can be resumed by
+    re-running the same command: completed windows are simply replaced.
+    """
+    run_id = store.start_run(source.source_id, mode, start, end)
+    report = RunReport(source.source_id, mode, start.isoformat(), end.isoformat(), "running")
+    try:
+        for w_start, w_end in chunk_windows(start, end, source.max_chunk_days):
+            for request in source.plan(w_start, w_end, fetcher):
+                pages = 0
+                current: Request | None = request
+                while current is not None:
+                    pages += 1
+                    if pages > max_pages:
+                        raise SourceUnavailable(f"pagination exceeded {max_pages} pages: {request.url}")
+                    payload = fetcher.get(current)
+                    report.requests += 1
+                    result = source.parse(payload)
+                    n = store.upsert_observations(result.observations, run_id)
+                    store.upsert_stations(result.stations)
+                    store.record_raw(payload, source.source_id, run_id, n, result.note)
+                    report.observations += n
+                    if result.note:
+                        report.notes.append(f"{current.dataset} {current.station_id or ''} "
+                                            f"{w_start}..{w_end}: {result.note}".strip())
+                    current = result.next_request
+            store.commit()
+        report.status = "succeeded"
+    except Exception as exc:  # recorded, then re-raised for the CLI exit code
+        store.db.rollback()
+        report.status, report.error = "failed", f"{type(exc).__name__}: {exc}"
+        store.finish_run(run_id, report.status, report.requests, report.observations, report.error)
+        raise
+    store.finish_run(run_id, report.status, report.requests, report.observations)
+    return report
+
+
+def update_window(store: Store, source: Source, today: date | None = None) -> tuple[date, date]:
+    """Window for an incremental run: from the newest stored day minus the overlap, to today (UTC)."""
+    today = today or utc_now().date()
+    latest = store.latest_timestamp(source.source_id)
+    if latest is None:
+        raise LookupError(f"{source.source_id} has no stored data; run a backfill with --start first")
+    start = date.fromisoformat(latest[:10]) - timedelta(days=source.update_overlap_days)
+    return min(start, today), today

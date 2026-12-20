@@ -1,0 +1,135 @@
+from datetime import date, datetime, timezone
+import json
+
+import pytest
+
+from estuary_intelligence.ingest.core import (
+    Fetcher, Observation, ParseResult, RawArchive, Request, SourceUnavailable, chunk_windows,
+    iso_utc, parse_number, run_source, update_window)
+from estuary_intelligence.ingest.units import to_canonical
+
+from .conftest import FakeResponse, FakeSession
+
+
+def test_chunk_windows_are_inclusive_and_contiguous():
+    w = chunk_windows(date(2024, 1, 1), date(2024, 3, 1), 30)
+    assert w[0] == (date(2024, 1, 1), date(2024, 1, 30))
+    assert w[-1][1] == date(2024, 3, 1)
+    for (a, b), (c, _) in zip(w, w[1:]):
+        assert (c - b).days == 1
+    with pytest.raises(ValueError):
+        chunk_windows(date(2024, 2, 1), date(2024, 1, 1), 30)
+
+
+def test_iso_utc_rejects_naive_and_normalizes_offsets():
+    from datetime import timedelta
+    aware = datetime(2026, 7, 1, 1, 0, tzinfo=timezone(timedelta(hours=-7)))
+    assert iso_utc(aware) == "2026-07-01T08:00:00Z"
+    with pytest.raises(ValueError):
+        iso_utc(datetime(2026, 7, 1))
+
+
+def test_parse_number_preserves_missing_as_none():
+    assert parse_number("1.5") == 1.5
+    for blank in (None, "", "MM", "NaN", " "):
+        assert parse_number(blank) is None
+    assert parse_number("999.0", missing=("999.0",)) is None
+
+
+def test_unit_conversion_is_exact_and_refuses_unknown_units():
+    v, u = to_canonical("discharge", 100000.0, "ft^3/s")
+    assert u == "m3/s" and v == pytest.approx(2831.6846592)
+    assert to_canonical("gage_height", 10.0, "ft") == (pytest.approx(3.048), "m")
+    assert to_canonical("turbidity", 3.0, "_FNU") == (3.0, "FNU")
+    with pytest.raises(ValueError):
+        to_canonical("discharge", 1.0, "acre-ft/day")
+    with pytest.raises(KeyError):
+        to_canonical("made_up_variable", 1.0, "m")
+
+
+def test_fetcher_retries_transient_errors_then_archives_raw(tmp_path):
+    req = Request("https://example.test/data", {"a": 1}, "ds", "st")
+    session = FakeSession([])
+    responses = [FakeResponse(b"busy", 503), FakeResponse(b'{"ok": true}', 200)]
+    session.get = lambda url, params=None, timeout=None, headers=None: responses.pop(0)
+    sleeps = []
+    payload = Fetcher(RawArchive(tmp_path, "src"), session=session, sleep=sleeps.append).get(req)
+    assert payload.content == b'{"ok": true}' and len(sleeps) == 1
+    folder = tmp_path / "src" / "ds" / payload.retrieved_at_utc[:10]
+    assert (folder / f"{payload.sha256}.json").read_bytes() == b'{"ok": true}'   # byte-for-byte
+    meta = json.loads((folder / f"{payload.sha256}.meta.json").read_text())
+    assert meta["request_params"] == {"a": 1} and meta["http_status"] == 200
+    assert meta["sha256"] == payload.sha256 and payload.archive_path.endswith(".json")
+
+
+def test_fetcher_fails_closed_on_client_error():
+    req = Request("https://example.test/x", None, "ds")
+    session = FakeSession([("", FakeResponse(b"bad request", 400))])
+    with pytest.raises(SourceUnavailable):
+        Fetcher(None, session=session, sleep=lambda s: None).get(req)
+    assert len(session.calls) == 1   # 400 is not retried
+
+
+def test_allowed_status_is_returned_not_raised():
+    req = Request("https://example.test/missing", None, "ds", allow_status=(404,))
+    session = FakeSession([("", FakeResponse(b"nope", 404))])
+    assert Fetcher(None, session=session).get(req).status == 404
+
+
+class TinySource:
+    source_id = "tiny"
+    title = "test"
+    max_chunk_days = 2
+    update_overlap_days = 1
+
+    def __init__(self, values):
+        self.values = values
+
+    def plan(self, start, end, fetch):
+        return [Request("https://example.test/tiny", {"start": start.isoformat()}, "ds", "S1")]
+
+    def parse(self, payload):
+        day = json.loads(payload.content)["day"]
+        return ParseResult([Observation("tiny", "ds", "S1", f"{day}T00:00:00Z", "instant_utc",
+                                        "water_level", "instantaneous", self.values[day], "m",
+                                        str(self.values[day]), "m", raw_sha256=payload.sha256)])
+
+
+def _tiny_session(days):
+    responses = [FakeResponse(json.dumps({"day": d}).encode()) for d in days]
+    s = FakeSession([])
+    s.get = lambda url, params=None, timeout=None, headers=None: responses.pop(0)
+    return s
+
+
+def test_rerun_replaces_rows_instead_of_duplicating(store):
+    src = TinySource({"2026-01-01": 1.0, "2026-01-03": 2.0})
+    days = ["2026-01-01", "2026-01-03"]
+    run_source(src, date(2026, 1, 1), date(2026, 1, 4), store, Fetcher(None, session=_tiny_session(days)))
+    src.values["2026-01-01"] = 1.5   # provider revised a provisional value
+    report = run_source(src, date(2026, 1, 1), date(2026, 1, 4), store,
+                        Fetcher(None, session=_tiny_session(days)))
+    assert report.status == "succeeded" and report.requests == 2
+    rows = store.db.execute("SELECT timestamp_utc, value FROM observations ORDER BY 1").fetchall()
+    assert rows == [("2026-01-01T00:00:00Z", 1.5), ("2026-01-03T00:00:00Z", 2.0)]
+    runs = store.db.execute("SELECT status FROM ingest_runs").fetchall()
+    assert runs == [("succeeded",), ("succeeded",)]
+    assert store.db.execute("SELECT COUNT(*) FROM raw_files").fetchone()[0] == 4
+
+
+def test_failed_run_is_recorded_and_raised(store):
+    session = FakeSession([("", FakeResponse(b"no", 400))])
+    with pytest.raises(SourceUnavailable):
+        run_source(TinySource({}), date(2026, 1, 1), date(2026, 1, 1), store,
+                   Fetcher(None, session=session, sleep=lambda s: None))
+    status, error = store.db.execute("SELECT status, error FROM ingest_runs").fetchone()
+    assert status == "failed" and "SourceUnavailable" in error
+
+
+def test_update_window_starts_from_latest_minus_overlap(store):
+    src = TinySource({"2026-01-03": 2.0})
+    with pytest.raises(LookupError):
+        update_window(store, src)
+    run_source(src, date(2026, 1, 3), date(2026, 1, 3), store,
+               Fetcher(None, session=_tiny_session(["2026-01-03"])))
+    assert update_window(store, src, today=date(2026, 1, 10)) == (date(2026, 1, 2), date(2026, 1, 10))
