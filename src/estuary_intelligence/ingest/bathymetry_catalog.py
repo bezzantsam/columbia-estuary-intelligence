@@ -22,6 +22,12 @@ Every response body goes through :class:`Fetcher` into the raw archive and the
 ``asset_id``; assets that disappear upstream are kept (``retrieved_at_utc``
 shows when each was last seen). Nothing here downloads survey ZIPs or rasters
 except :func:`fetch_asset`, which streams one file on explicit request.
+
+The eHydro index does not state a survey's vertical datum. When :func:`fetch_asset`
+downloads an eHydro survey ZIP it opens the ZIP, reads the survey's FGDC metadata
+XML (see :data:`EHYDRO_METADATA_RULE`) with :func:`parse_ehydro_metadata`, and
+writes ``vertical_datum``, ``vertical_units`` and ``datum_metadata_json`` on that
+row. Catalog refreshes keep those three values once they have been read.
 """
 from __future__ import annotations
 
@@ -34,8 +40,10 @@ import re
 from typing import Any
 from urllib.parse import urlsplit
 import xml.etree.ElementTree as ET
+import zipfile
 
-from .core import USER_AGENT, Fetcher, RawPayload, Request, SourceUnavailable, Store, iso_utc, utc_now
+from .core import (BATHYMETRY_COLUMNS_1_2, USER_AGENT, Fetcher, RawPayload, Request, SourceUnavailable, Store,
+                   add_missing_columns, iso_utc, utc_now)
 
 SOURCE_ID = "bathymetry_catalog"
 
@@ -63,7 +71,8 @@ CREATE TABLE IF NOT EXISTS bathymetry_assets (
     download_url TEXT NOT NULL, bytes INTEGER,
     horizontal_datum TEXT, vertical_datum TEXT,
     outline_json TEXT, source_record_json TEXT,
-    raw_sha256 TEXT, retrieved_at_utc TEXT NOT NULL
+    raw_sha256 TEXT, retrieved_at_utc TEXT NOT NULL,
+    vertical_units TEXT, datum_metadata_json TEXT
 );
 CREATE INDEX IF NOT EXISTS bathy_bbox ON bathymetry_assets (minlon, maxlon, minlat, maxlat);
 """
@@ -94,19 +103,40 @@ class BathymetryAsset:
     source_record_json: str | None  # the provider's original record, unchanged
     raw_sha256: str | None
     retrieved_at_utc: str
+    vertical_units: str | None = None       # eHydro: read from the survey ZIP's XML by fetch_asset
+    datum_metadata_json: str | None = None  # eHydro: which XML was read, its sha256, what it said
 
 
 ASSET_COLUMNS = [f.name for f in fields(BathymetryAsset)]
+# Read from the survey's own files on fetch; a catalog refresh must not wipe them.
+DATUM_COLUMNS = ("vertical_datum", "vertical_units", "datum_metadata_json")
 
 
 def ensure_table(store: Store) -> None:
     store.db.executescript(_DDL)
+    add_missing_columns(store.db, "bathymetry_assets", BATHYMETRY_COLUMNS_1_2)  # table made before 1.2
 
 
 def upsert_assets(store: Store, assets: list[BathymetryAsset]) -> int:
+    """Insert or update by ``asset_id``.
+
+    Every column takes the new value, except that once ``datum_metadata_json`` is set (the
+    datum was read from the survey's own XML by :func:`fetch_asset`), the three
+    :data:`DATUM_COLUMNS` keep their stored values.
+    """
     ensure_table(store)
-    sql = (f"INSERT OR REPLACE INTO bathymetry_assets ({', '.join(ASSET_COLUMNS)}) "
-           f"VALUES ({', '.join('?' * len(ASSET_COLUMNS))})")
+    keep = "bathymetry_assets.datum_metadata_json IS NOT NULL"
+    sets = []
+    for col in ASSET_COLUMNS:
+        if col == "asset_id":
+            continue
+        if col in DATUM_COLUMNS:
+            sets.append(f"{col}=CASE WHEN {keep} THEN bathymetry_assets.{col} ELSE excluded.{col} END")
+        else:
+            sets.append(f"{col}=excluded.{col}")
+    sql = (f"INSERT INTO bathymetry_assets ({', '.join(ASSET_COLUMNS)}) "
+           f"VALUES ({', '.join('?' * len(ASSET_COLUMNS))}) "
+           f"ON CONFLICT(asset_id) DO UPDATE SET {', '.join(sets)}")
     store.db.executemany(sql, [astuple(a) for a in assets])
     return len(assets)
 
@@ -344,6 +374,175 @@ def _cudem(store: Store, fetcher: Fetcher, report: CatalogReport) -> None:
     report.assets = len(assets)
 
 
+# --------------------------------------------------------------------------- eHydro survey metadata
+
+EHYDRO_METADATA_RULE = (
+    "root-level ZIP member named <surveyjobidpk>.XML (case-insensitive); else the only "
+    "root-level *.xml; else none. Files in sub-folders (e.g. <job>_tin/metadata.xml, the ArcGIS "
+    "geoprocessing history of the TIN) are never used.")
+EHYDRO_METADATA_MAX_BYTES = 5 * 1024 * 1024
+# eHydro's template writes this literal text in place of an empty value.
+_EHYDRO_NULL_TEXT = "{null value / empty field entry}"
+
+
+def _text(el: ET.Element | None) -> str | None:
+    """Element text with outer whitespace removed; None if absent, empty or eHydro's null marker."""
+    if el is None or el.text is None:
+        return None
+    t = el.text.strip()
+    if not t or t.lower() == _EHYDRO_NULL_TEXT:
+        return None
+    return t
+
+
+def _eainfo_attrs(root: ET.Element) -> dict[str, ET.Element]:
+    """FGDC ``eainfo/detailed/attr`` elements by ``attrlabl`` (first occurrence wins)."""
+    out: dict[str, ET.Element] = {}
+    for attr in root.findall("./eainfo/detailed/attr"):
+        label = _text(attr.find("attrlabl"))
+        if label and label not in out:
+            out[label] = attr
+    return out
+
+
+def _first(root: ET.Element, attrs: dict[str, ET.Element],
+           candidates: list[tuple[str, str]]) -> tuple[str | None, str | None]:
+    """First non-empty value among (source name, path). ``attr:<label>`` reads that attribute's
+    enumerated-domain value (``attrdomv/edom/edomv``); anything else is a path from the root."""
+    for name, path in candidates:
+        if path.startswith("attr:"):
+            attr = attrs.get(path[5:])
+            values = [_text(v) for v in attr.findall("./attrdomv/edom/edomv")] if attr is not None else []
+            values = [v for v in values if v]
+            if len(values) == 1:          # several enumerated values = a code list, not a statement
+                return values[0], name
+            continue
+        value = _text(root.find(path))
+        if value:
+            return value, name
+    return None, None
+
+
+def _vertical_note(abstract: str | None) -> str | None:
+    """The abstract's ``Vertical Datum:`` passage, verbatim: the sentence that starts it and the
+    following sentences while each mentions a datum. None if the abstract has no such label."""
+    if not abstract:
+        return None
+    i = abstract.find("Vertical Datum:")
+    if i < 0:
+        return None
+    sentences = re.split(r"(?<=\.)\s+(?=[A-Z])", abstract[i:])
+    keep = [sentences[0]]
+    for sent in sentences[1:]:
+        if "datum" not in sent.lower():
+            break
+        keep.append(sent)
+    return " ".join(s.strip() for s in keep)
+
+
+def parse_ehydro_metadata(xml_bytes: bytes) -> dict[str, Any]:
+    """Datum and coordinate facts stated in one eHydro survey's FGDC metadata XML.
+
+    Every value is the provider's text as written (outer whitespace removed) or None when the
+    XML does not state it; nothing is defaulted or inferred. Vertical datum and units are taken
+    from the standard FGDC elements if present (``spref/vertdef/depthsys``, then ``altsys``),
+    otherwise from the eHydro attribute domains ``elevationDatum`` / ``elevationUOM``; the
+    ``*_source`` keys say which. ``attribute_ranges`` lists every attribute with a range domain
+    (e.g. ``Z_depth``) with its definition, min, max and unit, so the depth sign convention can be
+    read from the provider's own words. Raises ValueError for XML that is not well formed or
+    carries a DOCTYPE (none is expected; refused rather than expanded).
+    """
+    if b"<!DOCTYPE" in xml_bytes[:4096].upper():
+        raise ValueError("metadata XML has a DOCTYPE; refused")
+    try:
+        root = ET.fromstring(xml_bytes)
+    except ET.ParseError as exc:
+        raise ValueError(f"metadata XML not well formed: {exc}") from exc
+    attrs = _eainfo_attrs(root)
+    vdatum, vdatum_src = _first(root, attrs, [
+        ("fgdc_depthsys", "./spref/vertdef/depthsys/depthdn"),
+        ("fgdc_altsys", "./spref/vertdef/altsys/altdatum"),
+        ("ehydro_attr_elevationDatum", "attr:elevationDatum")])
+    vunits, vunits_src = _first(root, attrs, [
+        ("fgdc_depthsys", "./spref/vertdef/depthsys/depthdu"),
+        ("fgdc_altsys", "./spref/vertdef/altsys/altunits"),
+        ("ehydro_attr_elevationUOM", "attr:elevationUOM")])
+    survey_stamp, _ = _first(root, attrs, [("ehydro_attr_SurveyDateStamp", "attr:SurveyDateStamp")])
+    ranges = {}
+    for label, attr in attrs.items():
+        rdom = attr.find("./attrdomv/rdom")
+        if rdom is not None:
+            ranges[label] = {"definition": _text(attr.find("attrdef")),
+                             "min": _text(rdom.find("rdommin")), "max": _text(rdom.find("rdommax")),
+                             "unit": _text(rdom.find("attrunit"))}
+    horiz = "./spref/horizsys"
+    return {
+        "metadata_standard": _text(root.find("./metainfo/metstdn")),
+        "metadata_standard_version": _text(root.find("./metainfo/metstdv")),
+        "title": _text(root.find("./idinfo/citation/citeinfo/title")),
+        "vertical_datum": vdatum, "vertical_datum_source": vdatum_src,
+        "vertical_units": vunits, "vertical_units_source": vunits_src,
+        "vertical_datum_note": _vertical_note(_text(root.find("./idinfo/descript/abstract"))),
+        "horizontal_datum": _text(root.find(f"{horiz}/geodetic/horizdn")),
+        "ellipsoid": _text(root.find(f"{horiz}/geodetic/ellips")),
+        "grid_system": _text(root.find(f"{horiz}/planar/gridsys/gridsysn")),
+        "grid_zone": _text(root.find(f"{horiz}/planar/gridsys/spcs/spcszone")),
+        "map_projection": _text(root.find(f"{horiz}/planar/mapproj/mapprojn")),
+        "planar_units": _text(root.find(f"{horiz}/planar/planci/plandu")),
+        "publication_date": _text(root.find("./idinfo/citation/citeinfo/pubdate")),
+        "time_period_date": _text(root.find("./idinfo/timeperd/timeinfo/sngdate/caldate")),
+        "survey_date_stamp": survey_stamp,
+        "metadata_date": _text(root.find("./metainfo/metd")),
+        "attribute_ranges": ranges or None,
+    }
+
+
+def select_ehydro_metadata_member(names: list[str], survey_job: str) -> tuple[str | None, str | None]:
+    """(member name, rule used) for the survey's metadata XML in a ZIP listing, per
+    :data:`EHYDRO_METADATA_RULE`; (None, None) when no member qualifies."""
+    root_xml = [n for n in names if "/" not in n and n.lower().endswith(".xml")]
+    exact = [n for n in root_xml if n.lower() == f"{survey_job}.xml".lower()]
+    if len(exact) == 1:
+        return exact[0], "job_named_root_xml"
+    if not exact and len(root_xml) == 1:
+        return root_xml[0], "sole_root_xml"
+    return None, None
+
+
+def read_ehydro_zip_datum(zip_path: Path, survey_job: str) -> dict[str, Any]:
+    """Open a downloaded eHydro survey ZIP and read its metadata XML.
+
+    Returns a record for ``datum_metadata_json``: rule, member, its bytes and sha256, and
+    ``extracted`` (the :func:`parse_ehydro_metadata` dict) -- or ``error`` instead of
+    ``extracted`` when no member qualifies, the member is too large or the XML cannot be parsed.
+    """
+    rec: dict[str, Any] = {"rule": EHYDRO_METADATA_RULE, "member": None, "selected_by": None}
+    try:
+        with zipfile.ZipFile(zip_path) as zf:
+            names = zf.namelist()
+            member, how = select_ehydro_metadata_member(names, survey_job)
+            if member is None:
+                rec["error"] = "no metadata XML matched the rule"
+                rec["root_xml_members"] = sorted(n for n in names if "/" not in n and n.lower().endswith(".xml"))
+                return rec
+            rec["member"], rec["selected_by"] = member, how
+            size = zf.getinfo(member).file_size
+            rec["member_bytes"] = size
+            if size > EHYDRO_METADATA_MAX_BYTES:
+                rec["error"] = f"metadata member is {size} bytes, over the {EHYDRO_METADATA_MAX_BYTES} limit"
+                return rec
+            data = zf.read(member)
+    except zipfile.BadZipFile as exc:
+        rec["error"] = f"not a readable ZIP: {exc}"
+        return rec
+    rec["member_sha256"] = hashlib.sha256(data).hexdigest()
+    try:
+        rec["extracted"] = parse_ehydro_metadata(data)
+    except ValueError as exc:
+        rec["error"] = str(exc)
+    return rec
+
+
 # --------------------------------------------------------------------------- shared
 
 def _run(store: Store, report: CatalogReport, body) -> CatalogReport:
@@ -400,14 +599,22 @@ def assets_covering(store: Store, lat: float, lon: float, kind: str | None = Non
 
 def fetch_asset(store: Store, asset_id: str, dest: str | Path, session: Any = None,
                 chunk: int = 1 << 20) -> tuple[Path, str, int]:
-    """Stream one catalogued file to ``dest`` (no extraction); returns (path, sha256, bytes)."""
+    """Stream one catalogued file to ``dest``; returns (path, sha256, bytes).
+
+    Nothing is extracted to disk. For an eHydro survey ZIP, once the download is complete (and
+    size-checked when the catalog knows the size) the survey's metadata XML is read from inside
+    the ZIP and the row's ``vertical_datum``, ``vertical_units`` and ``datum_metadata_json`` are
+    updated and committed. ``datum_metadata_json`` also records the ZIP's sha256 and when it was
+    read. If the XML is missing or unreadable the two datum columns stay NULL and the reason is
+    stored in ``datum_metadata_json.error``; the download itself still succeeds.
+    """
     import requests
     ensure_table(store)
-    row = store.db.execute("SELECT download_url, bytes FROM bathymetry_assets WHERE asset_id=?",
+    row = store.db.execute("SELECT download_url, bytes, provider FROM bathymetry_assets WHERE asset_id=?",
                            (asset_id,)).fetchone()
     if row is None:
         raise LookupError(f"unknown asset_id {asset_id}; run bathymetry-catalog first")
-    url, expected = row
+    url, expected, provider = row
     dest = Path(dest)
     dest.mkdir(parents=True, exist_ok=True)
     name = Path(urlsplit(url).path).name
@@ -428,7 +635,26 @@ def fetch_asset(store: Store, asset_id: str, dest: str | Path, session: Any = No
         raise SourceUnavailable(f"{name}: got {n} bytes, catalog says {expected}")
     tmp.replace(target)
     sha = digest.hexdigest()
-    (dest / f"{name}.meta.json").write_text(json.dumps({
-        "asset_id": asset_id, "url": url, "bytes": n, "sha256": sha,
-        "retrieved_at_utc": iso_utc(utc_now())}, indent=2) + "\n", encoding="utf-8")
+    meta: dict[str, Any] = {"asset_id": asset_id, "url": url, "bytes": n, "sha256": sha,
+                            "retrieved_at_utc": iso_utc(utc_now())}
+    if provider == "usace_ehydro" and name.lower().endswith(".zip"):
+        datum = record_ehydro_datum(store, asset_id, target, sha)
+        ex = datum.get("extracted") or {}
+        meta.update({"vertical_datum": ex.get("vertical_datum"), "vertical_units": ex.get("vertical_units"),
+                     "metadata_member": datum.get("member"), "metadata_sha256": datum.get("member_sha256"),
+                     "metadata_error": datum.get("error")})
+    (dest / f"{name}.meta.json").write_text(json.dumps(meta, indent=2) + "\n", encoding="utf-8")
     return target, sha, n
+
+
+def record_ehydro_datum(store: Store, asset_id: str, zip_path: Path, zip_sha256: str) -> dict[str, Any]:
+    """Read the datum from a downloaded eHydro ZIP and write it to the asset row (committed)."""
+    rec = read_ehydro_zip_datum(zip_path, asset_id.split(":", 1)[1])
+    rec["zip_sha256"] = zip_sha256
+    rec["read_at_utc"] = iso_utc(utc_now())
+    ex = rec.get("extracted") or {}
+    store.db.execute(
+        "UPDATE bathymetry_assets SET vertical_datum=?, vertical_units=?, datum_metadata_json=? WHERE asset_id=?",
+        (ex.get("vertical_datum"), ex.get("vertical_units"), json.dumps(rec, sort_keys=True), asset_id))
+    store.commit()
+    return rec
