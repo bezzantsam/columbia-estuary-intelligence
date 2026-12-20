@@ -1,0 +1,52 @@
+# Ingestion foundation: status and ranked next steps (2026-12-20)
+
+## Where it stands
+
+`feature/ingestion-foundation` (pushed 2026-12-19/20) holds the platform layer:
+11 registered pipelines plus a bathymetry catalog, one SQLite store, a raw archive, a
+data dictionary and a source inventory. The branch `claude/ingestion-verify-20261220` adds a
+`check` command, documents the `noaa_currents` pipeline (it existed but was missing from both
+docs) and adds a test that fails if a pipeline or variable is ever left out of the docs.
+
+Test suite on 2026-12-20: 197 passed, 1 expected failure (a known redaction limit in the
+satellite QA code, marked `xfail`). The ingest tests run offline against saved provider
+responses (see `tests/ingest/fixtures/README.md`).
+
+**Live retrieval was not re-run on 2026-12-20.** The cloud machine used for this review is
+blocked by its network settings from every provider host (CO-OPS, USGS, NDBC, NCEI, CoastWatch,
+CMOP, NWFSC, ODFW, WDFW). Two spot checks through a separate fetch tool answered with real
+data that day: CO-OPS Astoria water level for 2026-12-10 (240 six-minute values, preliminary)
+and the WDFW Buoy 10 creel page (2026 season through Sept. 30). The USGS API refused that fetch
+tool (robots rule), so USGS was not re-checked. The live fetches recorded in
+`docs/SOURCE_INVENTORY.md` were made on 2026-12-19/20 from another machine.
+
+To confirm on a machine that can reach the providers:
+
+```bash
+python -m estuary_intelligence.ingest check --source all
+python -m estuary_intelligence.ingest backfill --source all --start 2026-12-01 --end 2026-12-07
+```
+
+## Ranked next steps
+
+1. **Re-confirm every source live** with the two commands above on the Mac, and record the
+   result in the inventory. Nothing else should be trusted as current until this runs.
+2. **Zero catches for Dungeness trawl CPUE.** `nwfsc_trawl` stores positive catches only.
+   Crab.AI needs a per-tow table that has a zero for every in-box tow with no Dungeness row.
+   Derive it from the `haul` rows (a view, not invented rows). Small and high value.
+3. **ODFW recreational catch parsers**: ORBS halibut HTML tables (2002–2026) first, because they
+   are HTML; then the weekly ocean sport salmon PDFs. These close the largest gap in the
+   "ODFW recreational catch" line of the spec.
+4. **Buoy 10 history before 2023** from the ODFW lower Columbia summary PDFs (2008–2022), so
+   CHROME.AI has more than four seasons of Oregon-side estimates.
+5. **Estuary salinity and oxygen after Oct 2025.** Only CMOP saturn04 is still live. Retry the
+   NANOOS ERDDAP (timed out on 2026-12-19) from the Mac and look for a replacement mouth station.
+6. **WDFW catch record card and Ocean Sampling Program** annual PDFs (about a two-year lag).
+7. **NOAA estuary juvenile-salmon purse seine** (NWFSC InPort 30834): the data link returned
+   HTTP 504 every time. Ask the contact listed on InPort for an export.
+8. **ODFW crab research pot CPUE**: no public Columbia dataset exists (Yaquina and Alsea only,
+   as figures). This needs a data request to the ODFW shellfish program, not code.
+9. **eHydro vertical datum**: read it from each survey ZIP's XML when a survey is fetched, so
+   channel depths can be compared with CUDEM (NAVD88) and CO-OPS (MLLW).
+10. **Schema versioning** for `cei.sqlite` (a `schema_version` table and a migration step)
+    before a second app reads the store.

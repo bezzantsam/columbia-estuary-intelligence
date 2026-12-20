@@ -61,6 +61,7 @@ The initial workflow records: eligible clear-pixel fraction, approximate water-p
 
 ```bash
 python -m estuary_intelligence.ingest sources                       # list pipelines
+python -m estuary_intelligence.ingest check --source all            # does each source answer from this machine? writes nothing
 python -m estuary_intelligence.ingest backfill --source all --start 2024-01-01 --end 2024-12-31
 python -m estuary_intelligence.ingest update --source all           # newest stored day minus overlap -> today
 python -m estuary_intelligence.ingest export --source usgs_waterdata --output outputs/usgs.csv
