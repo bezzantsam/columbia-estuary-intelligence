@@ -10,7 +10,7 @@ import pytest
 
 from estuary_intelligence.ingest.core import Fetcher, RawArchive, run_source
 from estuary_intelligence.ingest.sources.odfw_buoy10 import (
-    PAGE_URL, OdfwBuoy10, discover_pdfs, extract_text, parse_text)
+    LAYOUTS, PAGE_URL, OdfwBuoy10, discover_pdfs, extract_text, parse_text)
 from estuary_intelligence.ingest.units import CANONICAL_UNITS
 
 from .conftest import FakeResponse, FakeSession, fixture_bytes
@@ -66,7 +66,7 @@ def test_layout_detection_and_day_rows(year, layout, n_days, first, last):
 def test_catch_summary_values_and_fields():
     rows = rows_for(2026).observations
     aug1 = {r.variable: r for r in rows if r.timestamp_utc == "2026-08-01T00:00:00Z"}
-    assert set(aug1) == {v for v in CANONICAL_UNITS if v.startswith("est_")}
+    assert set(aug1) == {v for v in LAYOUTS["catch_summary"]["columns"] if v}
     assert [aug1[v].value for v in ("est_boats", "est_angler_trips", "est_chinook_retained",
                                     "est_coho_retained", "est_steelhead_retained", "est_total_retained",
                                     "est_chinook_released", "est_coho_released",
