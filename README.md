@@ -97,6 +97,8 @@ python -m estuary_intelligence.ingest export --source usgs_waterdata --output ou
 
 To see the data, run `python -m estuary_intelligence.ingest dashboard` and open `outputs/dashboard/index.html`: one self-contained page (no server, no network requests) with latest values, the Astoria tide against its prediction, daily means for flow, temperature, salinity, oxygen, waves, wind and turbidity, the salmon fisheries, and a freshness table for every source. Only values that pass the plausibility screen are plotted and gaps are left as gaps. The daily job rebuilds it after each update.
 
+To see the plume, run `python -m estuary_intelligence.plume_view` and open `outputs/plume/index.html`. For each Sentinel-2 pass recorded in `results/first_scenes` it reads the public imagery over a 62 km box around the mouth (two tiles joined, 30 m) and shows a true-colour image beside a water-colour layer (red-band surface reflectance over classified water, one fixed scale for every pass), with the tide, river flow and wind at the overpass. The layer is an uncalibrated optical proxy and the page says so; it is not measured turbidity.
+
 To keep the data current, run `scripts/install_daily_update.sh`. It installs a per-user launchd job that runs `scripts/daily_update.sh` at 06:15 every day, with logs in `outputs/logs/`; remove it with `--uninstall`. The repo deliberately contains no hosted scheduler. Use the `observations_screened` view to get each value with a `screen_flag` (`pass`, `out_of_plausible_range`, `null_value`, `no_range_defined`). See `docs/SOURCE_INVENTORY.md` for sources and `docs/DATA_DICTIONARY.md` for the schema. Tests in `tests/ingest/` run offline against trimmed real responses.
 
 ## Core question

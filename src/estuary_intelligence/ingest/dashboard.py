@@ -54,6 +54,33 @@ DAILY_CHARTS: list[dict[str, Any]] = [
          ("SATURN-03, 13 m", "cmop_saturn", "saturn03", "dissolved_oxygen", "instantaneous", "saturn03_1300_R_Oxygen"),
          ("SATURN-07, 1 m", "cmop_saturn", "saturn07", "dissolved_oxygen", "instantaneous", "saturn07_100_F_Oxygen"),
      ]},
+    {"id": "offshore_oxygen", "title": "Offshore oxygen by depth", "unit": "mg/L",
+     "note": "SATURN-02 buoy off the mouth. It reports for part of each year only; low oxygen near the bottom shows here first.",
+     "series": [
+         ("1 m", "cmop_saturn", "saturn02", "dissolved_oxygen", "instantaneous", "saturn02_100_P_Oxygen"),
+         ("11 m", "cmop_saturn", "saturn02", "dissolved_oxygen", "instantaneous", "saturn02_1100_P_Oxygen"),
+         ("21 m", "cmop_saturn", "saturn02", "dissolved_oxygen", "instantaneous", "saturn02_2100_P_Oxygen"),
+         ("35 m", "cmop_saturn", "saturn02", "dissolved_oxygen", "instantaneous", "saturn02_3500_P_Oxygen"),
+     ]},
+    {"id": "sst", "title": "Ocean surface temperature from satellite", "unit": "°C",
+     "note": "NOAA OISST grid cell just off the mouth. The preliminary product fills the weeks the final one has not reached.",
+     "series": [
+         ("Final", "erddap_oisst", "oisst_46.125_-124.125", "sea_surface_temperature", "daily_mean_gridded", "oisst_v21_daily"),
+         ("Preliminary", "erddap_oisst", "oisst_46.125_-124.125", "sea_surface_temperature", "daily_mean_gridded", "oisst_v21_daily_preliminary"),
+     ]},
+    {"id": "chlorophyll", "title": "Chlorophyll fluorescence", "unit": "µg/L",
+     "note": "CMOP sensor estimates, not lab chlorophyll.",
+     "series": [
+         ("Mott Basin, 0.3 m", "cmop_saturn", "saturn04", "chlorophyll_fluorescence", "instantaneous", "saturn04_30_F_Fluorometer"),
+         ("SATURN-03, 2.4 m", "cmop_saturn", "saturn03", "chlorophyll_fluorescence", "instantaneous", "saturn03_240_A_Fluorometer"),
+     ]},
+    {"id": "estuary_turbidity", "title": "Estuary turbidity", "unit": "NTU",
+     "note": "CMOP sensors. NTU is a different scale from the river sensor's FNU.",
+     "series": [
+         ("Mott Basin, 0.3 m", "cmop_saturn", "saturn04", "turbidity_ntu", "instantaneous", "saturn04_30_F_Turbidity"),
+         ("SATURN-03, 2.4 m", "cmop_saturn", "saturn03", "turbidity_ntu", "instantaneous", "saturn03_240_A_Turbidity"),
+         ("SATURN-03, 13 m", "cmop_saturn", "saturn03", "turbidity_ntu", "instantaneous", "saturn03_1300_R_Turbidity"),
+     ]},
     {"id": "waves", "title": "Wave height", "unit": "m",
      "note": "Significant wave height at the two NDBC buoys.",
      "series": [

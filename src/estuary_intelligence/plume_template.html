@@ -1,0 +1,227 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Columbia River plume</title>
+<style>
+  :root { color-scheme: dark; --page: #07090c; --panel: #11151b; --line: rgba(255,255,255,0.10);
+          --ink: #eef1f4; --ink-2: #9aa3ad; --accent: #7fd1c4; }
+  * { box-sizing: border-box; }
+  html, body { margin: 0; background: var(--page); color: var(--ink);
+               font: 14px/1.45 system-ui, -apple-system, "Segoe UI", sans-serif; }
+  main { max-width: 1500px; margin: 0 auto; padding: 22px 20px 40px; }
+  header { display: flex; justify-content: space-between; align-items: flex-end; gap: 16px; flex-wrap: wrap; margin-bottom: 14px; }
+  h1 { font-size: 26px; font-weight: 650; letter-spacing: -0.015em; margin: 0; }
+  header p { margin: 3px 0 0; color: var(--ink-2); }
+  .seg { display: inline-flex; border: 1px solid var(--line); border-radius: 9px; overflow: hidden; background: var(--panel); }
+  .seg button { border: 0; background: transparent; color: var(--ink-2); padding: 8px 14px; font: inherit; cursor: pointer; }
+  .seg button:hover { background: rgba(255,255,255,0.06); }
+  .seg button[aria-pressed="true"] { background: rgba(255,255,255,0.12); color: var(--ink); font-weight: 600; }
+  .layout { display: grid; grid-template-columns: minmax(0, 1fr) 300px; gap: 16px; align-items: start; }
+  @media (max-width: 980px) { .layout { grid-template-columns: 1fr; } }
+  .stage { position: relative; border-radius: 12px; overflow: hidden; border: 1px solid var(--line);
+           background: #10121a; user-select: none; touch-action: pan-y; }
+  .stage img { display: block; width: 100%; height: auto; pointer-events: none; }
+  .stage img.top { position: absolute; inset: 0; height: 100%; }
+  .divider { position: absolute; top: 0; bottom: 0; width: 2px; background: #fff; box-shadow: 0 0 0 1px rgba(0,0,0,0.35); cursor: ew-resize; }
+  .divider::after { content: "◂ ▸"; position: absolute; top: 50%; left: 50%; transform: translate(-50%, -50%);
+                    background: #fff; color: #10121a; font-size: 12px; font-weight: 700; letter-spacing: 1px;
+                    padding: 7px 8px; border-radius: 999px; white-space: nowrap; box-shadow: 0 2px 10px rgba(0,0,0,0.45); }
+  .divider::before { content: ""; position: absolute; top: 0; bottom: 0; left: -18px; right: -18px; }
+  .tag { position: absolute; top: 12px; padding: 4px 10px; border-radius: 999px; background: rgba(7,9,12,0.72);
+         font-size: 12px; font-weight: 600; backdrop-filter: blur(6px); }
+  .tag.l { left: 12px; } .tag.r { right: 12px; }
+  .place { position: absolute; transform: translate(-50%, -50%); font-size: 12px; font-weight: 600; color: #fff;
+           text-shadow: 0 1px 3px rgba(0,0,0,0.95), 0 0 8px rgba(0,0,0,0.8); white-space: nowrap; pointer-events: none; }
+  .place.big { font-size: 13px; letter-spacing: 0.18em; text-transform: uppercase; font-weight: 500; opacity: 0.9; }
+  .place.dot::before { content: ""; display: inline-block; width: 6px; height: 6px; border-radius: 50%; background: #fff;
+                       margin-right: 6px; vertical-align: 1px; box-shadow: 0 0 0 2px rgba(0,0,0,0.5); }
+  .scale { position: absolute; left: 14px; bottom: 14px; font-size: 11.5px; color: #fff; text-shadow: 0 1px 3px rgba(0,0,0,0.9); }
+  .scale i { display: block; height: 4px; border: 1px solid #fff; border-top: 0; margin-top: 3px; }
+  .legend { position: absolute; right: 14px; bottom: 14px; background: rgba(7,9,12,0.74); backdrop-filter: blur(6px);
+            border-radius: 10px; padding: 9px 11px; font-size: 11.5px; width: 240px; }
+  .legend .bar { height: 10px; border-radius: 3px; margin: 6px 0 3px; }
+  .legend .ends { display: flex; justify-content: space-between; color: var(--ink-2); font-variant-numeric: tabular-nums; }
+  aside { display: grid; gap: 10px; }
+  .scenes { display: grid; gap: 6px; }
+  .scenes button { text-align: left; border: 1px solid var(--line); background: var(--panel); color: var(--ink);
+                   border-radius: 10px; padding: 9px 12px; font: inherit; cursor: pointer; display: flex;
+                   justify-content: space-between; align-items: baseline; gap: 10px; }
+  .scenes button:hover { border-color: rgba(255,255,255,0.28); }
+  .scenes button[aria-pressed="true"] { border-color: var(--accent); background: #16222a; }
+  .scenes small { color: var(--ink-2); font-variant-numeric: tabular-nums; }
+  .card { background: var(--panel); border: 1px solid var(--line); border-radius: 10px; padding: 12px 14px; }
+  .card h2 { font-size: 12px; text-transform: uppercase; letter-spacing: 0.07em; color: var(--ink-2); font-weight: 600; margin: 0 0 8px; }
+  .fact { display: flex; justify-content: space-between; align-items: baseline; gap: 10px; padding: 6px 0; border-top: 1px solid var(--line); }
+  .fact:first-of-type { border-top: 0; }
+  .fact span { color: var(--ink-2); }
+  .fact b { font-size: 17px; font-weight: 650; text-align: right; }
+  .fact b small { display: block; font-size: 12px; font-weight: 400; color: var(--ink-2); }
+  .note { color: var(--ink-2); font-size: 12.5px; }
+  .note strong { color: var(--ink); font-weight: 600; }
+  footer { color: var(--ink-2); font-size: 12px; margin-top: 14px; }
+</style>
+</head>
+<body>
+<main>
+  <header>
+    <div>
+      <h1>Columbia River plume</h1>
+      <p id="sub"></p>
+      <p><a href="../dashboard/index.html" style="color:var(--accent)">Open the data dashboard</a></p>
+    </div>
+    <div class="seg" id="mode" role="group" aria-label="View">
+      <button data-mode="true">True colour</button>
+      <button data-mode="split">Compare</button>
+      <button data-mode="water">Water colour</button>
+    </div>
+  </header>
+  <div class="layout">
+    <div class="stage" id="stage">
+      <img id="imgBase" alt="">
+      <img id="imgTop" class="top" alt="">
+      <div class="divider" id="divider" role="slider" tabindex="0" aria-label="Compare position" aria-valuemin="0" aria-valuemax="100"></div>
+      <span class="tag l" id="tagL">True colour</span>
+      <span class="tag r" id="tagR">Water colour</span>
+      <div id="places"></div>
+      <div class="scale" id="scale"></div>
+      <div class="legend" id="legend"></div>
+    </div>
+    <aside>
+      <div class="scenes" id="scenes" role="group" aria-label="Satellite pass"></div>
+      <div class="card">
+        <h2>At the moment of the image</h2>
+        <div id="facts"></div>
+      </div>
+      <div class="card note" id="read"></div>
+    </aside>
+  </div>
+  <footer id="foot"></footer>
+</main>
+<script>
+const DATA = /*__PLUME_DATA__*/null;
+const PT = 'America/Los_Angeles';
+const $ = (tag, attrs = {}, text) => { const el = document.createElement(tag);
+  for (const [k, v] of Object.entries(attrs)) el.setAttribute(k, v);
+  if (text !== undefined) el.textContent = text; return el; };
+const num = (v, d = 0) => v.toLocaleString('en-US', { minimumFractionDigits: d, maximumFractionDigits: d });
+const fmt = (iso, opts) => new Intl.DateTimeFormat('en-US', { timeZone: PT, ...opts }).format(Date.parse(iso));
+const STATE = { scene: DATA.scenes.length - 1, mode: 'split', pos: 50 };
+const el = id => document.getElementById(id);
+
+document.getElementById('sub').textContent =
+  `${DATA.scenes.length} clear Sentinel-2 passes over the river mouth, ${num(DATA.width_km)} km across at ${DATA.resolution_m} m per pixel.`;
+
+/* places, scale bar, legend: fixed for every scene */
+for (const p of DATA.places) {
+  const big = p.name === 'Pacific Ocean' || p.name === 'Columbia River';
+  const dot = p.name === 'Astoria' || p.name === 'Cape Disappointment';
+  const s = $('span', { class: 'place' + (big ? ' big' : '') + (dot ? ' dot' : ''),
+                        style: `left:${(p.x * 100).toFixed(2)}%;top:${(p.y * 100).toFixed(2)}%` }, p.name);
+  el('places').append(s);
+}
+const km = 10, scale = el('scale');
+scale.append(`${km} km`);
+scale.append($('i', { style: `width:${(km / DATA.width_km * 100).toFixed(3)}cqw` }));
+const legend = el('legend');
+legend.append($('div', {}, 'Red-band surface reflectance over water'));
+legend.append($('div', { class: 'bar', style: 'background:linear-gradient(90deg,' +
+  DATA.proxy_ramp.map(([s, c]) => `${c} ${s * 100}%`).join(',') + ')' }));
+const ends = $('div', { class: 'ends' });
+ends.append($('span', {}, `${DATA.proxy_range[0].toFixed(2)} clearer`), $('span', {}, `more turbid ${DATA.proxy_range[1].toFixed(2)}+`));
+legend.append(ends);
+
+const sceneBtns = DATA.scenes.map((s, i) => {
+  const b = $('button', { type: 'button' });
+  b.append($('span', {}, fmt(s.acquired_utc, { month: 'short', day: 'numeric', year: 'numeric' })));
+  const c = s.context;
+  b.append($('small', {}, [c.tide_direction ? `${c.tide_direction} tide` : null,
+    c.flow_m3s !== null ? `${num(c.flow_m3s)} m³/s` : null].filter(Boolean).join(' · ')));
+  b.addEventListener('click', () => { STATE.scene = i; render(); });
+  el('scenes').append(b);
+  return b;
+});
+
+function fact(label, value, sub) {
+  const row = $('div', { class: 'fact' });
+  const b = $('b', {}, value);
+  if (sub) b.append($('small', {}, sub));
+  row.append($('span', {}, label), b);
+  return row;
+}
+const compass = d => ['N','NNE','NE','ENE','E','ESE','SE','SSE','S','SSW','SW','WSW','W','WNW','NW','NNW'][Math.round(d / 22.5) % 16];
+
+function render() {
+  const s = DATA.scenes[STATE.scene], c = s.context;
+  sceneBtns.forEach((b, i) => b.setAttribute('aria-pressed', String(i === STATE.scene)));
+  document.querySelectorAll('#mode button').forEach(b => b.setAttribute('aria-pressed', String(b.dataset.mode === STATE.mode)));
+  const when = fmt(s.acquired_utc, { month: 'long', day: 'numeric', year: 'numeric' });
+  el('imgBase').src = s.water_colour; el('imgBase').alt = `Water-colour layer, ${when}`;
+  el('imgTop').src = s.true_colour;  el('imgTop').alt = `True-colour satellite image, ${when}`;
+  const pos = STATE.mode === 'true' ? 100 : STATE.mode === 'water' ? 0 : STATE.pos;
+  el('imgTop').style.clipPath = `inset(0 ${100 - pos}% 0 0)`;
+  const split = STATE.mode === 'split';
+  el('divider').style.display = split ? '' : 'none';
+  el('divider').style.left = `calc(${pos}% - 1px)`;
+  el('divider').setAttribute('aria-valuenow', Math.round(pos));
+  el('tagL').style.display = STATE.mode === 'water' ? 'none' : '';
+  el('tagR').style.display = STATE.mode === 'true' ? 'none' : '';
+  el('legend').style.display = STATE.mode === 'true' ? 'none' : '';
+
+  const facts = el('facts');
+  facts.replaceChildren(
+    fact('Taken', fmt(s.acquired_utc, { hour: 'numeric', minute: '2-digit', timeZoneName: 'short' }), when),
+    fact('Tide at Astoria', c.tide_direction ? c.tide_direction[0].toUpperCase() + c.tide_direction.slice(1) : 'No reading',
+      c.tide_change_m !== null && c.tide_change_m !== undefined
+        ? `${c.tide_change_m > 0 ? '+' : '−'}${Math.abs(c.tide_change_m).toFixed(2)} m over the ${c.tide_lookback_hours} h before` : ''),
+    fact('Water level', c.water_level_m !== null ? `${c.water_level_m.toFixed(2)} m` : 'No reading', 'above MLLW'),
+    fact('River flow', c.flow_m3s !== null ? `${num(c.flow_m3s)} m³/s` : 'No reading',
+      c.flow_ft3s ? `${num(c.flow_ft3s)} ft³/s, tides filtered out` : ''),
+    fact('Wind at Astoria', c.wind_ms !== null ? `${c.wind_ms.toFixed(1)} m/s` : 'No reading',
+      c.wind_ms !== null && c.wind_direction_deg !== null && c.wind_direction_deg !== undefined ? `from ${compass(c.wind_direction_deg)}` : ''));
+  const st = s.stats, read = el('read');
+  read.replaceChildren();
+  const p1 = $('p', { style: 'margin:0 0 8px' });
+  p1.append($('strong', {}, 'How to read it. '),
+    'Muddy river water reflects more red light than clear ocean water, so it shows lighter. ' +
+    'The colour scale is the same for every pass.');
+  const p2 = $('p', { style: 'margin:0' });
+  p2.append($('strong', {}, 'What it is not. '),
+    'This is an uncalibrated optical proxy. It is not measured turbidity or sediment, sun glint and thin cloud brighten it too, ' +
+    'and it has not been checked against water samples.');
+  read.append(p1, p2);
+  if (st.red_median_water !== null) {
+    read.append($('p', { style: 'margin:8px 0 0' },
+      `This pass: median ${st.red_median_water.toFixed(3)}, 95th percentile ${st.red_p95_water.toFixed(3)} over ` +
+      `${num(st.water_pixels)} water pixels; ${(st.cloud_pixels / st.data_pixels * 100).toFixed(1)}% of the frame is cloud or shadow.`));
+  }
+  el('foot').textContent = `${s.tiles.join(' + ')} · ${DATA.attribution} Flow is at Port Westward, about 56 km upstream.`;
+}
+
+/* compare slider */
+const stage = el('stage');
+stage.style.containerType = 'inline-size';
+const setPos = clientX => { const r = stage.getBoundingClientRect();
+  STATE.pos = Math.max(0, Math.min(100, (clientX - r.left) / r.width * 100)); render(); };
+let dragging = false;
+stage.addEventListener('pointerdown', ev => { if (STATE.mode !== 'split') return; dragging = true; stage.setPointerCapture(ev.pointerId); setPos(ev.clientX); });
+stage.addEventListener('pointermove', ev => { if (dragging) setPos(ev.clientX); });
+stage.addEventListener('pointerup', () => { dragging = false; });
+stage.addEventListener('pointercancel', () => { dragging = false; });
+el('divider').addEventListener('keydown', ev => {
+  if (ev.key === 'ArrowLeft') { STATE.pos = Math.max(0, STATE.pos - 4); render(); ev.stopPropagation(); }
+  if (ev.key === 'ArrowRight') { STATE.pos = Math.min(100, STATE.pos + 4); render(); ev.stopPropagation(); }
+});
+el('mode').addEventListener('click', ev => { const b = ev.target.closest('button'); if (b) { STATE.mode = b.dataset.mode; render(); } });
+document.addEventListener('keydown', ev => {
+  if (ev.key === 'ArrowDown' || ev.key === 'ArrowRight') { STATE.scene = Math.min(DATA.scenes.length - 1, STATE.scene + 1); render(); }
+  if (ev.key === 'ArrowUp' || ev.key === 'ArrowLeft') { STATE.scene = Math.max(0, STATE.scene - 1); render(); }
+});
+const q = new URLSearchParams(location.search);
+if (q.has('scene')) STATE.scene = Math.max(0, Math.min(DATA.scenes.length - 1, +q.get('scene')));
+if (q.has('mode')) STATE.mode = q.get('mode');
+render();
+</script>
+</body>
+</html>
