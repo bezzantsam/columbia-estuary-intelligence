@@ -95,6 +95,8 @@ python -m estuary_intelligence.ingest update --source all           # newest sto
 python -m estuary_intelligence.ingest export --source usgs_waterdata --output outputs/usgs.csv
 ```
 
+To see the data, run `python -m estuary_intelligence.ingest dashboard` and open `outputs/dashboard/index.html`: one self-contained page (no server, no network requests) with latest values, the Astoria tide against its prediction, daily means for flow, temperature, salinity, oxygen, waves, wind and turbidity, the salmon fisheries, and a freshness table for every source. Only values that pass the plausibility screen are plotted and gaps are left as gaps. The daily job rebuilds it after each update.
+
 To keep the data current, run `scripts/install_daily_update.sh`. It installs a per-user launchd job that runs `scripts/daily_update.sh` at 06:15 every day, with logs in `outputs/logs/`; remove it with `--uninstall`. The repo deliberately contains no hosted scheduler. Use the `observations_screened` view to get each value with a `screen_flag` (`pass`, `out_of_plausible_range`, `null_value`, `no_range_defined`). See `docs/SOURCE_INVENTORY.md` for sources and `docs/DATA_DICTIONARY.md` for the schema. Tests in `tests/ingest/` run offline against trimmed real responses.
 
 ## Core question
