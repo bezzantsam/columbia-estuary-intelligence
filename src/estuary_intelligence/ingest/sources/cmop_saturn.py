@@ -1,0 +1,158 @@
+"""CMOP SATURN estuary observation network (temperature, salinity, dissolved oxygen), via ERDDAP.
+
+Server: https://critfcweb.ohsu.edu/erddap (OHSU / CRITFC). Fixed stations of the
+Center for Coastal Margin Observation & Prediction (CMOP), assembled by NANOOS.
+Each ERDDAP dataset is one instrument at one station and nominal depth, e.g.
+``saturn04_30_B_CT`` = SATURN-04 (Mott Basin), 30 cm, conductivity-temperature.
+
+Verified 2026-12-19 from each dataset's ``/info/<id>/index.csv`` and live tabledap CSV:
+
+* Columns used: ``time`` (UTC), ``latitude``/``longitude`` (nominal station
+  position, degrees, EPSG:4326), ``depth2`` (nominal depth below the water
+  surface, **cm**; stored as ``depth_m`` = depth2 / 100).
+* CT datasets: ``temperature`` (degree_C), ``salinity`` (practical salinity,
+  units "1"; stored as PSU, numerically identical).
+* Oxygen datasets: ``oxygen`` (concentration, **ml/l**; stored as mg/L using
+  1 ml/L O2 = 1.42905 mg/L, i.e. 31.9988 g/mol / 22.3916 L/mol ideal-gas molar
+  volume at STP; original ml/l value kept) and ``oxygensat`` (percent saturation).
+* Each value has a ``<var>_qc`` byte flag, kept raw in ``quality_flag``. ERDDAP
+  metadata: flag_values 0..9 = no_qc_performed, good_data, probably_good_data,
+  value_changed (sic "value_chaged"), bad_data_that_are_potentially_useful,
+  bad_data, not_used, not_used, interpolated_value, missing_value. Nothing is
+  filtered on the flag; consumers choose.
+* Cadence: CT about every 2 min (some 15 s), oxygen about every 5-30 min. Records
+  are gappy (seasonal buoys, outages); windows with no rows come back as HTTP 404
+  "Your query produced no matching results", recorded as a note.
+* License (NC_GLOBAL ``license``): "This data may be redistributed and used without
+  restriction. Data provided as is with no expressed or implied assurance of
+  quality assurance or quality control".
+
+Time coverage seen 2026-12-19 (``time_coverage_start`` / ``_end``): saturn04 live to
+present (CT 2020-10-01-, Oxygen 2009-09-24-); saturn03 2016/2020 to 2025-11-14;
+saturn02 2016/2017 to 2025-10-23; saturn07 2022-01-01 to 2025-11; saturn09
+2020-12-10 to 2023-12-05. Coverage starts are used only to skip windows that
+precede a dataset entirely; ends are not assumed (stations may return).
+"""
+from __future__ import annotations
+
+import csv
+from datetime import date, datetime, timedelta, timezone
+import io
+from urllib.parse import quote
+
+from ..core import INSTANT, Observation, ParseResult, RawPayload, Request, Station, iso_utc, parse_number
+from ..units import to_canonical
+
+SERVER = "https://critfcweb.ohsu.edu/erddap"
+SOURCE_ID = "cmop_saturn"
+NO_MATCH = b"Your query produced no matching results"
+
+# station -> (ERDDAP ``platform`` long_name, nominal lat, lon from geospatial attributes)
+STATIONS = {
+    "saturn02": ("Offshore Buoy (SATURN-02)", 46.17345, -124.12717),
+    "saturn03": ("Saturn Estuary Station 03", 46.19973, -123.94001),
+    "saturn04": ("Mott Basin (SATURN-04)", 46.20361, -123.75857),
+    "saturn07": ("SATURN-07", 46.286, -124.01513),
+    "saturn09": ("SATURN-09", 46.1765, -123.86927),
+}
+
+# dataset id -> (station, kind, verified time_coverage_start)
+DATASETS = {
+    "saturn04_30_B_CT": ("saturn04", "CT", date(2020, 10, 1)),
+    "saturn04_30_F_Oxygen": ("saturn04", "Oxygen", date(2009, 9, 24)),
+    "saturn03_240_A_CT": ("saturn03", "CT", date(2020, 10, 1)),
+    "saturn03_240_A_Oxygen": ("saturn03", "Oxygen", date(2016, 1, 1)),
+    "saturn03_1300_R_CT": ("saturn03", "CT", date(2020, 10, 1)),
+    "saturn03_1300_R_Oxygen": ("saturn03", "Oxygen", date(2016, 1, 1)),
+    "saturn02_100_P_CT": ("saturn02", "CT", date(2016, 5, 27)),
+    "saturn02_100_P_Oxygen": ("saturn02", "Oxygen", date(2017, 5, 30)),
+    "saturn07_100_F_CT": ("saturn07", "CT", date(2022, 1, 1)),
+    "saturn07_100_F_Oxygen": ("saturn07", "Oxygen", date(2022, 1, 1)),
+    "saturn09_50_F_CT": ("saturn09", "CT", date(2020, 12, 10)),
+    "saturn09_50_F_Oxygen": ("saturn09", "Oxygen", date(2020, 12, 10)),
+}
+
+_BASE = ["time", "latitude", "longitude", "depth2"]
+_BASE_UNITS = ["UTC", "degrees_north", "degrees_east", "cm"]
+# kind -> [(erddap column, erddap unit, our variable)]
+_MEASURES = {
+    "CT": [("temperature", "degree_C", "water_temperature"), ("salinity", "1", "salinity")],
+    "Oxygen": [("oxygen", "ml/l", "dissolved_oxygen"),
+               ("oxygensat", "percent", "dissolved_oxygen_saturation")],
+}
+# ERDDAP unit text -> unit name given to to_canonical
+_UNIT_FOR_CONVERSION = {"degree_C": "degC", "1": "PSU", "ml/l": "ml/L", "percent": "%"}
+
+
+def columns(kind: str) -> list[str]:
+    cols = list(_BASE)
+    for name, _, _ in _MEASURES[kind]:
+        cols += [name, f"{name}_qc"]
+    return cols
+
+
+class CmopSaturn:
+    source_id = SOURCE_ID
+    title = "CMOP SATURN estuary stations: temperature, salinity, dissolved oxygen (OHSU/CRITFC ERDDAP)"
+    max_chunk_days = 31
+    update_overlap_days = 3   # QC can revise recent values
+
+    def __init__(self, datasets: list[str] | None = None):
+        unknown = set(datasets or []) - set(DATASETS)
+        if unknown:
+            raise KeyError(f"unverified CMOP dataset ids: {sorted(unknown)}")
+        self.datasets = list(datasets) if datasets else list(DATASETS)
+
+    def plan(self, start: date, end: date, fetch=None) -> list[Request]:
+        requests = []
+        stop = end + timedelta(days=1)
+        for ds in self.datasets:
+            station, kind, first = DATASETS[ds]
+            if end < first:
+                continue
+            query = (f"{','.join(columns(kind))}&time>={start.isoformat()}T00:00:00Z"
+                     f"&time<{stop.isoformat()}T00:00:00Z")
+            url = f"{SERVER}/tabledap/{ds}.csv?{quote(query, safe='&=,:-_.')}"
+            requests.append(Request(url, None, ds, station_id=station, context={"kind": kind},
+                                    allow_status=(404,)))
+        return requests
+
+    def parse(self, payload: RawPayload) -> ParseResult:
+        req = payload.request
+        if payload.status == 404:
+            if NO_MATCH in payload.content:
+                return ParseResult(note="provider reported no data for this window (HTTP 404 no matching results)")
+            raise ValueError(f"unexpected HTTP 404 from {req.url}: {payload.content[:300]!r}")
+        station, kind, _ = DATASETS[req.dataset]
+        reader = csv.reader(io.StringIO(payload.content.decode("utf-8")))
+        header, units = next(reader), next(reader)
+        expected = columns(kind)
+        expected_units = list(_BASE_UNITS)
+        for _, unit, _ in _MEASURES[kind]:
+            expected_units += [unit, ""]
+        if header != expected or units != expected_units:
+            raise ValueError(f"unexpected ERDDAP columns {header} / units {units} for {req.dataset}")
+        name, nom_lat, nom_lon = STATIONS[station]
+        rows: list[Observation] = []
+        seen_pos = None
+        for rec in reader:
+            if not rec:
+                continue
+            stamp = datetime.fromisoformat(rec[0].replace("Z", "+00:00")).astimezone(timezone.utc)
+            lat, lon = parse_number(rec[1]), parse_number(rec[2])
+            depth_cm = parse_number(rec[3])
+            depth_m = None if depth_cm is None else depth_cm / 100.0
+            seen_pos = seen_pos or (lat, lon)
+            for i, (col, unit, variable) in enumerate(_MEASURES[kind]):
+                raw, qc = rec[4 + 2 * i], rec[5 + 2 * i]
+                value, canon = to_canonical(variable, parse_number(raw), _UNIT_FOR_CONVERSION[unit])
+                rows.append(Observation(
+                    source_id=SOURCE_ID, dataset=req.dataset, station_id=station,
+                    timestamp_utc=iso_utc(stamp), time_basis=INSTANT, variable=variable,
+                    aggregation="instantaneous", value=value, unit=canon, original_value=raw,
+                    original_unit=unit, latitude=lat, longitude=lon, depth_m=depth_m,
+                    quality_flag=qc.strip() or None, raw_sha256=payload.sha256))
+        lat, lon = seen_pos or (nom_lat, nom_lon)
+        stations = [Station(SOURCE_ID, station, name, lat, lon,
+                            extra={"network": "CMOP SATURN", "erddap": SERVER})]
+        return ParseResult(rows, stations)

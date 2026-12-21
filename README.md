@@ -1,17 +1,26 @@
 # Columbia Estuary Intelligence (CEI)
 
-**Status: research prototype / no Planet imagery downloaded yet.**
+**Status on 2026-12-21: research prototype. Open-data pipeline working end to end on real scenes; Planet access approved but not yet exercised; no validation run.**
 
 A noncommercial research portfolio project initiated by an ASU online Engineering Management graduate student. It studies satellite-observable spatial and temporal changes in the Columbia River estuary and surrounding coastal waters, and asks whether those changes covary with river discharge, tides, and wind.
 
 > This project does **not** predict where fish are, claim to directly measure turbidity in NTU, or infer water quality without calibration. Results from the image-analysis code are **unvalidated reflectance proxies** until independently tested against in-situ observations.
 
-## Project milestone 0 — prepared
-- Defined a pilot area of interest (AOI) spanning the Columbia River mouth (see `config/aoi.geojson`). **Preliminary bounding polygon**: refine with a coastline/water polygon prior to results.
-- Added a secure PlanetScope catalog search; no imagery orders or quota charges are made.
-- Added a local, quality-masked optical image feature extractor for PlanetScope surface-reflectance GeoTIFFs and UDM2 imagery.
-- Defined reproducibility, validation, and licensed-data handling rules.
-- Added synthetic-fixture unit tests to establish that the basic mechanics work.
+## Status
+
+What has been run on real data, with dates:
+
+- **Real satellite scenes, end to end (2026-12-21).** Five open Sentinel-2 L2A scenes of the river mouth (2025-04-14, 2025-08-22, 2025-09-16, 2025-10-13, 2026-04-24) went through `python -m estuary_intelligence.first_scene --provider sentinel`: AOI window, scene-classification quality mask, optical proxies and matched NOAA CO-OPS and USGS observations. The dates were chosen from catalog and station values before any pixel was read, to span rising, falling and slack water and river flows of 83,200 to 310,000 ft³/s (tidally filtered, Port Westward). Records, previews and mask images are in [`results/first_scenes/`](results/first_scenes/README.md). One date fails an automated check (no Astoria wind that day); all five have only an AI review of the images, not the owner's.
+- **Public data ingestion (2026-12-20).** 14 pipelines and a bathymetry catalog. A GitHub-hosted run (`live-ingest.yml`, run 50660401163, commit 5959f6c) returned real rows from every source, 39,534 in all, plus 3,691 USACE survey and 17 NOAA elevation-tile catalog entries. Per-source windows and counts are in `docs/NEXT_STEPS.md`. Those rows lived in a 14-day workflow artifact.
+- **Durable data store (2026-12-21).** The ingestion store now lives as assets on the public pre-release `data-store` of this repository ([docs/DATA_STORE.md](docs/DATA_STORE.md)). Two runs of `store-backfill.yml` proved restore-then-add: it holds 65,728 rows (NOAA CO-OPS 23,520, USGS 18,198, NDBC 24,010) for 2026-12-06 to 12-19, and a local restore matched the manifest's checksums. Only public agency observations go in, never imagery.
+- **Tests.** 370 offline tests pass, 1 opt-in test is skipped, none are expected to fail (`python -m pytest -q`). They use trimmed real provider responses for ingestion and synthetic data for the imagery code; they test software behaviour, not scientific validity.
+
+What has not happened yet:
+
+- **Planet.** ASU access was approved on 2026-11-11. No Planet key has been used from this repository, so account entitlements and quota are unverified and no PlanetScope scene has been processed. The Planet first-scene path has run only on synthetic data (`--dry-run`).
+- **Validation.** `docs/VALIDATION_TARGET.md` is a proposal awaiting the owner's decision. Nothing has been fitted or compared, and the optical numbers stay unvalidated reflectance proxies.
+
+The November pilot notes in [`docs/PILOT_STATUS.md`](docs/PILOT_STATUS.md) are kept as a dated record.
 
 ## Quick start
 
@@ -23,7 +32,23 @@ python -m pip install -e .
 python -m pytest -q
 ```
 
-### 1. Catalog search (after Planet invitation arrives)
+### First real scene in one command
+
+`python -m estuary_intelligence.first_scene --start 2026-07-01 --end 2026-08-01 --dry-run` rehearses the complete path (account check, catalog search, scene choice, station observations, download, masked features, one record) on synthetic data without credentials. Without `--dry-run` and with `PLANET_API_KEY` set, it downloads one real scene and uses Planet quota. See [docs/FIRST_SCENE.md](docs/FIRST_SCENE.md).
+
+### 1. Start the bounded pilot
+
+See [the pilot runbook](docs/PILOT_RUNBOOK.md) for account verification, a hidden local credential prompt, and the first-scene workflow. See the Status section above for what has and has not been verified.
+
+First write the plan without credentials or network calls:
+
+```bash
+python -m estuary_intelligence.pilot --start 2026-07-01 --end 2026-08-01 --limit 10 --dry-run --output outputs/planet_pilot_plan.json
+```
+
+Once the ASU account and local `PL_API_KEY` are ready, omit `--dry-run` to inspect up to ten catalog scenes and their asset permissions. The manifest distinguishes catalog visibility, download permission, and whether assets are active. It does not activate, order, or download imagery, and it does not infer plan expiry, quota, price, or scientific validity.
+
+### 2. Catalog search only
 
 Set the API key **locally** (never in this repository or chat):
 
@@ -34,23 +59,42 @@ python -m estuary_intelligence.search --start 2026-07-01 --end 2026-08-01 --max-
 
 If your access only supports the Planet web interface, browse/download there and skip automated search. This project does not assume API entitlements until verified.
 
-### 2. Analyze a downloaded PlanetScope surface-reflectance scene
+### 3. Analyze a downloaded PlanetScope surface-reflectance scene
 
-Request **surface reflectance** (4-band or 8-band) and its aligned **UDM2** quality mask. For large scenes, clip at the ordering stage or preprocess consistently using GIS software. Never commit licensed raw imagery.
+Request **surface reflectance** (4-band or 8-band) and its aligned **UDM2** quality mask. Clip every scene and mask to the same fixed study area before comparing dates: catalog intersection alone does not ensure equal coverage. The extractor currently operates over the full input raster. Never commit licensed raw imagery. Use individual scene assets, not the distinct Analysis-Ready PlanetScope product, which Planet identifies as unsuitable for open-water studies.
+
+Replace both shell variables below with the exact scene ID and full acquisition timestamp from Planet metadata. The timestamp must include a timezone; a date alone cannot be matched to tides.
 
 ```bash
 python -m estuary_intelligence.analyze \
     --surface-reflectance data/raw/SCENE_AnalyticMS_SR_8b.tif \
     --udm2 data/raw/SCENE_udm2.tif \
-    --scene-id YOUR_SCENE_ID \
-    --acquired 2026-07-18 \
-    --output-csv outputs/scene_features.csv \
-    --output-png outputs/scene_preview.png
+    --scene-id "$SCENE_ID" \
+    --acquired "$ACQUIRED_TIMESTAMP"
 ```
+
+By default, each scene's CSV, preview and provenance go in its own `outputs/<scene-id>/` directory. Existing destination files are rejected instead of overwritten. Explicit output paths remain available for a new processing version.
 
 The initial workflow records: eligible clear-pixel fraction, approximate water-pixel fraction (NDWI), median green and red surface reflectance over the detected water mask, and red/green reflectance ratio. They are exploratory features, **not calibrated sediment concentration**. The PNG is an optical-feature visualization, not proof of sediment extent.
 
 **Important:** UDM2 and surface reflectance must have identical pixel shape, CRS, and transforms. Misalignment raises an error instead of silently combining incompatible datasets.
+
+## Environmental and fisheries data ingestion (platform foundation)
+
+`estuary_intelligence.ingest` is the shared data layer for future apps such as Crab.AI and CHROME.AI. It uses public sources only, needs no keys, and does not use Planet data. Each pipeline:
+- archives every original response byte for byte in `data/raw/` with a `.meta.json` sidecar,
+- standardizes records to UTC timestamps, WGS84 coordinates and canonical units, keeping the original value and unit,
+- upserts the records into `data/processed/cei.sqlite`. Re-runs replace rows and never duplicate them.
+
+```bash
+python -m estuary_intelligence.ingest sources                       # list pipelines
+python -m estuary_intelligence.ingest check --source all            # does each source answer from this machine? writes nothing
+python -m estuary_intelligence.ingest backfill --source all --start 2024-01-01 --end 2024-12-31
+python -m estuary_intelligence.ingest update --source all           # newest stored day minus overlap -> today
+python -m estuary_intelligence.ingest export --source usgs_waterdata --output outputs/usgs.csv
+```
+
+To keep the data current, run `scripts/install_daily_update.sh`. It installs a per-user launchd job that runs `scripts/daily_update.sh` at 06:15 every day, with logs in `outputs/logs/`; remove it with `--uninstall`. The repo deliberately contains no hosted scheduler. Use the `observations_screened` view to get each value with a `screen_flag` (`pass`, `out_of_plausible_range`, `null_value`, `no_range_defined`). See `docs/SOURCE_INVENTORY.md` for sources and `docs/DATA_DICTIONARY.md` for the schema. Tests in `tests/ingest/` run offline against trimmed real responses.
 
 ## Core question
 
@@ -60,12 +104,11 @@ The primary outcome is a set of reproducible optical features and quality masks.
 
 ## Next milestones
 
-1. Verify ASU-specific agreement, product access, rate/quota limits, and attribution restrictions.
-2. Select 3–5 cloud-free pilot scenes covering meaningful seasonal and discharge variation; archive only reference IDs and processing metadata in git.
-3. Refine water-only AOI, handle cloud/shadow/haze and glint, compare sensors and tide times.
-4. Obtain and join relevant USGS hydrology and NOAA CO-OPS water levels, with timestamps and time zones explicit.
-5. Establish a simple statistical baseline before any high-capacity AI model; validate against independent observations and out-of-time held-out scenes.
-6. Produce an academically appropriate technical report and attribution-compliant figures; request permission before redistribution or commercial use.
+1. Accept, change or reject the validation target in `docs/VALIDATION_TARGET.md` (owner decision), then extend the Sentinel-2 date ledger toward the 30 dates it needs.
+2. Verify the ASU Planet account's entitlements and quota, then process one PlanetScope scene inside the bounded pilot.
+3. Backfill longer windows into the durable store, a year per run for the high-rate sources.
+4. Refine the water-only AOI and the reflectance range rule, which drops very dark water on some dates.
+5. Only after a validation target is accepted: a simple baseline with whole dates held out.
 
 ## Science limitations
 

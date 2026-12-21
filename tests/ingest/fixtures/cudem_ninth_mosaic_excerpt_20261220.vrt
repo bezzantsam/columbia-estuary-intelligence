@@ -1,0 +1,40 @@
+<VRTDataset rasterXSize="3045612" rasterYSize="1304112">
+  <SRS dataAxisToSRSAxisMapping="2,1,3">COMPD_CS["NAD83 + NAVD88 height",GEOGCS["NAD83",DATUM["North_American_Datum_1983",SPHEROID["GRS 1980",6378137,298.257222101,AUTHORITY["EPSG","7019"]],AUTHORITY["EPSG","6269"]],PRIMEM["Greenwich",0,AUTHORITY["EPSG","8901"]],UNIT["degree",0.0174532925199433,AUTHORITY["EPSG","9122"]],AXIS["Latitude",NORTH],AXIS["Longitude",EAST],AUTHORITY["EPSG","4269"]],VERT_CS["NAVD88 height",VERT_DATUM["North American Vertical Datum 1988",2005,AUTHORITY["EPSG","5103"]],UNIT["metre",1,AUTHORITY["EPSG","9001"]],AXIS["Gravity-related height",UP],AUTHORITY["EPSG","5703"]],AUTHORITY["EPSG","5498"]]</SRS>
+  <GeoTransform> -1.6575018518516666e+02,  3.0864196872207055e-05,  0.0000000000000000e+00,  6.4750185185166671e+01,  0.0000000000000000e+00, -3.0864196876268931e-05</GeoTransform>
+  <VRTRasterBand dataType="Float32" band="1">
+    <NoDataValue>-99999</NoDataValue>
+    <ColorInterp>Gray</ColorInterp>
+        <ComplexSource>
+      <SourceFilename relativeToVRT="1">northeast_sandy/ncei19_n39x00_w075x25_2014v1.tif</SourceFilename>
+      <SourceBand>1</SourceBand>
+      <SourceProperties RasterXSize="8112" RasterYSize="8112" DataType="Float32" BlockXSize="512" BlockYSize="512" />
+      <SrcRect xOff="0" yOff="0" xSize="8112" ySize="8112" />
+      <DstRect xOff="2932200.06257067" yOff="834300.017697114" xSize="8112" ySize="8112" />
+      <NODATA>-99999</NODATA>
+    </ComplexSource>
+    <ComplexSource>
+      <SourceFilename relativeToVRT="1">columbia_river/ncei19_n46x25_w124x00_2024v1.tif</SourceFilename>
+      <SourceBand>1</SourceBand>
+      <SourceProperties RasterXSize="8112" RasterYSize="8112" DataType="Float32" BlockXSize="256" BlockYSize="256" />
+      <SrcRect xOff="0" yOff="0" xSize="8112" ySize="8112" />
+      <DstRect xOff="1352700.02886674" yOff="599400.012712067" xSize="8112" ySize="8112" />
+      <NODATA>-9999</NODATA>
+    </ComplexSource>
+    <ComplexSource>
+      <SourceFilename relativeToVRT="1">columbia_river/ncei19_n46x25_w124x25_2024v1.tif</SourceFilename>
+      <SourceBand>1</SourceBand>
+      <SourceProperties RasterXSize="8112" RasterYSize="8112" DataType="Float32" BlockXSize="256" BlockYSize="256" />
+      <SrcRect xOff="0" yOff="0" xSize="8112" ySize="8112" />
+      <DstRect xOff="1344600.02869389" yOff="599400.012712067" xSize="8112" ySize="8112" />
+      <NODATA>-9999</NODATA>
+    </ComplexSource>
+    <ComplexSource>
+      <SourceFilename relativeToVRT="1">columbia_river/ncei19_n46x50_w124x00_2024v1.tif</SourceFilename>
+      <SourceBand>1</SourceBand>
+      <SourceProperties RasterXSize="8112" RasterYSize="8112" DataType="Float32" BlockXSize="256" BlockYSize="256" />
+      <SrcRect xOff="0" yOff="0" xSize="8112" ySize="8112" />
+      <DstRect xOff="1352700.02886674" yOff="591300.012540275" xSize="8112" ySize="8112" />
+      <NODATA>-9999</NODATA>
+    </ComplexSource>
+  </VRTRasterBand>
+</VRTDataset>

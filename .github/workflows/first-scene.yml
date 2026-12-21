@@ -1,0 +1,76 @@
+name: First scene (manual)
+
+# Manual trigger only; there is no schedule. "dry-run" uses built-in synthetic
+# data and needs no secret. "live" downloads one PlanetScope surface-reflectance
+# and UDM2 pair with the PLANET_API_KEY repository secret and uses Planet quota.
+on:
+  workflow_dispatch:
+    inputs:
+      mode:
+        description: "dry-run = synthetic rehearsal; live = download one real scene (uses quota)"
+        type: choice
+        options: [dry-run, live]
+        default: dry-run
+      start:
+        description: "Start date, UTC (YYYY-MM-DD)"
+        required: true
+        default: "2026-07-01"
+      end:
+        description: "Exclusive end date, UTC (YYYY-MM-DD)"
+        required: true
+        default: "2026-08-01"
+      max_cloud:
+        description: "Maximum catalog cloud cover, 0 to 1"
+        required: true
+        default: "0.25"
+      accept_unverified_quota:
+        description: "Proceed if quota/expiry cannot be read from the API (check the account pages first)"
+        type: boolean
+        default: false
+
+permissions:
+  contents: read
+
+concurrency:
+  group: cei-first-scene
+  cancel-in-progress: false
+
+jobs:
+  first-scene:
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+          cache: pip
+      - name: Install research package
+        run: python -m pip install --upgrade pip && python -m pip install -e . pytest
+      - name: Run synthetic-data unit tests
+        run: python -m pytest -q
+      - name: Run first scene
+        env:
+          PLANET_API_KEY: ${{ inputs.mode == 'live' && secrets.PLANET_API_KEY || '' }}
+          MODE: ${{ inputs.mode }}
+          START: ${{ inputs.start }}
+          END: ${{ inputs.end }}
+          MAX_CLOUD: ${{ inputs.max_cloud }}
+          ACCEPT: ${{ inputs.accept_unverified_quota }}
+        run: |
+          ARGS=(--start "$START" --end "$END" --max-cloud "$MAX_CLOUD")
+          if [ "$MODE" != "live" ]; then ARGS+=(--dry-run); fi
+          if [ "$ACCEPT" = "true" ]; then ARGS+=(--accept-unverified-quota); fi
+          python -m estuary_intelligence.first_scene "${ARGS[@]}"
+      # This repository is public, so imagery and previews are never uploaded:
+      # only the JSON record and the feature CSV (derived summary numbers).
+      - name: Upload record (no imagery)
+        if: success()
+        uses: actions/upload-artifact@v4
+        with:
+          name: first-scene-${{ inputs.mode }}-${{ github.run_id }}
+          path: |
+            outputs/first_scene*/*/first_scene_record.json
+            outputs/first_scene*/*/scene_features.csv
+          if-no-files-found: error
+          retention-days: 30

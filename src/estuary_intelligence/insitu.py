@@ -8,6 +8,7 @@ from __future__ import annotations
 import argparse
 import csv
 from datetime import date, datetime, time, timezone
+from functools import partial
 import json
 import os
 from pathlib import Path
@@ -89,7 +90,8 @@ def fetch_noaa(start: date, end: date, product: str = "water_level",
         }
         if product == "water_level":
             rows.append({**base, "variable": "water_level_mllw", "value": _number(record.get("v")),
-                         "units": "m", "wind_direction_degrees": None, "wind_gust": None})
+                         "units": "m", "datum": params["datum"], "quality_level": record.get("q"),
+                         "wind_direction_degrees": None, "wind_gust": None})
         else:
             rows.append({**base, "variable": "wind_speed", "value": _number(record.get("s")),
                          "units": "m/s", "wind_direction_degrees": _number(record.get("d")),
@@ -141,6 +143,7 @@ def fetch_usgs(start: date, end: date, parameter: str = "63680",
                 "variable": USGS_PARAMETERS[parameter], "value": _number(props.get("value")),
                 "units": props.get("unit_of_measure"),
                 "quality": props.get("approval_status", props.get("approvals_status")),
+                "qualifier": props.get("qualifier"),
                 "timeseries_id": props.get("time_series_id", props.get("timeseries_id")),
             })
         links = [link.get("href") for link in payload.get("links", [])
@@ -160,6 +163,15 @@ def fetch_usgs(start: date, end: date, parameter: str = "63680",
         visited.add(next_url)
         request_params = None
     raise ValueError("USGS exceeded max_pages; narrow the time window")
+
+
+SOURCE_FETCHERS = {
+    "noaa-water": fetch_noaa,
+    "noaa-wind": partial(fetch_noaa, product="wind"),
+    "usgs-turbidity": fetch_usgs,
+    "usgs-discharge": partial(fetch_usgs, parameter="00060"),
+    "usgs-tidal-flow": partial(fetch_usgs, parameter="72137"),
+}
 
 
 def save_json_csv(rows: list[dict], output: str | Path) -> Path:
@@ -183,20 +195,12 @@ def save_json_csv(rows: list[dict], output: str | Path) -> Path:
 
 def main(argv: list[str] | None = None) -> None:
     p = argparse.ArgumentParser(description=__doc__)
-    p.add_argument("--source", choices=("noaa-water", "noaa-wind", "usgs-turbidity",
-                                      "usgs-discharge", "usgs-tidal-flow"), required=True)
+    p.add_argument("--source", choices=SOURCE_FETCHERS, required=True)
     p.add_argument("--start", type=date.fromisoformat, required=True)
     p.add_argument("--end", type=date.fromisoformat, required=True)
     p.add_argument("--output", required=True)
     args = p.parse_args(argv)
-    lookup = {
-        "noaa-water": lambda: fetch_noaa(args.start, args.end),
-        "noaa-wind": lambda: fetch_noaa(args.start, args.end, product="wind"),
-        "usgs-turbidity": lambda: fetch_usgs(args.start, args.end, parameter="63680"),
-        "usgs-discharge": lambda: fetch_usgs(args.start, args.end, parameter="00060"),
-        "usgs-tidal-flow": lambda: fetch_usgs(args.start, args.end, parameter="72137"),
-    }
-    records = lookup[args.source]()
+    records = SOURCE_FETCHERS[args.source](args.start, args.end)
     target = save_json_csv(records, args.output)
     print(f"Saved {len(records)} station observations to {target}; no interpolation.")
 

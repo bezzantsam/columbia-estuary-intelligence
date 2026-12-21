@@ -1,0 +1,35 @@
+"""Every registered pipeline must be described in the inventory and the data dictionary,
+and every canonical variable must appear in the dictionary, so the docs cannot drift."""
+from pathlib import Path
+import re
+
+from estuary_intelligence.ingest.sources import REGISTRY
+from estuary_intelligence.ingest.units import CANONICAL_UNITS
+
+DOCS = Path(__file__).resolve().parents[2] / "docs"
+
+
+def test_every_source_is_in_inventory_and_dictionary():
+    inventory = (DOCS / "SOURCE_INVENTORY.md").read_text(encoding="utf-8")
+    dictionary = (DOCS / "DATA_DICTIONARY.md").read_text(encoding="utf-8")
+    missing = [sid for sid in REGISTRY if f"`{sid}`" not in inventory and sid not in inventory]
+    assert not missing, f"not in SOURCE_INVENTORY.md: {missing}"
+    missing = [sid for sid in REGISTRY if sid not in dictionary]
+    assert not missing, f"not in DATA_DICTIONARY.md: {missing}"
+
+
+def _expand(text: str) -> str:
+    """Spell out the dictionary's shorthand: ``est_{a,b}_kept`` and ``air_temperature_max / _min``."""
+    def braces(m):
+        return " ".join(m.group(1) + part + m.group(3) for part in m.group(2).split(","))
+    text = re.sub(r"(\w*)\{([\w,]+)\}(\w*)", braces, text)
+    def slash(m):
+        stem = m.group(1).rsplit("_", 1)[0]
+        return f"{m.group(1)} {stem}{m.group(2)}"
+    return re.sub(r"(\w+) / (_\w+)", slash, text)
+
+
+def test_every_canonical_variable_is_in_dictionary():
+    words = set(re.findall(r"\w+", _expand((DOCS / "DATA_DICTIONARY.md").read_text(encoding="utf-8"))))
+    missing = [v for v in CANONICAL_UNITS if v not in words]
+    assert not missing, f"variables missing from DATA_DICTIONARY.md: {missing}"
