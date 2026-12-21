@@ -23,7 +23,7 @@ jobs:
         with:
           python-version: "3.12"
       - run: python -m pip install requests
-      - run: python scripts/ci_capture.py
+      - run: python scripts/ci_capture.py ehydro_datum   # this capture branch: eHydro survey metadata only
       - name: Commit captures to this branch
         run: |
           git config user.name "github-actions[bot]"
