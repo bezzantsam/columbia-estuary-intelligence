@@ -386,6 +386,29 @@ def run_first_scene(*, aoi: dict, start: date, end: date, max_cloud: float = 0.2
     return record, record_path
 
 
+def _main_sentinel(parser, args) -> None:
+    from .first_scene_sentinel import run_sentinel_scene
+
+    if args.dry_run:
+        parser.error("--dry-run is the synthetic Planet rehearsal; the Sentinel path reads open data and has none")
+    try:
+        record, path = run_sentinel_scene(
+            aoi=load_aoi(args.aoi), start=args.start, end=args.end, max_cloud=args.max_cloud, limit=args.limit,
+            output_dir=args.output_dir or "outputs/first_scene_sentinel", scene_id=args.scene_id,
+            min_clear_water_fraction=args.min_clear_water_fraction, min_water_pixels=args.min_water_pixels)
+    except FirstSceneError as exc:
+        parser.exit(1, f"FIRST SCENE RUN FAILED: {exc}\n")
+    except (ValueError, OSError, RuntimeError) as exc:
+        parser.exit(1, f"FIRST SCENE RUN FAILED ({type(exc).__name__}). Check the AOI, dates and network; "
+                       "see docs/FIRST_SCENE.md.\n")
+    usability = record["usability"]
+    print(f"LIVE (Sentinel-2, open data): scene {record['selection']['scene']['id']} processed. "
+          f"Clear-water fraction of the AOI {usability['clear_water_fraction']:.3f}; "
+          f"usable by automated criteria: {usability['usable_by_automated_criteria']}"
+          + (f" (failed: {', '.join(usability['failed_checks'])})" if usability["failed_checks"] else "")
+          + f". Record: {path}. Manual review still required; unvalidated reflectance proxies, not turbidity.")
+
+
 def main(argv: list[str] | None = None) -> None:
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     parser.add_argument("--start", type=date.fromisoformat, required=True)
@@ -393,6 +416,10 @@ def main(argv: list[str] | None = None) -> None:
     parser.add_argument("--aoi", default="config/aoi.geojson")
     parser.add_argument("--max-cloud", type=float, default=0.25)
     parser.add_argument("--limit", type=int, default=10, help="Rank at most 1-20 catalog candidates (default: 10)")
+    parser.add_argument("--provider", choices=("planet", "sentinel"), default="planet",
+                        help="planet: one PlanetScope scene, needs a key and uses quota (default). "
+                             "sentinel: one open Sentinel-2 L2A scene, no account")
+    parser.add_argument("--scene-id", help="Sentinel only: process this scene id from the search results")
     parser.add_argument("--dry-run", action="store_true",
                         help="Rehearse the whole path on synthetic data without credentials or network calls")
     parser.add_argument("--accept-unverified-quota", action="store_true",
@@ -402,6 +429,11 @@ def main(argv: list[str] | None = None) -> None:
     parser.add_argument("--output-dir", help="Default outputs/first_scene (outputs/first_scene_dry_run for --dry-run)")
     parser.add_argument("--raw-dir", help="Default data/raw (the dry-run output folder for --dry-run)")
     args = parser.parse_args(argv)
+    if args.provider == "sentinel":
+        _main_sentinel(parser, args)
+        return
+    if args.scene_id:
+        parser.error("--scene-id applies to --provider sentinel only")
     default_out = "outputs/first_scene_dry_run" if args.dry_run else "outputs/first_scene"
     output_dir = args.output_dir or default_out
     raw_dir = args.raw_dir or (str(Path(output_dir) / "synthetic_raw") if args.dry_run else "data/raw")

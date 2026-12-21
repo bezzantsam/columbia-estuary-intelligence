@@ -146,6 +146,17 @@ def _valid_asset_href(asset: dict) -> str:
 
 def process_item(item: dict, aoi: dict, ndwi_threshold: float = 0.0) -> tuple[dict, np.ndarray, np.ndarray]:
     """Read only AOI windows from public COGs and calculate optical proxies."""
+    row, ndwi, ndwi_water, _ = process_item_with_masks(item, aoi, ndwi_threshold)
+    return row, ndwi, ndwi_water
+
+
+def process_item_with_masks(item: dict, aoi: dict, ndwi_threshold: float = 0.0) -> tuple[dict, np.ndarray, np.ndarray, dict]:
+    """As process_item, and also return the quality layers on the same grid.
+
+    masks: ``scl`` (Scene Classification Layer, nearest-neighbour on the 10 m grid),
+    ``inside`` (AOI), ``valid`` (inside, all bands present, SCL class 4/5/6,
+    reflectance in range).
+    """
     assets = item.get("assets", {})
     missing = [name for name in ASSETS.values() if name not in assets]
     if missing:
@@ -212,7 +223,7 @@ def process_item(item: dict, aoi: dict, ndwi_threshold: float = 0.0) -> tuple[di
             "quality_mask": "SCL classes 4/5/6; class 2, clouds, shadow, cirrus, snow, defective excluded",
             "interpretation": "exploratory optical proxies only; not calibrated turbidity, plume extent, or fishing prediction",
         }
-        return row, ndwi, ndwi_water
+        return row, ndwi, ndwi_water, {"scl": scl, "inside": inside, "valid": valid}
 
 
 def save_plot(ndwi: np.ndarray, water: np.ndarray, item: dict, dest: str | Path) -> Path:
