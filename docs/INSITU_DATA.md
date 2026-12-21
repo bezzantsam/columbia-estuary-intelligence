@@ -102,3 +102,138 @@ The report records normalized observations, input SHA-256 hashes for file inputs
 ## Upstream lag
 
 The tolerance measures timestamp proximity. Port Westward is upstream of the coastal plume, and advection, tidal reversals, and mixing can change both the timing and the signal. This check applies zero travel-time correction. Tidally filtered discharge supplies background flow context. The two-sided matches can use observations after an acquisition and apply to retrospective comparisons.
+
+## Estuary salinity and dissolved oxygen after October 2025 (survey of 2026-12-21)
+
+Question: which public, machine-readable salinity (or conductivity) and dissolved-oxygen series
+exist for the Columbia River estuary and mouth from November 2025 onward? Every row below is a
+request made on **2026-12-21** (about 16:50–17:15 UTC from the project Mac unless marked *runner*, which
+means the hosted capture run at 20:34 UTC, `captures/2026-12-21/manifest.json` on branch
+`claude/capture-salinity-20261221`). The search box is 124.4–123.2° W, 46.0–46.4° N. The pilot
+rectangle is 124.17–123.91° W, 46.175–46.345° N. These are **station measurements**. None of them is
+a value at a satellite pixel, and nothing here is derived from imagery.
+
+**Result.** One station still reports: **CMOP SATURN-04** (Mott Basin, 46.20361° N, 123.75857° W,
+about 12 km east of the pilot rectangle). Its 30 cm pair is live with a lag of about a day and a
+half, and its 6.2 m pair ran until autumn 2026. Nothing inside the pilot rectangle has reported
+salinity or oxygen since 2025-11-14 (SATURN-03 and SATURN-07). No other provider has a continuous
+series in the box for this period.
+
+### (a) ERDDAP servers
+
+| Request | Answer |
+|---|---|
+| `https://critfcweb.ohsu.edu/erddap/tabledap/allDatasets.csv?datasetID,title,institution,minLongitude,maxLongitude,minLatitude,maxLatitude,minTime,maxTime` (commas percent-encoded; also *runner*, sha256 `f53ab130…`) | HTTP 200, 154 entries. 150 are SATURN datasets in the box (stations saturn02, 03, 04, 07, 09); `saturn05_250_A_LOBO` (123.187° W, just east of the box) ended 2020-12-23. By newest `maxTime`: saturn04 only after 2025-11-17 (table below) |
+| `https://erddap.nanoos.org/erddap/tabledap/allDatasets.csv?…` (same columns; `https://data.nanoos.org/erddap/…` answers 301 to it; also *runner*, sha256 `61283cc9…`) | HTTP 200, 115 entries. In the box: `CMOP_Ogi02` (SATURN-02, 2025-09-23 → 2025-10-25), `CMOP_Saturn03` (→ 2025-11-14), `CMOP_Saturn07` (2025-11-13 → 2025-11-14). No SATURN-04 dataset. The rest are Puget Sound / Hood Canal moorings (ORCA, Bellingham Bay), the Cha'ba mooring and Olympic-coast landers (Quileute, OCNMS; ≥ 47.3° N), CB-06 off Coos Bay (43.3° N), gliders and Backyard Buoys wave buoys. No NERRS, Washington Ecology or tribal dataset in the box |
+| `https://erddap.sensors.ioos.us/erddap/tabledap/allDatasets.csv?…&maxLongitude>=-124.4&minLongitude<=-123.2&maxLatitude>=46.0&minLatitude<=46.4` (percent-encoded) | HTTP 200, 90 entries. With salinity/oxygen variables: `gov_noaa_ndbc_sefo3` (SATURN-04; this copy ends 2026-01-14), `gov_noaa_ndbc_seto3` (SATURN-03, → 2025-11-14), `gov_noaa_ndbc_46116` (SATURN-07, → 2025-11-14), `gov_noaa_ndbc_46096` (SATURN-02, → 2023-01-19), `ism-nanoos-cmop_saturn03` (→ 2025-11-14). The rest: CO-OPS water-level/prediction stations, CDIP 162 waves, KAST weather, USGS Naselle River, RAWS, and 56 gliders whose tracks cross the box offshore (newest ends 2026-10-21) |
+
+SATURN datasets on the CRITFC server with salinity or oxygen and any row on or after 2025-11-01
+(`…/tabledap/<id>.csv?time&time>=2025-11-01T00:00:00Z&orderByMinMax("time")` and `&orderByCount("")`,
+percent-encoded; depth and units from `…/info/<id>/index.csv`):
+
+| Dataset | Variables (provider units) | Depth | First row ≥ 2025-11-01 | Last row | Rows | In pipeline |
+|---|---|---|---|---|---:|---|
+| `saturn04_30_B_CT` | temperature (degree_C), salinity (1), conductivity | 30 cm below the water surface (floating) | 2025-11-01T00:00:41Z | 2026-12-19T23:56:51Z | 272,845 | yes |
+| `saturn04_30_F_Oxygen` | oxygen (ml/l), oxygensat (percent) | 30 cm below the water surface | 2025-11-01T00:09:00Z | 2026-12-19T23:43:00Z | 15,995 | yes |
+| `saturn04_620_A_CT` | temperature, salinity, conductivity | 620 cm, nominal, relative to mean sea level (fixed) | 2025-11-01T00:05:55Z | 2026-11-03T20:41:51Z | 82,634 | **added 2026-12-21** |
+| `saturn04_620_A_Oxygen` | oxygen (ml/l), oxygensat (percent) | 620 cm, nominal, relative to mean sea level | 2025-11-01T00:24:00Z | 2026-10-27T19:03:00Z | 14,127 | **added 2026-12-21** |
+| `saturn04_88888_A_Oxygen` | oxygen, oxygensat | none: "The depth 88888 indicates the use of de-ionized water was used for quality assessment. This is not a real depth." | 2025-11-04T18:19:56Z | 2026-11-20T22:57:37Z | 5,781 | no (not river water) |
+| saturn03 (`_240_A_`, `_820_A_`, `_1300_R_` CT and Oxygen), inside the pilot rectangle | as above | 240 / 820 / 1300 cm, mean sea level | | 2025-11-14T21:17–21:39Z (`maxTime`) | not counted | 240 and 1300 yes; 820 no |
+| saturn07 (`_100_F_CT`, `_100_F_Oxygen`), inside the pilot rectangle | as above | 100 cm below the water surface | | 2025-11-14T22:01Z / 2025-11-13T20:03Z (`maxTime`) | not counted | yes |
+| saturn02 (six depths 100–3500 cm), saturn09 | | | none | 2025-10-23/25; 2023-12-05 (`maxTime`) | 0 | 100 cm and 50 cm yes |
+
+A request for the 6.2 m CT sensor on 2026-12-01 returns HTTP 404 with ERDDAP's "Your query produced no
+matching results. (time>=2026-12-01T00:00:00Z is outside of the variable's actual_range:
+2023-09-01T08:00:04Z to 2026-11-03T20:41:51Z)" (*runner*; fixture
+`cmop_nodata_404_saturn04_620_A_CT_20261201.txt`). Why the 6.2 m pair stopped is not stated by the
+provider and was not asked.
+
+### (b) NOAA CO-OPS
+
+| Request | Answer |
+|---|---|
+| `https://api.tidesandcurrents.noaa.gov/mdapi/prod/webapi/stations.json?type=cond` | HTTP 200, 27 conductivity stations nationally, **none** in the box (nearest are in Alaska) |
+| `…/stations.json?type=` `waterlevels`, `physocean`, `met`, `watertemp`, `waterlevelsandmet`, `historicphysocean`, `partnerstations`, `othercoastalstations` | Active in the box: 9439040 Astoria, 9440581 Cape Disappointment, 9440569 Skamokawa, 9439099 Wauna (the last three carry the PORTS affiliation). `historicphysocean` adds 9439011 Hammond. Partner / other-coastal lists: 0 stations returned |
+| `…/stations/<id>/sensors.json` for those four | No conductivity sensor at any. Astoria lists a water-temperature sensor with status 0; the others list water level only |
+| `…/webapi/ports.json` | HTTP 200, 43 PORTS; `cr` = Lower Columbia River PORTS. The per-PORTS station list endpoints tried (`ports/cr.json`, `ports/cr/stations.json`) are 404; the PORTS stations in the box are the three above |
+| `https://api.tidesandcurrents.noaa.gov/api/prod/datagetter?station=<id>&product=<conductivity or salinity>&begin_date=…&end_date=…&time_zone=gmt&units=metric&format=json` for 9439040, 9440581, 9440569, 9439099, 9439011 × three windows (2025-11-01–30, 2026-07-01–31, 2026-12-01–20): 30 requests | All 30: "No data was found. This product may not be offered at this station at the requested time." (Astoria salinity, December window, also *runner*: fixture `coops_nodata_salinity_9439040_20261201.json`) |
+
+### (c) USGS
+
+| Request | Answer |
+|---|---|
+| `https://api.waterdata.usgs.gov/ogcapi/v1/collections/time-series-metadata/items?bbox=-124.4,46.0,-123.2,46.4&parameter_code=00095&f=json&limit=500` (specific conductance; also *runner*) | 8 series at two sites, USGS-460939123201600 (2009-05-28 → 2014-08-05) and USGS-461518123285700 (2014-04-11 → 2014-08-05), uS/cm. Nothing after 2014 |
+| same with `parameter_code=00300` (dissolved oxygen; also *runner*) | 8 series at the same two sites and dates, mg/l. Nothing after 2014 |
+| same with `00480` (salinity), `00301` (oxygen percent saturation), `90860` (salinity) | 0 series each |
+| `…/time-series-metadata/items?monitoring_location_id=USGS-14246900&f=json&limit=500` (Port Westward, 123.18° W, just east of the box) | Specific conductance 00095 daily series ended 2003-09-30; no oxygen or salinity series. Turbidity and discharge are current (already ingested) |
+
+### (d) NDBC / IOOS
+
+| Request | Answer |
+|---|---|
+| `https://www.ndbc.noaa.gov/activestations.xml` (created 2026-12-21T17:00:05 UTC, 1,357 stations) | 17 stations within 45.5–47.0° N, 125.5–123.0° W. The SATURN stations are listed (46096, 46116, 46117, `sefo3`, `seto3`, `srfw1`) but all with `waterquality="n"` |
+| `https://www.ndbc.noaa.gov/data/realtime2/<ID>.ocean` for all 17 | HTTP 404 for every one except **46099** (OOI Westport Shelf, 46.988° N, 124.567° W): 200, salinity 31.62 psu at 1.1 m at 2026-12-21 14:50 UTC, oxygen columns `MM`. It is about 80 km north of the mouth on the open shelf, so it was not ingested as an estuary series |
+| `…/realtime2/SEFO3.txt`, `SEFO3.ocean`, `46096.txt` | 404 |
+
+### (e) State agencies and the Water Quality Portal
+
+| Request | Answer |
+|---|---|
+| `https://waterqualitydata.us/data/Result/search?bBox=-124.4,46.0,-123.2,46.4&characteristicName=Salinity;Dissolved oxygen (DO);Specific conductance;Conductivity&startDateLo=11-01-2025&mimeType=csv&dataProfile=narrowResult` (the `www.` host presents a certificate for `*.epa.gov` and fails verification; the bare host works) | HTTP 200, 52 results, all Oregon DEQ **grab samples** (conductivity in umho/cm and dissolved oxygen in mg/L, 4–6 visits per site, 2025-12-01 → 2026-09-08) at five sites south of the estuary: Skipanon River at Hwy 101, Lewis & Clark River at Logan Road, Klaskanine River at Olney, Youngs River at Youngs River Loop Road, Cullaby Lake. No salinity results, no mainstem or mouth site, no Washington Ecology or tribal results. Not ingested: discrete samples in tributaries, not a continuous estuary series |
+| Oregon DEQ AWQMS, `https://ordeq.gselements.com/LandingPage.aspx` (linked from `https://www.oregon.gov/deq/wq/Pages/WQdata.aspx`) | Redirects to a sign-in page; `…/api`, `…/api/v1`, `…/api/MonitoringLocations` are 404. No public API found. `https://orwater.deq.state.or.us/` did not connect. DEQ's results reach the Water Quality Portal (row above) |
+| Washington Ecology continuous freshwater network, `https://gis.ecology.wa.gov/serverext/rest/services/EAP/FlowMonitoringNetwork/MapServer/0/query` with the box as an envelope | 6 stations, all on tributaries (Chinook River ×2, Elochoman River, Grays River, Bear Branch, Mill Creek); none on the estuary |
+| Washington Ecology marine data: `https://apps.ecology.wa.gov/eim/search/default.aspx` | Redirects to a download sign-in. `https://api.us.socrata.com/api/catalog/v1?domains=data.wa.gov&q=marine water salinity mooring` returns 3 unrelated datasets. No public API found, and no Ecology dataset in the box on NANOOS ERDDAP or the Water Quality Portal |
+
+**Not checked:** the NERRS Centralized Data Management Office (no request made; neither Pacific
+Northwest reserve, South Slough and Padilla Bay, is in this estuary); the OOI data portal beyond
+the NDBC copy of 46099; anything that needs an account or a request to a person.
+
+### What was added, and the live run
+
+`cmop_saturn` gained `saturn04_620_A_CT` and `saturn04_620_A_Oxygen` (same server, columns, units and
+QC flags as the existing datasets; nothing interpolated or filled; oxygen ml/l → mg/L through
+`ingest/units.py` with the provider value kept in `original_value`).
+
+Live run from the project Mac on 2026-12-21 (20:34:22–20:40:06 UTC), into a temporary store:
+
+```bash
+python -m estuary_intelligence.ingest --data-dir <scratch>/store backfill --source cmop_saturn --start 2025-11-01 --end 2026-12-20
+```
+
+Status `succeeded`, 196 requests, **801,280 observation rows**, no nulls. Every 31-day window with
+no rows came back as the provider's HTTP 404 "no matching results" and is recorded as a note. The
+row counts for the four SATURN-04 datasets equal the server's own `orderByCount` figures above.
+
+| station | dataset | depth_m | variable (stored unit; provider unit) | rows | first (UTC) | last (UTC) | min – max as stored | provider QC flags (rows) |
+|---|---|---:|---|---:|---|---|---|---|
+| saturn04 | saturn04_30_B_CT | 0.3 | salinity (PSU; "1") | 272,845 | 2025-11-01T00:00:41Z | 2026-12-19T23:56:51Z | −0.347 – 59.0 | 2: 272,825 (−0.347 – 10.872); 5: 20 (40.0 – 59.0) |
+| saturn04 | saturn04_30_B_CT | 0.3 | water_temperature (degC; degree_C) | 272,845 | same | same | 0.0 – 80.0 | 2: 272,830 (0.0 – 27.995); 5: 15 (28.006 – 80.0) |
+| saturn04 | saturn04_30_F_Oxygen | 0.3 | dissolved_oxygen (mg/L; ml/l × 1.42905) | 15,995 | 2025-11-01T00:09:00Z | 2026-12-19T23:43:00Z | 6.465 – 12.006 | 1: 15,424; 2: 511; 5: 60 |
+| saturn04 | saturn04_30_F_Oxygen | 0.3 | dissolved_oxygen_saturation (%; percent) | 15,995 | same | same | 70.091 – 106.055 | 1: 15,424; 2: 511; 5: 60 |
+| saturn04 | saturn04_620_A_CT | 6.2 | salinity (PSU; "1") | 82,634 | 2025-11-01T00:05:55Z | 2026-11-03T20:41:51Z | 0.049 – 28.0 | 2: 82,634 |
+| saturn04 | saturn04_620_A_CT | 6.2 | water_temperature (degC) | 82,634 | same | same | 0.073 – 22.592 | 2: 82,634 |
+| saturn04 | saturn04_620_A_Oxygen | 6.2 | dissolved_oxygen (mg/L) | 14,127 | 2025-11-01T00:24:00Z | 2026-10-27T19:03:00Z | 3.274 – 11.252 | 1: 13,950; 2: 158; 4: 4; 5: 15 |
+| saturn04 | saturn04_620_A_Oxygen | 6.2 | dissolved_oxygen_saturation (%) | 14,127 | same | same | 37.371 – 105.112 | 1: 13,950; 2: 158; 4: 4; 5: 15 |
+| saturn03 | saturn03_240_A_CT | 2.4 | salinity / water_temperature | 3,333 each | 2025-11-01T00:06:00Z | 2025-11-14T21:17:59Z | 2.711 – 31.719 PSU; 12.006 – 13.813 degC | 2 (salinity), 0 (temperature) |
+| saturn03 | saturn03_240_A_Oxygen | 2.4 | dissolved_oxygen / _saturation | 3,211 each | 2025-11-01T00:11:00Z | 2025-11-14T21:17:00Z | 7.846 – 9.140 mg/L; 84.484 – 94.856 % | 0 (oxygen), 2 (saturation) |
+| saturn03 | saturn03_1300_R_CT | 13.0 | salinity / water_temperature | 3,339 each | 2025-11-01T00:01:59Z | 2025-11-14T21:39:59Z | 3.323 – 31.911 PSU; 12.267 – 15.507 degC | 2, 0 |
+| saturn03 | saturn03_1300_R_Oxygen | 13.0 | dissolved_oxygen / _saturation | 3,224 each | 2025-11-01T00:01:00Z | 2025-11-14T21:39:00Z | 7.332 – 9.146 mg/L; 83.495 – 94.803 % | 0, 2 |
+| saturn07 | saturn07_100_F_CT | 1.0 | salinity / water_temperature | 1,761 each | 2025-11-01T08:23:56Z | 2025-11-14T22:01:56Z | 7.753 – 17.397 PSU; 11.604 – 13.603 degC | 2 |
+| saturn07 | saturn07_100_F_Oxygen | 1.0 | dissolved_oxygen / _saturation | 171 each | 2025-11-01T10:07:00Z | 2025-11-13T20:03:00Z | −2.392 – 22.350 mg/L; −23.422 – 223.102 % | 5 and 2 |
+| saturn02, saturn09 | all four datasets | | | 0 | | | | every window: no data |
+
+Reading these numbers:
+
+- Values are stored exactly as delivered. The provider's flag is kept and nothing is dropped, so
+  the flag-5 ("bad_data") rows and the impossible saturn07 oxygen values are in the store; filter on
+  `quality_flag` and use the `observations_screened` view before any analysis.
+- Flag 2 means "probably_good_data", not verified. A few flag-2 extremes in the 6.2 m CT series
+  look like sensor artefacts rather than river conditions (two temperatures below 2 °C, one
+  salinity of exactly 28.0 above a next-highest 26.656) and were not investigated further.
+- Both depths are mostly fresh (flag-2 median salinity 0.36 at 30 cm, 0.42 at 6.2 m), but the
+  deeper sensor sees more salt: 95th / 99th percentile 12.1 / 19.1 at 6.2 m against 3.5 / 6.1 at
+  30 cm (30 cm maximum 10.9). The two depths are different measurements and must not be averaged
+  or substituted for each other.
+- After 2025-11-14 there is no salinity or oxygen observation inside the pilot rectangle from any
+  public machine-readable source found in this survey; after 2026-11-03 the only one anywhere in
+  the estuary is the SATURN-04 30 cm pair.

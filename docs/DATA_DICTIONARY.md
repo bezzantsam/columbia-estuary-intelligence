@@ -71,7 +71,7 @@ data/raw/<source_id>/<dataset>/<YYYY-MM-DD>/<sha256>.meta.json
 | `original_unit` | TEXT | yes | provider's unit as written |
 | `latitude`, `longitude` | REAL | yes | WGS84 decimal degrees (§2.2) |
 | `vertical_datum` | TEXT | yes | `MLLW` for CO-OPS water level rows; otherwise NULL |
-| `depth_m` | REAL | yes | `0.0` for OISST; CMOP nominal depth below surface (`depth2` cm ÷ 100); NWFSC haul bottom depth (`depth_hi_prec_m`); NULL elsewhere |
+| `depth_m` | REAL | yes | `0.0` for OISST; CMOP nominal depth (`depth2` cm ÷ 100; below the water surface for floating sensors, below mean sea level for fixed ones — see the `cmop_saturn` station table); NWFSC haul bottom depth (`depth_hi_prec_m`); NULL elsewhere |
 | `quality_flag` | TEXT | yes | provider quality/approval code (§2.5) |
 | `qualifier` | TEXT | yes | provider qualifier/attribute text (§2.5) |
 | `raw_sha256` | TEXT | yes | SHA-256 of the raw file this row was parsed from |
@@ -470,9 +470,25 @@ Cadence: weekly in season (Area 1 ocean late Jun–Jul, Buoy 10 Aug–Oct) and m
 |---|---|---|
 | saturn02 | Offshore Buoy (SATURN-02) (46.17345, −124.12717) | saturn02_100_P_CT (2016-05-27), saturn02_100_P_Oxygen (2017-05-30) |
 | saturn03 | Saturn Estuary Station 03 (46.19973, −123.94001) | saturn03_240_A_CT, saturn03_1300_R_CT (2020-10-01); saturn03_240_A_Oxygen, saturn03_1300_R_Oxygen (2016-01-01) |
-| saturn04 | Mott Basin (SATURN-04) (46.20361, −123.75857) | saturn04_30_B_CT (2020-10-01), saturn04_30_F_Oxygen (2009-09-24) |
+| saturn04 | Mott Basin (SATURN-04) (46.20361, −123.75857) | saturn04_30_B_CT (2020-10-01), saturn04_30_F_Oxygen (2009-09-24); saturn04_620_A_CT (2023-09-01), saturn04_620_A_Oxygen (2023-06-30) |
 | saturn07 | SATURN-07 (46.286, −124.01513) | saturn07_100_F_CT, saturn07_100_F_Oxygen (2022-01-01) |
 | saturn09 | SATURN-09 (46.1765, −123.86927) | saturn09_50_F_CT, saturn09_50_F_Oxygen (2020-12-10) |
+
+`depth_m` reference (each dataset's ERDDAP `depth2` `comment`, read 2026-12-21). Floating sensors —
+saturn04 30 cm, saturn02 100 cm, saturn07 100 cm, saturn09 50 cm — state "The depth was measured
+relative to the water surface", so they stay at that depth as the tide moves. Fixed sensors —
+saturn03 240 and 1300 cm, saturn04 620 cm — state "The nominal depth was measured relative to mean
+sea level", referenced by the provider to NGVD29 through the Tongue Point low-water datum; their
+distance below the actual surface changes with the tide. `vertical_datum` stays NULL for all CMOP
+rows; the reference is this note, not a column.
+
+What is reporting (checked live 2026-12-21, 17:09 UTC): the saturn04 30 cm pair, newest rows
+2026-12-19T23:56:51Z (CT) and 2026-12-19T23:43:00Z (oxygen). The saturn04 6.2 m pair stopped at
+2026-11-03T20:41:51Z (CT) and 2026-10-27T19:03:00Z (oxygen); saturn03 and saturn07 stopped
+2025-11-13/14, saturn02 2025-10-23/25, saturn09 2023-12-05. SATURN-04 is at Mott Basin near Tongue
+Point, about 12 km east of the pilot rectangle's east edge (123.91° W): it is an upper-estuary
+station measurement, not a value at any satellite pixel. The ERDDAP `88888` "depth" datasets are
+de-ionized-water quality checks, not river water, and are not ingested.
 
 `nwfsc_trawl` (`https://www.webapps.nwfsc.noaa.gov/trips/api/v1/source`): one station per tow,
 `station_id` = `trawl_id`, name `<vessel> <date> tow <n>`. Datasets `haul` (bottom_temperature,

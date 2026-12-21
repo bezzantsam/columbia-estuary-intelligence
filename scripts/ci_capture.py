@@ -4,7 +4,7 @@ URL, final URL, HTTP status, SHA-256, bytes and retrieval time. Files are saved 
 received. Only addresses already recorded in docs/SOURCE_INVENTORY.md, or linked from those
 pages, are fetched.
 
-``python scripts/ci_capture.py`` runs every job; ``python scripts/ci_capture.py odfw_ocean_salmon``
+``python scripts/ci_capture.py`` runs every job; ``python scripts/ci_capture.py odfw_ocean_salmon estuary_salinity``
 (any of the names in ``JOBS``) runs only the named ones, so a new parser's files can be captured
 without asking every other provider again.
 """
@@ -42,6 +42,27 @@ EHYDRO = ("https://services7.arcgis.com/n1YM8pTrFmm7L4hs/arcgis/rest/services/"
           "eHydro_Survey_Data/FeatureServer/0/query")
 ESTUARY = (-124.3, 46.0, -123.2, 46.4)
 
+# Estuary salinity / dissolved oxygen survey (docs/SOURCE_INVENTORY.md, checked 2026-12-21).
+CMOP_ERDDAP = "https://critfcweb.ohsu.edu/erddap"
+NANOOS_ERDDAP = "https://erddap.nanoos.org/erddap"
+SALINITY_BOX = (-124.4, 46.0, -123.2, 46.4)      # west, south, east, north
+_ALL_DATASETS = ("/tabledap/allDatasets.csv?datasetID%2Ctitle%2Cinstitution%2CminLongitude%2CmaxLongitude"
+                 "%2CminLatitude%2CmaxLatitude%2CminTime%2CmaxTime")
+_CT_COLS = "time,latitude,longitude,depth2,temperature,temperature_qc,salinity,salinity_qc"
+_OX_COLS = "time,latitude,longitude,depth2,oxygen,oxygen_qc,oxygensat,oxygensat_qc"
+# (file name, dataset id, columns, first UTC day, day after): the same one-day requests the
+# cmop_saturn pipeline makes. The December day for the 6.2 m sensor is expected to come back as
+# ERDDAP's HTTP 404 "no matching results" (its record stops 2026-11-03).
+CMOP_DAYS = (
+    ("cmop_saturn04_620_A_CT_20261103.csv", "saturn04_620_A_CT", _CT_COLS, "2026-11-03", "2026-11-04"),
+    ("cmop_saturn04_620_A_Oxygen_20261027.csv", "saturn04_620_A_Oxygen", _OX_COLS, "2026-10-27", "2026-10-28"),
+    ("cmop_saturn04_620_A_CT_20261201_nodata.txt", "saturn04_620_A_CT", _CT_COLS, "2026-12-01", "2026-12-02"),
+    ("cmop_saturn04_30_B_CT_20261219.csv", "saturn04_30_B_CT", _CT_COLS, "2026-12-19", "2026-12-20"),
+    ("cmop_saturn04_30_F_Oxygen_20261219.csv", "saturn04_30_F_Oxygen", _OX_COLS, "2026-12-19", "2026-12-20"),
+)
+COOPS = "https://api.tidesandcurrents.noaa.gov/api/prod/datagetter"
+USGS_SERIES = "https://api.waterdata.usgs.gov/ogcapi/v1/collections/time-series-metadata/items"
+
 
 class Links(HTMLParser):
     def __init__(self):
@@ -72,7 +93,8 @@ class Capture:
         self.session = requests.Session()
         self.session.headers["User-Agent"] = UA
 
-    def get(self, url: str, name: str, params: dict | None = None, keep: bool = True) -> bytes | None:
+    def get(self, url: str, name: str, params: dict | None = None, keep: bool = True,
+            keep_status: tuple[int, ...] = (200,)) -> bytes | None:
         rec = {"name": name, "url": url, "params": params,
                "retrieved_at_utc": datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")}
         try:
@@ -85,7 +107,7 @@ class Capture:
             rec.update(status=None, error=f"{type(exc).__name__}: {exc}"[:400])
             self.manifest.append(rec)
             return None
-        if keep and r.status_code == 200 and len(body) <= MAX_FILE and self.total + len(body) <= MAX_TOTAL:
+        if keep and r.status_code in keep_status and len(body) <= MAX_FILE and self.total + len(body) <= MAX_TOTAL:
             (self.root / name).write_bytes(body)
             self.total += len(body)
             rec["saved"] = name
@@ -217,12 +239,45 @@ def capture_ehydro(cap) -> None:
                         json.dumps([[i.filename, i.file_size] for i in zf.infolist()], indent=2))
 
 
+def capture_estuary_salinity(cap, pause: float = 2.0) -> None:
+    """Save the small responses behind the 2026-12-21 estuary salinity / dissolved-oxygen survey.
+
+    Dataset listings of the two ERDDAP servers, one day each of the SATURN-04
+    series (including one real "no matching results" answer, kept although it is HTTP 404), one
+    CO-OPS "no data" answer for salinity at Astoria, and the USGS series lists for specific
+    conductance and dissolved oxygen inside the estuary box.
+    """
+    def nap():
+        if pause:
+            time.sleep(pause)
+
+    cap.get(CMOP_ERDDAP + _ALL_DATASETS, "cmop_erddap_allDatasets.csv")
+    nap()
+    cap.get(NANOOS_ERDDAP + _ALL_DATASETS, "nanoos_erddap_allDatasets.csv")
+    # The ERDDAP info/<id>/index.csv pages for these datasets are 11-20 MB; they are not fetched.
+    for name, ds, cols, first, after in CMOP_DAYS:
+        nap()
+        cap.get(f"{CMOP_ERDDAP}/tabledap/{ds}.csv?{cols}&time%3E={first}T00:00:00Z&time%3C{after}T00:00:00Z",
+                name, keep_status=(200, 404))
+    nap()
+    cap.get(COOPS, "coops_salinity_9439040_20261201_20261220.json",
+            params={"station": "9439040", "product": "salinity", "begin_date": "20261201",
+                    "end_date": "20261220", "time_zone": "gmt", "units": "metric", "format": "json",
+                    "application": "ColumbiaEstuaryIntelligence"})
+    for code in ("00095", "00300"):
+        time.sleep(max(pause, 5.0))      # keyless USGS callers are rate limited
+        cap.get(USGS_SERIES, f"usgs_series_in_estuary_box_{code}.json",
+                params={"bbox": ",".join(map(str, SALINITY_BOX)), "parameter_code": code,
+                        "f": "json", "limit": "500"})
+
+
 JOBS = {
     "odfw_columbia": capture_odfw_columbia,
     "odfw_halibut": capture_odfw_halibut,
     "odfw_ocean_salmon": capture_odfw_ocean_salmon,
     "wdfw_crc": capture_wdfw_crc,
     "ehydro": capture_ehydro,
+    "estuary_salinity": capture_estuary_salinity,
 }
 
 

@@ -32,6 +32,23 @@ endings kept) and `CL_12_WST_20261124_CS_tin/metadata.xml` (ArcGIS TIN history, 
 `3dc6bcd3…84f905`). Tests wrap them in a ZIP built in the test; the XML bytes are real, the ZIP
 container is not the provider's.
 
+**Estuary salinity / dissolved-oxygen survey (2026-12-21).** Captured on a GitHub runner by the
+`estuary_salinity` job of `scripts/ci_capture.py` (branch `claude/capture-salinity-20261221`, commit
+`29d2b91`, `captures/2026-12-21/manifest.json`). Every file below is the **whole response, byte for
+byte**; nothing was trimmed. The SHA-256 is the manifest's and matches the committed file. The CMOP
+requests are exactly the one-day requests `cmop_saturn.plan` makes.
+
+| file | request | HTTP | sha256 | retrieved (UTC) |
+|---|---|---:|---|---|
+| `cmop_saturn04_620_A_CT_20261103.csv` | `https://critfcweb.ohsu.edu/erddap/tabledap/saturn04_620_A_CT.csv?time,latitude,longitude,depth2,temperature,temperature_qc,salinity,salinity_qc&time%3E=2026-11-03T00:00:00Z&time%3C2026-11-04T00:00:00Z` | 200 | `95b632328ad056656bb3e4aef7279e66d5811484cd901b1a9c79eb2abefeab6e` | 2026-12-21T20:34:16Z |
+| `cmop_saturn04_620_A_Oxygen_20261027.csv` | `…/tabledap/saturn04_620_A_Oxygen.csv?time,latitude,longitude,depth2,oxygen,oxygen_qc,oxygensat,oxygensat_qc&time%3E=2026-10-27T00:00:00Z&time%3C2026-10-28T00:00:00Z` | 200 | `478364c10351931de013e709f29c10bb44243dfeadd23c9fba53c71306e67974` | 2026-12-21T20:34:18Z |
+| `cmop_nodata_404_saturn04_620_A_CT_20261201.txt` | `…/tabledap/saturn04_620_A_CT.csv?` (same columns) `&time%3E=2026-12-01T00:00:00Z&time%3C2026-12-02T00:00:00Z` | 404 | `7a273c0268cddcc580e0c7caaa872f57af6f9ff33c87996a8cba9fc1beddba89` | 2026-12-21T20:34:20Z |
+| `cmop_saturn04_30_B_CT_20261219.csv` | `…/tabledap/saturn04_30_B_CT.csv?` (CT columns) `&time%3E=2026-12-19T00:00:00Z&time%3C2026-12-20T00:00:00Z` | 200 | `244a5caa982e9ee5f430b3f1e7cd4e14a4d7ae4618e6a019a68b50442fba14de` | 2026-12-21T20:34:24Z |
+| `cmop_saturn04_30_F_Oxygen_20261219.csv` | `…/tabledap/saturn04_30_F_Oxygen.csv?` (oxygen columns) `&time%3E=2026-12-19T00:00:00Z&time%3C2026-12-20T00:00:00Z` | 200 | `5ee2bb59f1c464b302d2e2c8a26a5cec122784a394dc3a8f93560c2986c7f3f4` | 2026-12-21T20:34:26Z |
+| `coops_nodata_salinity_9439040_20261201.json` | `https://api.tidesandcurrents.noaa.gov/api/prod/datagetter?station=9439040&product=salinity&begin_date=20261201&end_date=20261220&time_zone=gmt&units=metric&format=json&application=ColumbiaEstuaryIntelligence` | 200 | `500bdf8b7540e3b178fa94711e95e7bd7633578dac4778da5faed9dc45cbfb0f` | 2026-12-21T20:34:28Z |
+| `usgs_series_in_estuary_box_00095_20261221.json` | `https://api.waterdata.usgs.gov/ogcapi/v1/collections/time-series-metadata/items?bbox=-124.4,46.0,-123.2,46.4&parameter_code=00095&f=json&limit=500` | 200 | `ddd104b5f66e1fb5f6f0d4be71d9cac781d872c394e60dccc1fcb0c0957a1b1b` | 2026-12-21T20:34:33Z |
+| `usgs_series_in_estuary_box_00300_20261221.json` | same with `parameter_code=00300` | 200 | `7378943baa3d394ca5dcfe1e5f0a9affb7f57cda5c1a468dab85ff8f9d9f54d3` | 2026-12-21T20:34:39Z |
+
 The synthetic files used by the satellite-side tests live in `tests/fixtures/` and are named
 `synthetic_*`; they are not observations and are not used by the ingest pipelines.
 
@@ -40,7 +57,13 @@ The synthetic files used by the satellite-side tests live in `tests/fixtures/` a
 | `cmop_nodata_404_saturn09_50_F_CT.txt` | 208 | 2026-12-19 d166d5c |
 | `cmop_saturn03_240_A_Oxygen_20250601.csv` | 543 | 2026-12-19 d166d5c |
 | `cmop_saturn04_30_B_CT_20250701.csv` | 451 | 2026-12-19 d166d5c |
+| `cmop_nodata_404_saturn04_620_A_CT_20261201.txt` | 208 | 2026-12-21 (salinity survey, table below) |
+| `cmop_saturn04_30_B_CT_20261219.csv` | 9,496 | 2026-12-21 (salinity survey) |
+| `cmop_saturn04_30_F_Oxygen_20261219.csv` | 790 | 2026-12-21 (salinity survey) |
+| `cmop_saturn04_620_A_CT_20261103.csv` | 522 | 2026-12-21 (salinity survey) |
+| `cmop_saturn04_620_A_Oxygen_20261027.csv` | 3,337 | 2026-12-21 (salinity survey) |
 | `coops_currents_predictions_PCT1106_20261201.json` | 610 | 2026-12-20 868a835 |
+| `coops_nodata_salinity_9439040_20261201.json` | 115 | 2026-12-21 (salinity survey) |
 | `coops_nodata_salinity_9440581.json` | 115 | 2026-12-19 9545f18 |
 | `coops_predictions_9439040_20261101.json` | 141 | 2026-12-19 9545f18 |
 | `coops_water_level_9439040_20261101.json` | 342 | 2026-12-19 9545f18 |
@@ -84,6 +107,8 @@ The synthetic files used by the satellite-side tests live in `tests/fixtures/` a
 | `odfw_halcatch_2023_excerpt_20261220.html` | 20,363 | 2026-12-20 (this branch) |
 | `odfw_halcatch_2025_excerpt_20261220.html` | 19,592 | 2026-12-20 (this branch) |
 | `wdfw_publication_02326_excerpt_20261220.html` | 1,771 | 2026-12-20 (this branch) |
+| `usgs_series_in_estuary_box_00095_20261221.json` | 8,094 | 2026-12-21 (salinity survey) |
+| `usgs_series_in_estuary_box_00300_20261221.json` | 7,790 | 2026-12-21 (salinity survey) |
 | `usgs_continuous_14246900_00060_page1.json` | 2,787 | 2026-12-19 9545f18 |
 | `usgs_daily_14105700_00060.json` | 2,284 | 2026-12-19 9545f18 |
 | `wdfw_crc_2020_pages_26_38_56_62_20261220.pdf` | 219,718 | 2026-12-20 (this branch) |
