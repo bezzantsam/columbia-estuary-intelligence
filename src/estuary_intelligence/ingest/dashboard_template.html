@@ -243,7 +243,7 @@ function lineChart(parts, chart, opt) {
   const ticks = niceTicks(lo, hi);
   lo = ticks[0]; hi = ticks[ticks.length - 1];
   const dec = autoDec(hi - lo);
-  const tstep = ticks[1] - ticks[0], tickDec = tstep >= 1 ? 0 : tstep >= 0.1 ? 1 : 2;
+  const tstep = ticks[1] - ticks[0], tickDec = Number.isInteger(tstep) ? 0 : tstep >= 0.1 && Number.isInteger(tstep * 10) ? 1 : 2;
   const X = t => m.l + (t - opt.xMin) / (opt.xMax - opt.xMin) * iw;
   const Y = v => m.t + (1 - (v - lo) / (hi - lo)) * ih;
   const svg = svgEl('svg', { viewBox: `0 0 ${W} ${H}`, height: H, role: 'img', 'aria-label': chart.title });
