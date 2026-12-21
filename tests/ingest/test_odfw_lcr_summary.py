@@ -1,8 +1,9 @@
 """ODFW lower Columbia season-summary PDF parser tests.
 
-Fixtures (retrieved 2026-12-20): the text layer of the 2009, 2012, 2017 and 2022 PDFs as
-extracted by pypdf 7.4.2 (unedited), the real 2022 PDF (64 KB) for the end-to-end path, and a
-verbatim excerpt of the index page's link lists. Expected values were read from the PDFs.
+Fixtures (retrieved 2026-12-20): the text layer of the 2009, 2012, 2013, 2017 and 2022 PDFs as
+extracted by pypdf 7.4.2 (unedited), the real 2022 PDF (64 KB) and 2013 PDF (91 KB) for the
+end-to-end path, the positioned words of the 2013 PDF, and a verbatim excerpt of the index
+page's link lists. Expected values were read from the PDFs.
 """
 from datetime import date
 
@@ -18,6 +19,8 @@ from .conftest import FakeResponse, FakeSession, fixture_bytes
 
 INDEX = "odfw_columbia_index_lcr_excerpt_20261220.html"
 PDF_2022 = "odfw_lcr_2022_20261220.pdf"
+PDF_2013 = "odfw_lcr_2013_20261220.pdf"
+WORDS_2013 = "odfw_lcr_2013_pypdf_words_20261220.json"
 CRM = "https://dfw.state.or.us/fish/OSCRP/CRM/"
 OLD = CRM + "LCR%20recreational/{y}%20LCR%20Recreational%20Fisheries%20Season%20and%20Catch%20Summary.pdf"
 
@@ -26,10 +29,10 @@ def text(year: int) -> str:
     return fixture_bytes(f"odfw_lcr_{year}_pypdf_text_20261220.txt").decode("utf-8")
 
 
-def parse(year: int, start=None, end=None, t=None):
+def parse(year: int, start=None, end=None, t=None, words=None):
     ctx = {"start": (start or date(year, 1, 1)).isoformat(),
            "end": (end or date(year, 12, 31)).isoformat(), "year": year}
-    return OdfwLcrSummary().parse_extracted(t if t is not None else text(year), ctx, "sha")
+    return OdfwLcrSummary().parse_extracted(t if t is not None else text(year), ctx, "sha", words=words)
 
 
 def values(rows, station, ts=None):
@@ -151,6 +154,130 @@ def test_group_with_repeated_month_is_skipped_not_guessed_2009():
     assert (oregon["est_angler_trips"].value, oregon["est_adult_coho_retained"].value,
             oregon["est_steelhead_retained"].value) == (41291, 27630, 116)
     assert "days_open_chinook" not in oregon   # no days column before 2014
+
+
+def words_2013():
+    """Positioned word rows of the 2013 PDF (fixture written by pdf_words.page_words, pypdf 7.4.2)."""
+    import json
+    from estuary_intelligence.ingest.pdf_words import Word, rows
+    return rows([Word.from_list(w) for w in json.loads(fixture_bytes(WORDS_2013))])
+
+
+def test_2009_fall_stays_skipped_even_with_positions():
+    # Page 1 of the 2009 PDF prints the three fall rows as "Aug", "Sep", "Aug" (text layer and
+    # rendered page agree). Their numbers add to the printed "ChF Totals 3/" row (117,975
+    # anglers = 49,506 + 61,005 + 7,464), but the period of the third row is printed nowhere,
+    # so the group is not stored. Positions cannot help: no cell is missing.
+    t = text(2009)
+    assert [ln.split()[0] for ln in t.splitlines()[13:16]] == ["Aug", "Sep", "Aug"]
+    fall = [[int(c.replace(",", "")) for c in ln.split()[-10:]] for ln in t.splitlines()[13:16]]
+    total = [int(c.replace(",", "")) for c in t.splitlines()[16].split()[-10:]]
+    assert t.splitlines()[16].startswith("ChF Totals 3/") and [sum(c) for c in zip(*fall)] == total
+    res = parse(2009, words=lambda: pytest.fail("positions must not be needed for 2009"))
+    assert "fall group not stored (period labels do not advance: Aug, Sep, Aug)" in res.note
+    assert len(res.observations) == 90
+    assert not any(r.timestamp_utc[:7] in ("2009-08", "2009-09", "2009-10") for r in res.observations
+                   if r.station_id == "lcr_mainstem")
+
+
+def test_2013_summer_is_skipped_without_positions():
+    res = parse(2013)
+    assert "summer group not stored (rows with the wrong number of cells: June 16-30 2/" in res.note
+    assert len(res.observations) == 121
+    starts = {r.timestamp_utc[:10] for r in res.observations if r.station_id == "lcr_mainstem"}
+    assert "2013-06-16" not in starts and "2013-07-01" not in starts
+
+
+def test_2013_summer_recovered_by_column_position():
+    """2013 PDF, page 1 (the only page). Hand-checked against the rendered page 2026-12-21:
+
+    row "June 16-30 2/  Astoria Br-Bo  ChR, StS, Sok":  Salmonid Anglers 26,473; Adult Chin.
+        Kept 1,820; Sthd Rel'd 292; Sockeye Kept 437; Adult Coho Kept "Closed"; Coho Jx. Kept blank
+    row "July 1-31  Astoria Br-Bo  StS, ChR Jacks, Sok 3/":  Salmonid Anglers 25,564; Adult Chin.
+        Kept 12; Sthd Kept 4,219; Sthd Rel'd 5,707; Sockeye Rel'd 53; Coho Jx. Kept blank
+    row "ChR Totals (June 16-July 31)":  52,037; 1,832; 1,508; 366; 5,073; 5,999; 502; 84; 0; 0; 0
+    """
+    res = parse(2013, words=words_2013())
+    assert len(res.observations) == 143       # 121 + 2 rows x 11 stored columns
+    assert "not stored" not in res.note
+    assert res.note == ("blank cells placed by column position (June 16-30 2/ Astoria Br-Bo ChR, StS, Sok: "
+                        "blank JCoK; July 1-31 Astoria Br-Bo StS, ChR Jacks, Sok 3/: blank JCoK)")
+    june = values(res.observations, "lcr_mainstem", "2013-06-16")
+    july = values(res.observations, "lcr_mainstem", "2013-07-01")
+    assert {v: (june[v].value, june[v].original_value, june[v].quality_flag) for v in june} == {
+        "est_angler_trips": (26473, "26,473", None),
+        "est_adult_chinook_retained": (1820, "1,820", None),
+        "est_adult_chinook_released": (1172, "1,172", None),
+        "est_jack_chinook_retained": (324, "324", None),
+        "est_steelhead_retained": (854, "854", None),
+        "est_steelhead_released": (292, "292", None),
+        "est_sockeye_retained": (437, "437", None),
+        "est_sockeye_released": (31, "31", None),
+        "est_adult_coho_retained": (None, "Closed", "closed"),
+        "est_adult_coho_released": (None, "Closed", "closed"),
+        "est_jack_coho_retained": (None, "", "blank")}       # blank on the page: NULL, never 0
+    assert [july[v].value for v in ("est_angler_trips", "est_adult_chinook_retained",
+                                    "est_steelhead_retained", "est_steelhead_released",
+                                    "est_sockeye_released", "est_jack_coho_retained")] == [
+        25564, 12, 4219, 5707, 53, None]
+    assert june["est_angler_trips"].qualifier == (
+        "2013 lcr2010; period=2013-06-16/2013-06-30; row=June 16-30 2/ Astoria Br-Bo ChR, StS, Sok")
+    assert (june["est_angler_trips"].time_basis, june["est_angler_trips"].aggregation) == (
+        "local_period", "period_total")
+    # consistent with the printed "ChR Totals (June 16-July 31)" row; the total itself is not stored
+    printed_total = {"est_angler_trips": 52037, "est_adult_chinook_retained": 1832,
+                     "est_adult_chinook_released": 1508, "est_jack_chinook_retained": 366,
+                     "est_steelhead_retained": 5073, "est_steelhead_released": 5999,
+                     "est_sockeye_retained": 502, "est_sockeye_released": 84,
+                     "est_adult_coho_retained": 0, "est_adult_coho_released": 0,
+                     "est_jack_coho_retained": 0}
+    assert {v: (june[v].value or 0) + (july[v].value or 0) for v in june} == printed_total
+    assert not any(r.value in (52037, 1832, 5999) for r in res.observations if r.station_id == "lcr_mainstem")
+    # every row stored without positions is unchanged
+    without = parse(2013).observations
+    assert [r for r in res.observations if r.timestamp_utc[:10] not in ("2013-06-16", "2013-07-01")] == without
+
+
+def test_2013_cells_are_not_placed_when_position_is_uncertain():
+    from estuary_intelligence.ingest.pdf_words import Word
+    rows = words_2013()
+    # a cell moved to straddle two columns: nothing is placed, the group stays skipped
+    moved = [[Word(w.x0 + 20, w.x1 + 20, w.y, w.text) if (r[0].text, w.text) == ("July", "5,707") else w
+              for w in r] for r in rows]
+    res = parse(2013, words=moved)
+    assert "summer group not stored" in res.note and len(res.observations) == 121
+    # a value changed in the text only: the row is no longer found among the positioned words
+    t = text(2013).replace("25,564 12 336", "25,564 13 336")
+    assert "summer group not stored" in parse(2013, t=t, words=rows).note
+    # a value changed in both: placed, then caught by the printed group total
+    both = [[Word(w.x0, w.x1, w.y, "13") if (r[0].text, w.text) == ("July", "12") else w for w in r]
+            for r in rows]
+    with pytest.raises(ValueError, match="summer period rows do not add"):
+        parse(2013, t=t, words=both)
+
+
+def test_2013_end_to_end_real_pdf(tmp_path, store):
+    pytest.importorskip("pypdf")
+    from estuary_intelligence.ingest.sources.odfw_buoy10 import extract_text
+    from estuary_intelligence.ingest.sources.odfw_lcr_summary import pdf_word_rows
+    pdf = fixture_bytes(PDF_2013)
+    assert extract_text(pdf) == text(2013)                 # the text fixture is this PDF's text layer
+    assert [[w.to_list() for w in r] for r in pdf_word_rows(pdf)] == [
+        [w.to_list() for w in r] for r in words_2013()]    # and the words fixture its positions
+    session = FakeSession([
+        ("columbia.asp", FakeResponse(fixture_bytes(INDEX), ctype="text/html", url=PAGE_URL)),
+        ("2013%20LCR", FakeResponse(pdf, ctype="application/pdf")),
+    ])
+    src = OdfwLcrSummary()
+    report = run_source(src, date(2013, 1, 1), date(2013, 12, 31), store,
+                        Fetcher(RawArchive(tmp_path / "raw", src.source_id), session=session,
+                                sleep=lambda s: None))
+    assert report.status == "succeeded" and report.observations == 143
+    got = dict(store.db.execute(
+        "SELECT variable, original_value FROM observations WHERE station_id='lcr_mainstem' "
+        "AND timestamp_utc='2013-07-01T00:00:00Z'").fetchall())
+    assert (got["est_angler_trips"], got["est_steelhead_released"], got["est_jack_coho_retained"]) == (
+        "25,564", "5,707", "")
 
 
 def test_short_row_skips_its_group_only():

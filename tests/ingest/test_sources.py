@@ -241,7 +241,7 @@ def test_registry_has_every_pipeline():
     assert set(REGISTRY) == {"noaa_coops", "noaa_currents", "usgs_waterdata", "ndbc", "ncei_ghcnd",
                              "erddap_oisst", "cmop_saturn", "wdfw_creel", "wdfw_ocean_creel",
                              "nwfsc_trawl", "odfw_buoy10", "odfw_lcr_summary", "odfw_halibut",
-                             "wdfw_crc"}
+                             "wdfw_crc", "odfw_ocean_salmon"}
     for sid in REGISTRY:
         assert get_source(sid).source_id == sid
 
@@ -256,3 +256,22 @@ def test_full_run_through_store_with_archive(tmp_path, store):
     assert report.observations == n > 0
     raw_path, = store.db.execute("SELECT archive_path FROM raw_files").fetchone()
     assert open(raw_path, "rb").read() == fixture_bytes("usgs_daily_14105700_00060.json")
+
+
+# --- 2026-12-21 estuary salinity / dissolved-oxygen survey: the negative answers, as received ---
+def test_coops_salinity_at_astoria_december_2026_is_no_data():
+    src = NoaaCoops({("9439040", "salinity"): [("water_temperature", "v")]})
+    req = Request("https://api.tidesandcurrents.noaa.gov/api/prod/datagetter", {}, "salinity", "9439040")
+    _, res = fetch_one(src, req, fixture_bytes("coops_nodata_salinity_9439040_20261201.json"))
+    assert res.observations == [] and "no data" in res.note
+
+
+@pytest.mark.parametrize("code, unit", [("00095", "uS/cm"), ("00300", "mg/l")])
+def test_usgs_has_no_current_conductance_or_oxygen_series_in_the_estuary_box(code, unit):
+    """USGS time-series-metadata for bbox -124.4,46.0,-123.2,46.4: every series ended in 2014."""
+    doc = json.loads(fixture_bytes(f"usgs_series_in_estuary_box_{code}_20261221.json"))
+    props = [f["properties"] for f in doc["features"]]
+    assert len(props) == 8 and not [l for l in doc.get("links", []) if l.get("rel") == "next"]
+    assert {p["parameter_code"] for p in props} == {code} and {p["unit_of_measure"] for p in props} == {unit}
+    assert {p["monitoring_location_id"] for p in props} == {"USGS-460939123201600", "USGS-461518123285700"}
+    assert max(p["end"] for p in props) < "2014-08-06"

@@ -20,6 +20,8 @@ matplotlib.use("Agg")
 import matplotlib.pyplot as plt
 import numpy as np
 import rasterio
+import rasterio.errors
+import rasterio.windows
 from rasterio.enums import Resampling
 from rasterio.features import geometry_mask
 from rasterio.warp import transform_geom, reproject
@@ -74,6 +76,12 @@ def search_scenes(aoi: dict, start: date, end: date, max_cloud_cover: float = 30
     body: dict | None = payload
     seen: set[str] = set()
     while url and len(items) < limit:
+        # A POST next link keeps the same URL and changes only its body, so a loop is the same
+        # request twice, not the same URL twice.
+        key = json.dumps([method, url, body, params], sort_keys=True, default=str)
+        if key in seen:
+            raise ValueError("STAC pagination loop detected")
+        seen.add(key)
         response = client.request(method, url, json=body, params=params, timeout=60)
         response.raise_for_status()
         page = response.json()
@@ -91,13 +99,17 @@ def search_scenes(aoi: dict, start: date, end: date, max_cloud_cover: float = 30
         parsed = urlsplit(next_url)
         if parsed.scheme != "https" or parsed.hostname != "earth-search.aws.element84.com" or parsed.port not in (None, 443):
             raise ValueError("Unsafe Earth Search pagination URL")
-        if next_url in seen:
-            raise ValueError("STAC pagination loop detected")
-        seen.add(next_url)
         url = next_url
         method = link.get("method", "GET").upper()
-        params = link.get("merge", {}) if method == "GET" else None
-        body = link.get("body") if method == "POST" else None
+        link_body = link.get("body") if isinstance(link.get("body"), dict) else {}
+        if method == "POST":
+            # STAC API: with merge true the link body is merged into the previous request body,
+            # otherwise it replaces it.
+            body = {**(body or {}), **link_body} if link.get("merge") is True else (link_body or body)
+            params = None
+        else:
+            # A GET next link carries its parameters in the href itself.
+            body, params = None, None
     return items
 
 
@@ -123,8 +135,10 @@ def select_scene(items: list[dict], aoi: dict) -> dict:
     candidates = [it for it in items if it.get("geometry") and covers(it["geometry"])]
     if not candidates:
         raise ValueError("No returned Sentinel-2 tile covers the AOI centroid; split/refine the AOI")
-    candidates.sort(key=lambda x: (x.get("properties", {}).get("datetime", ""),
-                                   -float(x.get("properties", {}).get("eo:cloud_cover", 100))), reverse=True)
+    def cloud(x: dict) -> float:
+        value = x.get("properties", {}).get("eo:cloud_cover")
+        return float(value) if isinstance(value, (int, float)) and not isinstance(value, bool) else 100.0
+    candidates.sort(key=lambda x: (x.get("properties", {}).get("datetime", ""), -cloud(x)), reverse=True)
     return candidates[0]
 
 
@@ -141,11 +155,24 @@ def _valid_asset_href(asset: dict) -> str:
         "sentinel-cogs.s3.us-west-2.amazonaws.com",
     }:
         raise ValueError("Unexpected Sentinel asset host; refusing non-public or signed asset URL")
+    if parsed.query or parsed.fragment or parsed.username or parsed.password:
+        raise ValueError("Sentinel asset URL carries a query or credentials; refusing a signed asset URL")
     return href
 
 
 def process_item(item: dict, aoi: dict, ndwi_threshold: float = 0.0) -> tuple[dict, np.ndarray, np.ndarray]:
     """Read only AOI windows from public COGs and calculate optical proxies."""
+    row, ndwi, ndwi_water, _ = process_item_with_masks(item, aoi, ndwi_threshold)
+    return row, ndwi, ndwi_water
+
+
+def process_item_with_masks(item: dict, aoi: dict, ndwi_threshold: float = 0.0) -> tuple[dict, np.ndarray, np.ndarray, dict]:
+    """As process_item, and also return the quality layers on the same grid.
+
+    masks: ``scl`` (Scene Classification Layer, nearest-neighbour on the 10 m grid),
+    ``inside`` (AOI), ``valid`` (inside, all bands present, SCL class 4/5/6,
+    reflectance in range).
+    """
     assets = item.get("assets", {})
     missing = [name for name in ASSETS.values() if name not in assets]
     if missing:
@@ -153,8 +180,15 @@ def process_item(item: dict, aoi: dict, ndwi_threshold: float = 0.0) -> tuple[di
     source = {name: _valid_asset_href(assets[key]) for name, key in ASSETS.items()}
     with rasterio.open(source["red"]) as red_ds:
         geom_proj = transform_geom("EPSG:4326", red_ds.crs, aoi)
-        window = from_bounds(*rasterio.features.bounds(geom_proj), transform=red_ds.transform).round_offsets().round_lengths()
-        window = window.intersection(rasterio.windows.Window(0, 0, red_ds.width, red_ds.height))
+        full_window = from_bounds(*rasterio.features.bounds(geom_proj), transform=red_ds.transform).round_offsets().round_lengths()
+        # Pixels of the whole AOI on this grid, whether or not the tile covers them, so a tile that
+        # covers only part of the AOI cannot inflate any fraction computed over "the AOI".
+        aoi_pixels_full = int(geometry_mask([geom_proj], out_shape=(int(full_window.height), int(full_window.width)),
+                                            transform=red_ds.window_transform(full_window), invert=True).sum())
+        try:
+            window = full_window.intersection(rasterio.windows.Window(0, 0, red_ds.width, red_ds.height))
+        except rasterio.errors.WindowError:
+            raise ValueError("AOI does not overlap selected Sentinel tile") from None
         if window.width <= 0 or window.height <= 0:
             raise ValueError("AOI does not overlap selected Sentinel tile")
         out_transform = red_ds.window_transform(window)
@@ -200,6 +234,8 @@ def process_item(item: dict, aoi: dict, ndwi_threshold: float = 0.0) -> tuple[di
             "tile": item.get("properties", {}).get("grid:code"),
             "catalog_cloud_cover_percent": item.get("properties", {}).get("eo:cloud_cover"),
             "pixel_count_in_aoi": int(inside.sum()),
+            "aoi_pixels_full": aoi_pixels_full,
+            "tile_coverage_of_aoi": float(inside.sum() / max(1, aoi_pixels_full)),
             "clear_valid_pixel_fraction": float(valid.sum() / max(1, inside.sum())),
             "scl_water_pixel_count": int(scl_water.sum()),
             "ndwi_water_pixel_count": int(ndwi_water.sum()),
@@ -212,7 +248,7 @@ def process_item(item: dict, aoi: dict, ndwi_threshold: float = 0.0) -> tuple[di
             "quality_mask": "SCL classes 4/5/6; class 2, clouds, shadow, cirrus, snow, defective excluded",
             "interpretation": "exploratory optical proxies only; not calibrated turbidity, plume extent, or fishing prediction",
         }
-        return row, ndwi, ndwi_water
+        return row, ndwi, ndwi_water, {"scl": scl, "inside": inside, "valid": valid}
 
 
 def save_plot(ndwi: np.ndarray, water: np.ndarray, item: dict, dest: str | Path) -> Path:
@@ -252,6 +288,10 @@ def main(argv: list[str] | None = None) -> None:
     row, ndwi, water = process_item(item, aoi, args.ndwi_threshold)
     out = Path(args.output_dir)
     out.mkdir(parents=True, exist_ok=True)
+    existing = [name for name in ("scene_item.json", "search_results.json", "scene_features.csv", "sentinel_ndwi_proxy.png")
+                if (out / name).exists()]
+    if existing:
+        raise SystemExit(f"Refusing to overwrite {', '.join(existing)} in {out}; choose a new --output-dir")
     # Keep the source feature metadata, but drop per-asset hrefs: public URLs
     # are discoverable and long term access should be re-resolved from STAC.
     sanitized = {**item, "assets": {k: {x: v for x, v in asset.items() if x != "href"} for k, asset in item.get("assets", {}).items()}}

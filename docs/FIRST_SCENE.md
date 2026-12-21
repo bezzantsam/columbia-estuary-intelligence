@@ -1,6 +1,9 @@
 # First real scene: one command
 
-`estuary_intelligence.first_scene` runs the whole path for one scene. It has only been exercised on synthetic data; no real PlanetScope scene has been processed yet.
+`estuary_intelligence.first_scene` runs the whole path for one scene. It has two providers:
+
+- `--provider planet` (default): one PlanetScope scene. Needs a Planet key and uses quota. Exercised on synthetic data only; no real PlanetScope scene has been processed.
+- `--provider sentinel`: one open Sentinel-2 Level-2A scene from the public Earth Search catalog. No account, no quota. Five real scenes were processed with it on 2026-12-21; see `results/first_scenes/README.md`.
 
 ## What it does, in order
 
@@ -30,6 +33,17 @@ python -m estuary_intelligence.first_scene --start 2026-07-01 --end 2026-08-01
 ```
 
 The same run is available as the manual GitHub workflow "First scene (manual)", which reads the `PLANET_API_KEY` repository secret. The workflow defaults to the dry run, uploads only the JSON record and feature CSV, and discards the downloaded rasters with the runner, so a local run is preferable when the imagery should be kept.
+
+## Open Sentinel-2 path
+
+```bash
+# list candidate dates with tide change and river flow, from catalog and station values only (no pixels read)
+python -m estuary_intelligence.first_scene_sentinel --start 2025-01-01 --end 2026-12-21 --max-cloud 0.1 --output outputs/candidates.csv
+# process one date (end is exclusive)
+python -m estuary_intelligence.first_scene --provider sentinel --start 2025-08-22 --end 2025-08-23
+```
+
+It searches the `sentinel-2-c1-l2a` collection, takes the latest scene whose footprint covers the AOI centre (or `--scene-id`), reads the same NOAA and USGS observations as the Planet path plus the observed three-hour water-level change at Astoria (9439040) and Cape Disappointment (9440581), then reads only the AOI window of the public cloud-optimized GeoTIFFs. The quality mask is the Scene Classification Layer (classes 4, 5 and 6 kept) plus a reflectance range check; the record counts pixels per class and per exclusion reason, and `quality_mask.png` shows them. Outputs: `first_scene_record.json`, `scene_features.csv`, `scene_preview.png`, `quality_mask.png`. No raster is saved. A record is never overwritten.
 
 ## Usable scene
 

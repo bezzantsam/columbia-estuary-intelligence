@@ -110,3 +110,82 @@ def test_run_mixes_data_and_no_data_windows(tmp_path, store):
     again = run_source(src, date(2025, 7, 1), date(2025, 7, 1), store, Fetcher(None, session=session))
     assert again.observations == 10
     assert store.db.execute("SELECT COUNT(*) FROM observations").fetchone()[0] == 10   # idempotent
+
+
+# --- SATURN-04 6.2 m pair and the December 2026 "still live" check. Whole responses, byte for
+# --- byte as a hosted runner received them on 2026-12-21 (fixtures/README.md).
+CT620_FIX = "cmop_saturn04_620_A_CT_20261103.csv"
+OX620_FIX = "cmop_saturn04_620_A_Oxygen_20261027.csv"
+NODATA620_FIX = "cmop_nodata_404_saturn04_620_A_CT_20261201.txt"
+CT30_DEC_FIX = "cmop_saturn04_30_B_CT_20261219.csv"
+OX30_DEC_FIX = "cmop_saturn04_30_F_Oxygen_20261219.csv"
+
+
+def test_plan_requests_the_6m_pair_only_from_their_first_day():
+    src = CmopSaturn(["saturn04_620_A_CT", "saturn04_620_A_Oxygen"])
+    assert src.plan(date(2023, 6, 1), date(2023, 6, 29)) == []
+    assert [r.dataset for r in src.plan(date(2023, 6, 30), date(2023, 8, 31))] == ["saturn04_620_A_Oxygen"]
+    reqs = src.plan(date(2026, 11, 3), date(2026, 11, 3))
+    assert [r.dataset for r in reqs] == ["saturn04_620_A_CT", "saturn04_620_A_Oxygen"]
+    assert all(r.station_id == "saturn04" for r in reqs)
+    # the fixture was captured with exactly the request the pipeline makes for that day
+    assert unquote(reqs[0].url) == ("https://critfcweb.ohsu.edu/erddap/tabledap/saturn04_620_A_CT.csv?"
+                                    "time,latitude,longitude,depth2,temperature,temperature_qc,salinity,salinity_qc"
+                                    "&time>=2026-11-03T00:00:00Z&time<2026-11-04T00:00:00Z")
+
+
+def test_6m_ct_last_day_on_record_keeps_depth_units_and_flags():
+    src = CmopSaturn()
+    _, res = fetch_one(src, _req(src, "saturn04_620_A_CT", date(2026, 11, 3)),
+                       fixture_bytes(CT620_FIX), ctype="text/csv")
+    sal = [r for r in res.observations if r.variable == "salinity"]
+    temp = [r for r in res.observations if r.variable == "water_temperature"]
+    assert len(sal) == len(temp) == 6
+    assert [r.timestamp_utc for r in sal][::5] == ["2026-11-03T20:11:51Z", "2026-11-03T20:41:51Z"]
+    assert [r.value for r in sal] == [7.4644, 6.2616, 6.5281, 6.4631, 3.5582, 3.6066]
+    assert sal[0].original_value == "7.4644" and sal[0].original_unit == "1" and sal[0].unit == "PSU"
+    assert temp[0].value == 12.6268 and temp[0].unit == "degC" and temp[0].original_unit == "degree_C"
+    for r in res.observations:
+        assert r.depth_m == pytest.approx(6.20) and r.quality_flag == "2"
+        assert r.station_id == "saturn04" and r.dataset == "saturn04_620_A_CT"
+        assert (r.latitude, r.longitude) == (46.20361, -123.75857)
+
+
+def test_6m_oxygen_day_converts_ml_per_l_and_keeps_original():
+    src = CmopSaturn()
+    _, res = fetch_one(src, _req(src, "saturn04_620_A_Oxygen", date(2026, 10, 27)),
+                       fixture_bytes(OX620_FIX), ctype="text/csv")
+    do = [r for r in res.observations if r.variable == "dissolved_oxygen"]
+    sat = [r for r in res.observations if r.variable == "dissolved_oxygen_saturation"]
+    assert len(do) == len(sat) == 38
+    assert do[0].timestamp_utc == "2026-10-27T00:08:00Z" and do[-1].timestamp_utc == "2026-10-27T19:03:00Z"
+    assert do[0].original_value == "5.22434428311431" and do[0].original_unit == "ml/l"
+    assert do[0].value == pytest.approx(5.22434428311431 * 1.42905) and do[0].unit == "mg/L"
+    assert sat[0].value == pytest.approx(75.8459300771587) and sat[0].unit == "%"
+    assert {r.quality_flag for r in res.observations} == {"1"}
+    assert {r.depth_m for r in res.observations} == {6.2}
+
+
+def test_6m_december_2026_window_is_a_real_no_data_answer():
+    src = CmopSaturn()
+    body = fixture_bytes(NODATA620_FIX)
+    assert b"actual_range: 2023-09-01T08:00:04Z to 2026-11-03T20:41:51Z" in body
+    _, res = fetch_one(src, _req(src, "saturn04_620_A_CT", date(2026, 12, 1)), body,
+                       status=404, ctype="text/plain")
+    assert res.observations == [] and "no data" in res.note
+
+
+def test_30cm_pair_was_still_reporting_on_2026_12_19():
+    src = CmopSaturn()
+    _, ct = fetch_one(src, _req(src, "saturn04_30_B_CT", date(2026, 12, 19)),
+                      fixture_bytes(CT30_DEC_FIX), ctype="text/csv")
+    sal = [r for r in ct.observations if r.variable == "salinity"]
+    assert len(sal) == 147 and len(ct.observations) == 294
+    assert sal[0].timestamp_utc == "2026-12-19T00:00:49Z" and sal[0].value == 0.7972
+    assert sal[-1].timestamp_utc == "2026-12-19T23:56:51Z" and sal[-1].value == 0.9158
+    assert {r.depth_m for r in ct.observations} == {0.3}
+    _, ox = fetch_one(src, _req(src, "saturn04_30_F_Oxygen", date(2026, 12, 19)),
+                      fixture_bytes(OX30_DEC_FIX), ctype="text/csv")
+    do = [r for r in ox.observations if r.variable == "dissolved_oxygen"]
+    assert len(do) == 8 and do[-1].timestamp_utc == "2026-12-19T23:43:00Z"
+    assert do[-1].value == pytest.approx(6.40830386023757 * 1.42905)

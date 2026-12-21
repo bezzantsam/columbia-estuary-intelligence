@@ -58,9 +58,22 @@ Validation (raise ``ValueError`` on failure; nothing is guessed):
   grand total has an extra cell) is reported in the note and not used;
 * each mainstem group's rows must sum exactly to its printed total (days open
   too, where printed). A group is **skipped, not guessed** (rows not stored,
-  reason in the run note) when one of its rows has the wrong number of cells
-  (2013 summer: a blank cell whose column cannot be told from the text layer) or
-  its period labels do not advance (2009 fall prints "Aug" twice).
+  reason in the run note) when one of its rows has the wrong number of cells and
+  the blank cell cannot be placed (below), or its period labels do not advance.
+* a row that is short because a cell is blank (2013 summer: both rows leave
+  "Coho Jx. Kept" empty) is placed by position, not by guessing: every printed
+  cell must lie inside the x-range of exactly one column, the ranges being those
+  of the same column in the rows that have all their cells (``pdf_words``); the
+  columns left over are blank (NULL, ``blank``, counted as 0 in the group sum,
+  where the printed total has 0). The run note names each row placed this way.
+  Without positions (text only), or if any cell straddles two columns, the group
+  stays skipped.
+* 2009 fall stays skipped. Its three rows are printed "Aug", "Sep", "Aug" (text
+  layer and rendered page agree; verified 2026-12-21 on the capture of
+  2026-12-20). The numbers are readable and add to the printed ``ChF Totals``,
+  but the period of the third row, and so which "Aug" row is August, is printed
+  nowhere in the file. Reading it as October would be an inference from row
+  order and from other years, so nothing is stored.
 
 "Closed" cells are NULL with ``quality_flag`` ``closed``; "-" cells are NULL with
 ``not_reported``; a missing "Days for Chinook" cell is NULL with ``blank``. Printed
@@ -77,6 +90,7 @@ from html.parser import HTMLParser
 import re
 from urllib.parse import unquote, urljoin
 
+from ..pdf_words import Word, page_words, rows as word_rows
 from ..core import LOCAL_PERIOD, LOCAL_SEASON, Observation, ParseResult, RawPayload, Request, Station
 from ..units import to_canonical
 from .odfw_buoy10 import PAGE_URL, extract_text
@@ -258,6 +272,50 @@ def _fit(label: str, cells: list[str], has_days: bool, ncols: int) -> tuple[str,
     return None
 
 
+def pdf_word_rows(pdf_bytes: bytes) -> list[list[Word]]:
+    """Positioned words of every page, grouped into visual rows (for placing blank cells)."""
+    import io
+
+    import pypdf
+    reader = pypdf.PdfReader(io.BytesIO(pdf_bytes))
+    return [r for page in reader.pages for r in word_rows(page_words(page))]
+
+
+def _column_ranges(rows: list[list[Word]], most: int) -> list[tuple[float, float]] | None:
+    """x-range of each of the ``most`` cell columns, from the rows that print every cell.
+    None unless at least two such rows exist and the ranges are apart from each other."""
+    full = []
+    for row in rows:
+        _, cells = _split(" ".join(w.text for w in row))
+        if len(cells) == most:
+            full.append(row[-most:])
+    if len(full) < 2:
+        return None
+    ranges = [(min(r[j].x0 for r in full), max(r[j].x1 for r in full)) for j in range(most)]
+    if any(a[1] >= b[0] for a, b in zip(ranges, ranges[1:])):
+        return None
+    return ranges
+
+
+def _place(line: str, cells: list[str], rows: list[list[Word]],
+           ranges: list[tuple[float, float]]) -> list[str | None] | None:
+    """The row's cells in their columns (None = printed blank), or None if not certain.
+
+    The row is found by its words; each cell must overlap exactly one column range
+    and no two cells may share a column."""
+    toks = line.split()
+    hits = [r for r in rows if [w.text for w in r] == toks]
+    if len(hits) != 1 or not cells:
+        return None
+    out: list[str | None] = [None] * len(ranges)
+    for w, cell in zip(hits[0][-len(cells):], cells):
+        cols = [j for j, (lo, hi) in enumerate(ranges) if w.x0 <= hi and w.x1 >= lo]
+        if w.text != cell or len(cols) != 1 or out[cols[0]] is not None:
+            return None
+        out[cols[0]] = cell
+    return out
+
+
 def _period(label: str, year: int) -> tuple[date, date]:
     toks = label.split()
     month = _MONTHS.get(toks[0].rstrip(".").lower()) if toks else None
@@ -275,9 +333,14 @@ def _period(label: str, year: int) -> tuple[date, date]:
         (date(year, month, 1), date(year, month, last_day))
 
 
-def parse_text(text: str, expected_year: int | None = None) -> dict:
+def parse_text(text: str, expected_year: int | None = None, words=None) -> dict:
     """Parse the extracted text of one PDF. Returns
-    {"year", "layout", "periods": [...], "buoy10": [...], "skipped": [...], "checks": [...]}."""
+    {"year", "layout", "periods": [...], "buoy10": [...], "skipped": [...], "checks": [...],
+     "placed": [...]}.
+
+    ``words``: the PDF's positioned word rows (``pdf_word_rows``) or a callable returning
+    them; used only to place the cells of a period row that prints fewer cells than the
+    layout has columns. Without it such a row's group is skipped."""
     lines = [ln.strip() for ln in text.splitlines()]
     lines = [ln for ln in lines if ln and ln != "<<<PAGE>>>"]
     if not lines:
@@ -306,6 +369,29 @@ def parse_text(text: str, expected_year: int | None = None) -> dict:
     b10: dict[str, dict] = {}
     cross: list[tuple[str, list[str]]] = []
     skipped: list[str] = []
+    placed: list[str] = []
+    geometry: dict = {}
+
+    def place(line: str, label: str, cells: list[str]):
+        """(label, days, data cells with None for blanks) for a short period row, else None."""
+        most = ncols + (1 if has_days else 0)
+        if words is None or len(cells) >= ncols:   # one short with a days column = blank days
+            return None
+        if not geometry:
+            geometry["rows"] = words() if callable(words) else words
+            geometry["ranges"] = _column_ranges(geometry["rows"], most)
+        if geometry["ranges"] is None:
+            return None
+        got = _place(line, cells, geometry["rows"], geometry["ranges"])
+        if got is None:
+            return None
+        data = got[1:] if has_days else got
+        blank = [cols[i] for i, c in enumerate(data) if c is None]
+        if has_days and got[0] is None:
+            blank.insert(0, "days")
+        placed.append(f"{label}: blank {', '.join(blank)}")
+        return label, (got[0] if has_days else None), data
+
     for line in lines[hi + 1:]:
         if _FOOTNOTE.match(line):
             break
@@ -344,6 +430,8 @@ def parse_text(text: str, expected_year: int | None = None) -> dict:
             cross.append((fitted[0], fitted[2]))
             continue
         if fitted is None:
+            fitted = place(line, label, cells)
+        if fitted is None:
             bad_rows.append(f"{label} ({len(cells)} cells)")
             continue
         start, end = _period(fitted[0], year)
@@ -369,7 +457,7 @@ def parse_text(text: str, expected_year: int | None = None) -> dict:
         parts = [cols.index(c) for c in ("SUR", "SCR", "SXR")]
         for r in [*(r for g in groups for r in g["rows"]), *b10.values()]:
             c = r["cells"]
-            if all(_CELL.fullmatch(c[i]) and c[i] not in ("Closed", "-") for i in parts + [cols.index("SR")]) \
+            if all(c[i] is not None and _CELL.fullmatch(c[i]) and c[i] not in ("Closed", "-") for i in parts + [cols.index("SR")]) \
                     and sum(_num(c[i]) for i in parts) != _num(c[cols.index("SR")]):
                 raise ValueError(f"{year}: released steelhead by clip status do not add up: {r['label']!r}")
         checks.append("steelhead released = unclipped + clipped + unknown")
@@ -430,7 +518,8 @@ def parse_text(text: str, expected_year: int | None = None) -> dict:
     if len(set(starts)) != len(starts):
         raise ValueError(f"{year}: two stored period rows start on the same day")
     return {"year": year, "layout": layout, "has_days": has_days, "columns": cols,
-            "periods": periods, "buoy10": b10, "skipped": skipped, "checks": checks}
+            "periods": periods, "buoy10": b10, "skipped": skipped, "checks": checks,
+            "placed": [p for p in placed if any(p.startswith(r["label"] + ":") for r in periods)]}
 
 
 def _cell_obs(variable: str, cell: str | None, base: dict, unit: str = "count") -> Observation:
@@ -465,11 +554,12 @@ class OdfwLcrSummary:
                 for y in sorted(links) if start.year <= y <= end.year]
 
     def parse(self, payload: RawPayload) -> ParseResult:
-        return self.parse_extracted(extract_text(payload.content), payload.request.context, payload.sha256)
+        return self.parse_extracted(extract_text(payload.content), payload.request.context, payload.sha256,
+                                    words=lambda: pdf_word_rows(payload.content))
 
-    def parse_extracted(self, text: str, ctx: dict, sha256: str | None) -> ParseResult:
+    def parse_extracted(self, text: str, ctx: dict, sha256: str | None, words=None) -> ParseResult:
         start, end = date.fromisoformat(ctx["start"]), date.fromisoformat(ctx["end"])
-        p = parse_text(text, ctx.get("year"))
+        p = parse_text(text, ctx.get("year"), words)
         year, layout, cols = p["year"], p["layout"], p["columns"]
         rows: list[Observation] = []
         common = dict(source_id=SOURCE_ID, dataset=DATASET, raw_sha256=sha256)
@@ -512,7 +602,8 @@ class OdfwLcrSummary:
             Station(SOURCE_ID, ST_BOTH, "Buoy 10 fishery, both states (ODFW LCR summary, 2010-2012)",
                     None, None, horizontal_datum=None, extra={"page": PAGE_URL}),
         ] if s.station_id in used]
-        note = "; ".join(p["skipped"] + [c for c in p["checks"] if "erratum" in c]) or None
+        placed = ["blank cells placed by column position (" + "; ".join(p["placed"]) + ")"] if p["placed"] else []
+        note = "; ".join(p["skipped"] + placed + [c for c in p["checks"] if "erratum" in c]) or None
         if not rows:
             return ParseResult(note=f"{year} summary has no rows in this window" + (f"; {note}" if note else ""))
         return ParseResult(rows, stations, note=note)

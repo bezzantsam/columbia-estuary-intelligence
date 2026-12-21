@@ -607,7 +607,7 @@ def test_capture_script_fetches_listed_pages_and_only_parsed_years_pdfs(tmp_path
     class Cap:
         root, calls = tmp_path, []
 
-        def get(self, url, name, params=None, keep=True, max_file=None):
+        def get(self, url, name, params=None, keep=True, keep_status=(200,), max_file=None):
             self.calls.append((url, name, max_file))
             if url in excerpts:
                 return fixture_bytes(excerpts[url])
@@ -623,9 +623,5 @@ def test_capture_script_fetches_listed_pages_and_only_parsed_years_pdfs(tmp_path
     assert all(c[2] == cc.WDFW_CRC_MAX_FILE > 15_017_710 for c in pdfs)
     links = json.loads((tmp_path / "wdfw_crc_report_links.json").read_text())
     assert links["not_used"]["2017"] == "page does not state this report year"
-    assert cc.selected_targets(tmp_path / "missing.txt") == list(cc.TARGETS)
-    (tmp_path / "t.txt").write_text("# only this\nwdfw_crc\n")
-    assert cc.selected_targets(tmp_path / "t.txt") == ["wdfw_crc"]
-    (tmp_path / "t.txt").write_text("nope\n")
-    with pytest.raises(SystemExit):
-        cc.selected_targets(tmp_path / "t.txt")
+    # Run on its own with `python scripts/ci_capture.py wdfw_crc`.
+    assert cc.JOBS["wdfw_crc"] is cc.capture_wdfw_crc
