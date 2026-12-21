@@ -1,0 +1,165 @@
+[
+  {
+    "name": "cmop_erddap_allDatasets.csv",
+    "url": "https://critfcweb.ohsu.edu/erddap/tabledap/allDatasets.csv?datasetID%2Ctitle%2Cinstitution%2CminLongitude%2CmaxLongitude%2CminLatitude%2CmaxLatitude%2CminTime%2CmaxTime",
+    "params": null,
+    "retrieved_at_utc": "2026-12-21T20:34:06Z",
+    "status": 200,
+    "final_url": "https://critfcweb.ohsu.edu/erddap/tabledap/allDatasets.csv?datasetID%2Ctitle%2Cinstitution%2CminLongitude%2CmaxLongitude%2CminLatitude%2CmaxLatitude%2CminTime%2CmaxTime",
+    "bytes": 69836,
+    "content_type": "text/csv;charset=ISO-8859-1",
+    "sha256": "f53ab130142df49b474fd3cc03526d4f7e57fe3076e86fadd79b0ad55da9cca4",
+    "saved": "cmop_erddap_allDatasets.csv"
+  },
+  {
+    "name": "nanoos_erddap_allDatasets.csv",
+    "url": "https://erddap.nanoos.org/erddap/tabledap/allDatasets.csv?datasetID%2Ctitle%2Cinstitution%2CminLongitude%2CmaxLongitude%2CminLatitude%2CmaxLatitude%2CminTime%2CmaxTime",
+    "params": null,
+    "retrieved_at_utc": "2026-12-21T20:34:09Z",
+    "status": 200,
+    "final_url": "https://erddap.nanoos.org/erddap/tabledap/allDatasets.csv?datasetID%2Ctitle%2Cinstitution%2CminLongitude%2CmaxLongitude%2CminLatitude%2CmaxLatitude%2CminTime%2CmaxTime",
+    "bytes": 25920,
+    "content_type": "text/csv;charset=ISO-8859-1",
+    "sha256": "61283cc9e5f62734a2f6de7d11fd4a8fbc88c225571b3d8920de66aa666e1f91",
+    "saved": "nanoos_erddap_allDatasets.csv"
+  },
+  {
+    "name": "cmop_info_saturn04_620_A_CT.csv",
+    "url": "https://critfcweb.ohsu.edu/erddap/info/saturn04_620_A_CT/index.csv",
+    "params": null,
+    "retrieved_at_utc": "2026-12-21T20:34:11Z",
+    "status": 200,
+    "final_url": "https://critfcweb.ohsu.edu/erddap/info/saturn04_620_A_CT/index.csv",
+    "bytes": 19501651,
+    "content_type": "text/csv;charset=ISO-8859-1",
+    "sha256": "80e3d6c2a4227a61fcdad7fadbf549220ef9be45c814c07e72043930d38d6c1b",
+    "saved": null
+  },
+  {
+    "name": "cmop_info_saturn04_620_A_Oxygen.csv",
+    "url": "https://critfcweb.ohsu.edu/erddap/info/saturn04_620_A_Oxygen/index.csv",
+    "params": null,
+    "retrieved_at_utc": "2026-12-21T20:34:13Z",
+    "status": 200,
+    "final_url": "https://critfcweb.ohsu.edu/erddap/info/saturn04_620_A_Oxygen/index.csv",
+    "bytes": 11501387,
+    "content_type": "text/csv;charset=ISO-8859-1",
+    "sha256": "24ea5bdb70806ce20b8c22d0c12ff572c105c6d11daab040e1451ba6118d79c2",
+    "saved": "cmop_info_saturn04_620_A_Oxygen.csv"
+  },
+  {
+    "name": "cmop_saturn04_620_A_CT_20261103.csv",
+    "url": "https://critfcweb.ohsu.edu/erddap/tabledap/saturn04_620_A_CT.csv?time,latitude,longitude,depth2,temperature,temperature_qc,salinity,salinity_qc&time%3E=2026-11-03T00:00:00Z&time%3C2026-11-04T00:00:00Z",
+    "params": null,
+    "retrieved_at_utc": "2026-12-21T20:34:16Z",
+    "status": 200,
+    "final_url": "https://critfcweb.ohsu.edu/erddap/tabledap/saturn04_620_A_CT.csv?time,latitude,longitude,depth2,temperature,temperature_qc,salinity,salinity_qc&time%3E=2026-11-03T00:00:00Z&time%3C2026-11-04T00:00:00Z",
+    "bytes": 522,
+    "content_type": "text/csv;charset=ISO-8859-1",
+    "sha256": "95b632328ad056656bb3e4aef7279e66d5811484cd901b1a9c79eb2abefeab6e",
+    "saved": "cmop_saturn04_620_A_CT_20261103.csv"
+  },
+  {
+    "name": "cmop_saturn04_620_A_Oxygen_20261027.csv",
+    "url": "https://critfcweb.ohsu.edu/erddap/tabledap/saturn04_620_A_Oxygen.csv?time,latitude,longitude,depth2,oxygen,oxygen_qc,oxygensat,oxygensat_qc&time%3E=2026-10-27T00:00:00Z&time%3C2026-10-28T00:00:00Z",
+    "params": null,
+    "retrieved_at_utc": "2026-12-21T20:34:18Z",
+    "status": 200,
+    "final_url": "https://critfcweb.ohsu.edu/erddap/tabledap/saturn04_620_A_Oxygen.csv?time,latitude,longitude,depth2,oxygen,oxygen_qc,oxygensat,oxygensat_qc&time%3E=2026-10-27T00:00:00Z&time%3C2026-10-28T00:00:00Z",
+    "bytes": 3337,
+    "content_type": "text/csv;charset=ISO-8859-1",
+    "sha256": "478364c10351931de013e709f29c10bb44243dfeadd23c9fba53c71306e67974",
+    "saved": "cmop_saturn04_620_A_Oxygen_20261027.csv"
+  },
+  {
+    "name": "cmop_saturn04_620_A_CT_20261201_nodata.txt",
+    "url": "https://critfcweb.ohsu.edu/erddap/tabledap/saturn04_620_A_CT.csv?time,latitude,longitude,depth2,temperature,temperature_qc,salinity,salinity_qc&time%3E=2026-12-01T00:00:00Z&time%3C2026-12-02T00:00:00Z",
+    "params": null,
+    "retrieved_at_utc": "2026-12-21T20:34:20Z",
+    "status": 404,
+    "final_url": "https://critfcweb.ohsu.edu/erddap/tabledap/saturn04_620_A_CT.csv?time,latitude,longitude,depth2,temperature,temperature_qc,salinity,salinity_qc&time%3E=2026-12-01T00:00:00Z&time%3C2026-12-02T00:00:00Z",
+    "bytes": 208,
+    "content_type": "text/plain;charset=UTF-8",
+    "sha256": "7a273c0268cddcc580e0c7caaa872f57af6f9ff33c87996a8cba9fc1beddba89",
+    "saved": "cmop_saturn04_620_A_CT_20261201_nodata.txt"
+  },
+  {
+    "name": "cmop_saturn04_30_B_CT_20261219.csv",
+    "url": "https://critfcweb.ohsu.edu/erddap/tabledap/saturn04_30_B_CT.csv?time,latitude,longitude,depth2,temperature,temperature_qc,salinity,salinity_qc&time%3E=2026-12-19T00:00:00Z&time%3C2026-12-20T00:00:00Z",
+    "params": null,
+    "retrieved_at_utc": "2026-12-21T20:34:24Z",
+    "status": 200,
+    "final_url": "https://critfcweb.ohsu.edu/erddap/tabledap/saturn04_30_B_CT.csv?time,latitude,longitude,depth2,temperature,temperature_qc,salinity,salinity_qc&time%3E=2026-12-19T00:00:00Z&time%3C2026-12-20T00:00:00Z",
+    "bytes": 9496,
+    "content_type": "text/csv;charset=ISO-8859-1",
+    "sha256": "244a5caa982e9ee5f430b3f1e7cd4e14a4d7ae4618e6a019a68b50442fba14de",
+    "saved": "cmop_saturn04_30_B_CT_20261219.csv"
+  },
+  {
+    "name": "cmop_saturn04_30_F_Oxygen_20261219.csv",
+    "url": "https://critfcweb.ohsu.edu/erddap/tabledap/saturn04_30_F_Oxygen.csv?time,latitude,longitude,depth2,oxygen,oxygen_qc,oxygensat,oxygensat_qc&time%3E=2026-12-19T00:00:00Z&time%3C2026-12-20T00:00:00Z",
+    "params": null,
+    "retrieved_at_utc": "2026-12-21T20:34:26Z",
+    "status": 200,
+    "final_url": "https://critfcweb.ohsu.edu/erddap/tabledap/saturn04_30_F_Oxygen.csv?time,latitude,longitude,depth2,oxygen,oxygen_qc,oxygensat,oxygensat_qc&time%3E=2026-12-19T00:00:00Z&time%3C2026-12-20T00:00:00Z",
+    "bytes": 790,
+    "content_type": "text/csv;charset=ISO-8859-1",
+    "sha256": "5ee2bb59f1c464b302d2e2c8a26a5cec122784a394dc3a8f93560c2986c7f3f4",
+    "saved": "cmop_saturn04_30_F_Oxygen_20261219.csv"
+  },
+  {
+    "name": "coops_salinity_9439040_20261201_20261220.json",
+    "url": "https://api.tidesandcurrents.noaa.gov/api/prod/datagetter",
+    "params": {
+      "station": "9439040",
+      "product": "salinity",
+      "begin_date": "20261201",
+      "end_date": "20261220",
+      "time_zone": "gmt",
+      "units": "metric",
+      "format": "json",
+      "application": "ColumbiaEstuaryIntelligence"
+    },
+    "retrieved_at_utc": "2026-12-21T20:34:28Z",
+    "status": 200,
+    "final_url": "https://api.tidesandcurrents.noaa.gov/api/prod/datagetter?station=9439040&product=salinity&begin_date=20261201&end_date=20261220&time_zone=gmt&units=metric&format=json&application=ColumbiaEstuaryIntelligence",
+    "bytes": 115,
+    "content_type": "application/json;charset=UTF-8",
+    "sha256": "500bdf8b7540e3b178fa94711e95e7bd7633578dac4778da5faed9dc45cbfb0f",
+    "saved": "coops_salinity_9439040_20261201_20261220.json"
+  },
+  {
+    "name": "usgs_series_in_estuary_box_00095.json",
+    "url": "https://api.waterdata.usgs.gov/ogcapi/v1/collections/time-series-metadata/items",
+    "params": {
+      "bbox": "-124.4,46.0,-123.2,46.4",
+      "parameter_code": "00095",
+      "f": "json",
+      "limit": "500"
+    },
+    "retrieved_at_utc": "2026-12-21T20:34:33Z",
+    "status": 200,
+    "final_url": "https://api.waterdata.usgs.gov/ogcapi/v1/collections/time-series-metadata/items?bbox=-124.4%2C46.0%2C-123.2%2C46.4&parameter_code=00095&f=json&limit=500",
+    "bytes": 8094,
+    "content_type": "application/json; charset=utf-8",
+    "sha256": "ddd104b5f66e1fb5f6f0d4be71d9cac781d872c394e60dccc1fcb0c0957a1b1b",
+    "saved": "usgs_series_in_estuary_box_00095.json"
+  },
+  {
+    "name": "usgs_series_in_estuary_box_00300.json",
+    "url": "https://api.waterdata.usgs.gov/ogcapi/v1/collections/time-series-metadata/items",
+    "params": {
+      "bbox": "-124.4,46.0,-123.2,46.4",
+      "parameter_code": "00300",
+      "f": "json",
+      "limit": "500"
+    },
+    "retrieved_at_utc": "2026-12-21T20:34:39Z",
+    "status": 200,
+    "final_url": "https://api.waterdata.usgs.gov/ogcapi/v1/collections/time-series-metadata/items?bbox=-124.4%2C46.0%2C-123.2%2C46.4&parameter_code=00300&f=json&limit=500",
+    "bytes": 7790,
+    "content_type": "application/json; charset=utf-8",
+    "sha256": "7378943baa3d394ca5dcfe1e5f0a9affb7f57cda5c1a468dab85ff8f9d9f54d3",
+    "saved": "usgs_series_in_estuary_box_00300.json"
+  }
+]

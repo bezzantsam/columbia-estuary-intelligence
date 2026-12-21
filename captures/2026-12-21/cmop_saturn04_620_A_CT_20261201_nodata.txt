@@ -1,0 +1,4 @@
+Error {
+    code=404;
+    message="Not Found: Your query produced no matching results. (time>=2026-12-01T00:00:00Z is outside of the variable's actual_range: 2023-09-01T08:00:04Z to 2026-11-03T20:41:51Z)";
+}
