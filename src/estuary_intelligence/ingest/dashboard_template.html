@@ -1,0 +1,498 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Columbia Estuary Intelligence</title>
+<style>
+  :root {
+    color-scheme: light;
+    --page: #f9f9f9; --surface: #ffffff; --ink: #191919; --ink-2: #666666;
+    --grid: #e7e7e7; --axis: #c2c2c2; --border: rgba(11,11,11,0.10);
+    --s1: #257de0; --s2: #f47230; --s3: #00b894; --s4: #f2a600;
+    --good: #0aac23; --warning: #fbb315; --critical: #dc3c3d;
+    --wash: rgba(11,11,11,0.05);
+  }
+  @media (prefers-color-scheme: dark) {
+    :root {
+      color-scheme: dark;
+      --page: #0b0b0b; --surface: #191919; --ink: #efefef; --ink-2: #9c9c9c;
+      --grid: #303030; --axis: #474747; --border: rgba(255,255,255,0.10);
+      --s1: #338ced; --s2: #e76624; --s3: #00a888; --s4: #d28e05;
+      --wash: rgba(255,255,255,0.07);
+    }
+  }
+  * { box-sizing: border-box; }
+  body { margin: 0; background: var(--page); color: var(--ink);
+         font: 14px/1.45 system-ui, -apple-system, "Segoe UI", sans-serif; }
+  main { max-width: 1240px; margin: 0 auto; padding: 28px 20px 60px; }
+  h1 { font-size: 24px; margin: 0 0 4px; font-weight: 650; letter-spacing: -0.01em; }
+  h2 { font-size: 13px; margin: 34px 0 12px; font-weight: 600; color: var(--ink-2);
+       text-transform: uppercase; letter-spacing: 0.06em; }
+  .sub { color: var(--ink-2); margin: 0; }
+  .card { background: var(--surface); border: 1px solid var(--border); border-radius: 10px; }
+  .tiles { display: grid; grid-template-columns: repeat(auto-fit, minmax(180px, 1fr)); gap: 12px; margin-top: 22px; }
+  .tile { padding: 14px 16px; }
+  .tile .label { color: var(--ink-2); font-size: 12.5px; }
+  .tile .value { font-size: 28px; font-weight: 650; margin-top: 2px; letter-spacing: -0.01em; }
+  .tile .unit { font-size: 13px; font-weight: 400; color: var(--ink-2); margin-left: 4px; }
+  .tile .at { color: var(--ink-2); font-size: 12px; margin-top: 2px; }
+  .bar-row { display: flex; align-items: center; justify-content: space-between; gap: 12px; flex-wrap: wrap; }
+  .bar-row h2 { margin-bottom: 12px; }
+  .seg { display: inline-flex; border: 1px solid var(--border); border-radius: 8px; overflow: hidden; background: var(--surface); }
+  .seg button { border: 0; background: transparent; color: var(--ink-2); padding: 6px 12px; font: inherit; cursor: pointer; }
+  .seg button:hover { background: var(--wash); }
+  .seg button[aria-pressed="true"] { color: var(--ink); font-weight: 600; background: var(--wash); }
+  .grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(460px, 1fr)); gap: 14px; }
+  @media (max-width: 520px) { .grid { grid-template-columns: 1fr; } }
+  figure { margin: 0; padding: 16px 16px 10px; position: relative; min-width: 0; }
+  figure.wide { grid-column: 1 / -1; }
+  .fig-head { display: flex; justify-content: space-between; align-items: baseline; gap: 10px; }
+  .fig-title { font-weight: 600; font-size: 15px; }
+  .fig-title span { color: var(--ink-2); font-weight: 400; font-size: 13px; margin-left: 6px; }
+  .fig-note { color: var(--ink-2); font-size: 12.5px; margin: 2px 0 8px; }
+  .link { border: 0; background: none; color: var(--ink-2); font: inherit; font-size: 12.5px; cursor: pointer; padding: 2px 4px; border-radius: 4px; white-space: nowrap; }
+  .link:hover { background: var(--wash); color: var(--ink); }
+  .legend { display: flex; flex-wrap: wrap; gap: 4px 14px; font-size: 12.5px; color: var(--ink-2); margin-bottom: 4px; }
+  .legend i { display: inline-block; width: 12px; height: 3px; border-radius: 2px; margin-right: 6px; vertical-align: middle; }
+  .legend i.dash { background: repeating-linear-gradient(90deg, currentColor 0 4px, transparent 4px 7px) !important; }
+  .plot { position: relative; }
+  svg { display: block; width: 100%; overflow: visible; }
+  svg text { fill: var(--ink-2); font-size: 11.5px; font-variant-numeric: tabular-nums; }
+  svg .endlabel { fill: var(--ink); font-size: 12px; }
+  .tip { position: absolute; pointer-events: none; background: var(--surface); border: 1px solid var(--border);
+         border-radius: 8px; padding: 8px 10px; font-size: 12.5px; box-shadow: 0 4px 14px rgba(0,0,0,0.12);
+         white-space: nowrap; z-index: 5; display: none; }
+  .tip b { display: block; margin-bottom: 3px; font-weight: 600; }
+  .tip div { display: flex; justify-content: space-between; gap: 14px; }
+  .tip i { display: inline-block; width: 8px; height: 8px; border-radius: 50%; margin-right: 6px; }
+  .tip span.v { font-variant-numeric: tabular-nums; font-weight: 600; }
+  .empty { color: var(--ink-2); padding: 40px 0; text-align: center; }
+  .tablewrap { max-height: 280px; overflow: auto; margin-top: 8px; border-top: 1px solid var(--grid); }
+  table { border-collapse: collapse; width: 100%; font-size: 13px; }
+  th, td { text-align: left; padding: 7px 10px; border-bottom: 1px solid var(--grid); white-space: nowrap; }
+  th { color: var(--ink-2); font-weight: 500; font-size: 12.5px; position: sticky; top: 0; background: var(--surface); }
+  td.num, th.num { text-align: right; font-variant-numeric: tabular-nums; }
+  .health { overflow-x: auto; }
+  .health td:first-child { white-space: normal; min-width: 240px; }
+  .health small { color: var(--ink-2); display: block; }
+  .status { display: inline-flex; align-items: center; gap: 6px; }
+  .status .ic { width: 16px; height: 16px; border-radius: 50%; display: inline-grid; place-items: center;
+                font-size: 10px; font-weight: 700; color: #fff; }
+  .st-current .ic { background: var(--good); }
+  .st-behind .ic { background: var(--warning); color: #0b0b0b; }
+  .st-failed .ic, .st-empty .ic { background: var(--critical); }
+  .st-seasonal .ic { background: transparent; border: 1.5px solid var(--ink-2); color: var(--ink-2); }
+  footer { color: var(--ink-2); font-size: 12.5px; margin-top: 30px; }
+</style>
+</head>
+<body>
+<main>
+  <h1>Columbia Estuary Intelligence</h1>
+  <p class="sub" id="summary"></p>
+  <div class="tiles" id="tiles"></div>
+
+  <h2>Water level</h2>
+  <div class="grid" id="tideGrid"></div>
+
+  <div class="bar-row">
+    <h2>Conditions, daily means</h2>
+    <div class="seg" id="range" role="group" aria-label="Time range">
+      <button data-days="90">90 days</button>
+      <button data-days="365">1 year</button>
+      <button data-days="0">All</button>
+    </div>
+  </div>
+  <div class="grid" id="dailyGrid"></div>
+
+  <h2>Fisheries</h2>
+  <div class="grid" id="fishGrid"></div>
+
+  <h2>Data sources</h2>
+  <div class="card health" id="health"></div>
+
+  <footer id="foot"></footer>
+</main>
+
+<script>
+const DATA = /*__CEI_DATA__*/null;
+const COLORS = ['var(--s1)', 'var(--s2)', 'var(--s3)', 'var(--s4)'];
+const DAY = 86400000;
+const PT = 'America/Los_Angeles';
+const $ = (tag, attrs = {}, text) => {
+  const el = document.createElement(tag);
+  for (const [k, v] of Object.entries(attrs)) el.setAttribute(k, v);
+  if (text !== undefined) el.textContent = text;
+  return el;
+};
+const svgEl = (tag, attrs = {}) => {
+  const el = document.createElementNS('http://www.w3.org/2000/svg', tag);
+  for (const [k, v] of Object.entries(attrs)) el.setAttribute(k, v);
+  return el;
+};
+const fmtNum = (v, d) => v.toLocaleString('en-US', { minimumFractionDigits: d, maximumFractionDigits: d });
+const autoDec = span => span >= 200 ? 0 : span >= 20 ? 1 : 2;
+const fmtDay = (ms, withYear) => new Intl.DateTimeFormat('en-US',
+  { timeZone: 'UTC', month: 'short', day: 'numeric', ...(withYear ? { year: 'numeric' } : {}) }).format(ms);
+const fmtMonth = ms => new Intl.DateTimeFormat('en-US', { timeZone: 'UTC', month: 'short', year: '2-digit' }).format(ms);
+const fmtPT = (ms, opts) => new Intl.DateTimeFormat('en-US', { timeZone: PT, ...opts }).format(ms);
+const dayMs = d => Date.parse(d + 'T00:00:00Z');
+
+function niceTicks(lo, hi, n = 4) {
+  if (lo === hi) { lo -= 1; hi += 1; }
+  const raw = (hi - lo) / n, mag = Math.pow(10, Math.floor(Math.log10(raw)));
+  const step = [1, 2, 2.5, 5, 10].map(m => m * mag).find(s => s >= raw);
+  const start = Math.floor(lo / step) * step, ticks = [];
+  for (let v = start; v < hi + step * 0.999; v += step) ticks.push(+v.toPrecision(12));
+  return ticks;
+}
+
+function figure(grid, chart, extraTitle) {
+  const fig = $('figure', { class: 'card' });
+  const head = $('div', { class: 'fig-head' });
+  const title = $('div', { class: 'fig-title' }, chart.title);
+  title.append($('span', {}, chart.unit + (extraTitle ? ' · ' + extraTitle : '')));
+  const btn = $('button', { class: 'link', type: 'button', 'aria-expanded': 'false' }, 'Show table');
+  head.append(title, btn);
+  const note = $('p', { class: 'fig-note' }, chart.note || '');
+  const legend = $('div', { class: 'legend' });
+  const plot = $('div', { class: 'plot' });
+  const tip = $('div', { class: 'tip' });
+  plot.append(tip);
+  const tableWrap = $('div', { class: 'tablewrap', hidden: '' });
+  fig.append(head, note, legend, plot, tableWrap);
+  grid.append(fig);
+  btn.addEventListener('click', () => {
+    const open = tableWrap.hasAttribute('hidden');
+    if (open) { tableWrap.removeAttribute('hidden'); fig._table && fig._table(tableWrap); }
+    else tableWrap.setAttribute('hidden', '');
+    btn.textContent = open ? 'Hide table' : 'Show table';
+    btn.setAttribute('aria-expanded', String(open));
+  });
+  return { fig, legend, plot, tip, tableWrap };
+}
+
+function setLegend(legend, series, dashed = []) {
+  legend.replaceChildren();
+  if (series.length < 2) return;
+  series.forEach((s, i) => {
+    const item = $('span');
+    const sw = $('i', dashed.includes(i) ? { class: 'dash', style: `color:${COLORS[i]}` } : { style: `background:${COLORS[i]}` });
+    item.append(sw, s.name);
+    legend.append(item);
+  });
+}
+
+function showTip(tip, plot, x, y, title, rows) {
+  tip.replaceChildren($('b', {}, title));
+  for (const r of rows) {
+    const row = $('div');
+    const left = $('span');
+    left.append($('i', { style: `background:${r.color}` }), r.name);
+    row.append(left, $('span', { class: 'v' }, r.value));
+    tip.append(row);
+  }
+  tip.style.display = 'block';
+  const w = tip.offsetWidth, pw = plot.clientWidth;
+  tip.style.left = Math.max(0, Math.min(x + 14, pw - w - 2)) + 'px';
+  if (x + 14 + w > pw) tip.style.left = Math.max(0, x - w - 14) + 'px';
+  tip.style.top = Math.max(0, y - 10) + 'px';
+}
+
+function buildTable(wrap, series, unit, fmtX, dec) {
+  const keys = new Map();
+  series.forEach((s, i) => s.pts.forEach(([x, v]) => {
+    if (!keys.has(x)) keys.set(x, []);
+    keys.get(x)[i] = v;
+  }));
+  const xs = [...keys.keys()].sort((a, b) => b - a);
+  const table = $('table'), thead = $('thead'), hr = $('tr');
+  hr.append($('th', {}, 'Time'));
+  series.forEach(s => hr.append($('th', { class: 'num' }, `${s.name} (${unit})`)));
+  thead.append(hr);
+  const tbody = $('tbody');
+  for (const x of xs) {
+    const tr = $('tr');
+    tr.append($('td', {}, fmtX(x)));
+    series.forEach((_, i) => {
+      const v = keys.get(x)[i];
+      tr.append($('td', { class: 'num' }, v === undefined ? '' : fmtNum(v, dec)));
+    });
+    tbody.append(tr);
+  }
+  table.append(thead, tbody);
+  wrap.replaceChildren(table);
+}
+
+/* Line chart. series: [{name, pts: [[ms, value], ...]}]. A gap longer than gapMs breaks the line. */
+function lineChart(parts, chart, opt) {
+  const { plot, tip, legend, fig } = parts;
+  const series = chart.series.map(s => ({ name: s.name, pts: s.pts.filter(p => p[0] >= opt.xMin && p[0] <= opt.xMax) }));
+  plot.querySelectorAll('svg, .empty').forEach(n => n.remove());
+  setLegend(legend, chart.series, opt.dashed);
+  const all = series.flatMap(s => s.pts);
+  if (!all.length) { plot.append($('div', { class: 'empty' }, 'No data in this range')); fig._table = null; return; }
+  const W = plot.clientWidth, H = 230;
+  const m = { t: 10, r: series.length > 1 ? 150 : 16, b: 26, l: 50 };
+  if (W < 520) m.r = 16;
+  const iw = W - m.l - m.r, ih = H - m.t - m.b;
+  let lo = Math.min(...all.map(p => p[1])), hi = Math.max(...all.map(p => p[1]));
+  if (lo > 0 && lo < (hi - lo) * 0.6) lo = 0;
+  const ticks = niceTicks(lo, hi);
+  lo = ticks[0]; hi = ticks[ticks.length - 1];
+  const dec = autoDec(hi - lo);
+  const tstep = ticks[1] - ticks[0], tickDec = tstep >= 1 ? 0 : tstep >= 0.1 ? 1 : 2;
+  const X = t => m.l + (t - opt.xMin) / (opt.xMax - opt.xMin) * iw;
+  const Y = v => m.t + (1 - (v - lo) / (hi - lo)) * ih;
+  const svg = svgEl('svg', { viewBox: `0 0 ${W} ${H}`, height: H, role: 'img', 'aria-label': chart.title });
+  for (const t of ticks) {
+    svg.append(svgEl('line', { x1: m.l, x2: m.l + iw, y1: Y(t), y2: Y(t), stroke: t === 0 ? 'var(--axis)' : 'var(--grid)', 'stroke-width': 1 }));
+    const tx = svgEl('text', { x: m.l - 8, y: Y(t) + 4, 'text-anchor': 'end' });
+    tx.textContent = fmtNum(t, tickDec);
+    svg.append(tx);
+  }
+  svg.append(svgEl('line', { x1: m.l, x2: m.l + iw, y1: m.t + ih, y2: m.t + ih, stroke: 'var(--axis)', 'stroke-width': 1 }));
+  for (const t of opt.xTicks) {
+    if (t.ms < opt.xMin || t.ms > opt.xMax) continue;
+    const tx = svgEl('text', { x: X(t.ms), y: H - 6, 'text-anchor': 'middle' });
+    tx.textContent = t.label;
+    svg.append(tx);
+  }
+  if (opt.nowMs && opt.nowMs > opt.xMin && opt.nowMs < opt.xMax) {
+    svg.append(svgEl('line', { x1: X(opt.nowMs), x2: X(opt.nowMs), y1: m.t, y2: m.t + ih, stroke: 'var(--axis)', 'stroke-width': 1, 'stroke-dasharray': '3 3' }));
+    const tx = svgEl('text', { x: X(opt.nowMs) + 5, y: m.t + 10 });
+    tx.textContent = 'now';
+    svg.append(tx);
+  }
+  const ends = [];
+  series.forEach((s, i) => {
+    let d = '', prev = null;
+    const lone = [];
+    s.pts.forEach((p, k) => {
+      const brk = prev === null || p[0] - prev > opt.gapMs;
+      d += (brk ? 'M' : 'L') + X(p[0]).toFixed(1) + ' ' + Y(p[1]).toFixed(1);
+      const next = s.pts[k + 1];
+      if (brk && (!next || next[0] - p[0] > opt.gapMs)) lone.push(p);
+      prev = p[0];
+    });
+    const path = svgEl('path', { d, fill: 'none', stroke: COLORS[i], 'stroke-width': 2, 'stroke-linejoin': 'round', 'stroke-linecap': 'round' });
+    if ((opt.dashed || []).includes(i)) path.setAttribute('stroke-dasharray', '5 4');
+    svg.append(path);
+    lone.forEach(p => svg.append(svgEl('circle', { cx: X(p[0]), cy: Y(p[1]), r: 2, fill: COLORS[i] })));
+    if (s.pts.length) {
+      const last = s.pts[s.pts.length - 1];
+      ends.push({ i, name: s.name, x: X(last[0]), y: Y(last[1]) });
+    }
+  });
+  if (series.length > 1 && m.r > 100) {
+    ends.sort((a, b) => a.y - b.y);
+    let prevY = -Infinity;
+    for (const e of ends) { e.ly = Math.max(e.y, prevY + 14); prevY = e.ly; }
+    const over = prevY - (m.t + ih);
+    if (over > 0) ends.forEach(e => { e.ly -= over; });
+    for (const e of ends) {
+      svg.append(svgEl('circle', { cx: e.x, cy: e.y, r: 3.5, fill: COLORS[e.i], stroke: 'var(--surface)', 'stroke-width': 2 }));
+      if (Math.abs(e.x - (m.l + iw)) > 6)
+        svg.append(svgEl('line', { x1: e.x + 5, x2: m.l + iw + 6, y1: e.y, y2: e.ly, stroke: 'var(--axis)', 'stroke-width': 1 }));
+      const tx = svgEl('text', { x: m.l + iw + 10, y: e.ly + 4, class: 'endlabel' });
+      tx.textContent = e.name;
+      svg.append(tx);
+    }
+  }
+  const cross = svgEl('line', { y1: m.t, y2: m.t + ih, stroke: 'var(--axis)', 'stroke-width': 1, visibility: 'hidden' });
+  const dots = series.map((_, i) => svgEl('circle', { r: 4, fill: COLORS[i], stroke: 'var(--surface)', 'stroke-width': 2, visibility: 'hidden' }));
+  svg.append(cross, ...dots);
+  const hit = svgEl('rect', { x: m.l, y: m.t, width: iw, height: ih, fill: 'transparent' });
+  svg.append(hit);
+  const nearest = (pts, t) => {
+    let a = 0, b = pts.length - 1;
+    if (b < 0) return null;
+    while (b - a > 1) { const mid = (a + b) >> 1; (pts[mid][0] < t ? (a = mid) : (b = mid)); }
+    const p = Math.abs(pts[a][0] - t) <= Math.abs(pts[b][0] - t) ? pts[a] : pts[b];
+    return Math.abs(p[0] - t) <= opt.gapMs ? p : null;
+  };
+  const move = ev => {
+    const r = svg.getBoundingClientRect();
+    const px = (ev.touches ? ev.touches[0].clientX : ev.clientX) - r.left;
+    const t = opt.xMin + (px - m.l) / iw * (opt.xMax - opt.xMin);
+    const hits = series.map(s => nearest(s.pts, t));
+    const first = hits.filter(Boolean).sort((a, b) => Math.abs(a[0] - t) - Math.abs(b[0] - t))[0];
+    if (!first) { leave(); return; }
+    cross.setAttribute('x1', X(first[0])); cross.setAttribute('x2', X(first[0])); cross.setAttribute('visibility', 'visible');
+    const rows = [];
+    hits.forEach((p, i) => {
+      if (p) { dots[i].setAttribute('cx', X(p[0])); dots[i].setAttribute('cy', Y(p[1])); dots[i].setAttribute('visibility', 'visible');
+               rows.push({ name: series[i].name, color: COLORS[i], value: fmtNum(p[1], dec) + ' ' + chart.unit }); }
+      else dots[i].setAttribute('visibility', 'hidden');
+    });
+    showTip(tip, plot, X(first[0]), m.t + 6, opt.fmtX(first[0]), rows);
+  };
+  const leave = () => { cross.setAttribute('visibility', 'hidden'); dots.forEach(d => d.setAttribute('visibility', 'hidden')); tip.style.display = 'none'; };
+  hit.addEventListener('mousemove', move); hit.addEventListener('touchmove', move, { passive: true });
+  hit.addEventListener('mouseleave', leave); hit.addEventListener('touchend', leave);
+  plot.append(svg);
+  fig._table = wrap => buildTable(wrap, series, chart.unit, opt.fmtX, dec);
+  if (!parts.tableWrap.hasAttribute('hidden')) fig._table(parts.tableWrap);
+}
+
+/* Grouped bars, one group per date. */
+function barChart(parts, chart) {
+  const { plot, tip, legend, fig } = parts;
+  plot.querySelectorAll('svg, .empty').forEach(n => n.remove());
+  setLegend(legend, chart.series);
+  const series = chart.series;
+  const xs = [...new Set(series.flatMap(s => s.pts.map(p => p[0])))].sort((a, b) => a - b);
+  if (!xs.length) { plot.append($('div', { class: 'empty' }, 'No data yet')); fig._table = null; return; }
+  const W = plot.clientWidth, H = 230, m = { t: 10, r: 16, b: 26, l: 50 };
+  const iw = W - m.l - m.r, ih = H - m.t - m.b;
+  const hi0 = Math.max(1, ...series.flatMap(s => s.pts.map(p => p[1])));
+  const ticks = niceTicks(0, hi0), hi = ticks[ticks.length - 1];
+  const Y = v => m.t + (1 - v / hi) * ih;
+  const band = iw / xs.length, n = series.length;
+  const bw = Math.max(1.5, Math.min(14, (band - 4) / n - 2));
+  const svg = svgEl('svg', { viewBox: `0 0 ${W} ${H}`, height: H, role: 'img', 'aria-label': chart.title });
+  for (const t of ticks) {
+    svg.append(svgEl('line', { x1: m.l, x2: m.l + iw, y1: Y(t), y2: Y(t), stroke: t === 0 ? 'var(--axis)' : 'var(--grid)', 'stroke-width': 1 }));
+    const tx = svgEl('text', { x: m.l - 8, y: Y(t) + 4, 'text-anchor': 'end' });
+    tx.textContent = fmtNum(t, 0);
+    svg.append(tx);
+  }
+  const maps = series.map(s => new Map(s.pts));
+  const step = Math.max(1, Math.ceil(xs.length / 7));
+  xs.forEach((x, k) => {
+    const cx = m.l + band * (k + 0.5);
+    maps.forEach((mp, i) => {
+      const v = mp.get(x);
+      if (v === undefined) return;
+      const h = Math.max(v > 0 ? 1 : 0, m.t + ih - Y(v)), r = Math.min(4, bw / 2, h);
+      const x0 = cx - (n * (bw + 2) - 2) / 2 + i * (bw + 2), y0 = m.t + ih - h;
+      svg.append(svgEl('path', { fill: COLORS[i],
+        d: `M${x0} ${y0 + h}V${y0 + r}Q${x0} ${y0} ${x0 + r} ${y0}H${x0 + bw - r}Q${x0 + bw} ${y0} ${x0 + bw} ${y0 + r}V${y0 + h}Z` }));
+    });
+    if (k % step === 0) {
+      const tx = svgEl('text', { x: cx, y: H - 6, 'text-anchor': 'middle' });
+      tx.textContent = fmtDay(x);
+      svg.append(tx);
+    }
+    const hit = svgEl('rect', { x: m.l + band * k, y: m.t, width: band, height: ih, fill: 'transparent' });
+    hit.addEventListener('mouseenter', () => {
+      hit.setAttribute('fill', 'var(--wash)');
+      showTip(tip, plot, cx, m.t + 6, fmtDay(x, true), maps.map((mp, i) => ({
+        name: series[i].name, color: COLORS[i], value: mp.has(x) ? fmtNum(mp.get(x), 0) : 'no report' })));
+    });
+    hit.addEventListener('mouseleave', () => { hit.setAttribute('fill', 'transparent'); tip.style.display = 'none'; });
+    svg.append(hit);
+  });
+  plot.append(svg);
+  fig._table = wrap => buildTable(wrap, series, chart.unit, t => fmtDay(t, true), 0);
+}
+
+function dateTicks(xMin, xMax) {
+  const span = (xMax - xMin) / DAY, out = [];
+  if (span > 150) {
+    const every = span > 800 ? 6 : span > 400 ? 3 : 2;
+    const d = new Date(xMin);
+    let y = d.getUTCFullYear(), mo = d.getUTCMonth() + 1;
+    for (let k = 0; k < 60; k++, mo++) {
+      const ms = Date.UTC(y, mo, 1);
+      if (ms > xMax) break;
+      if (new Date(ms).getUTCMonth() % every === 0) out.push({ ms, label: fmtMonth(ms) });
+    }
+  } else {
+    const step = Math.max(1, Math.round(span / 6)) * DAY;
+    for (let ms = xMax - Math.floor((xMax - xMin) / step) * step; ms <= xMax; ms += step) out.push({ ms, label: fmtDay(ms) });
+  }
+  return out;
+}
+
+/* ---------- page ---------- */
+const STATE = { days: 365 };
+const daily = DATA.charts.map(c => ({ ...c, series: c.series.map(s => ({ name: s.name, pts: s.points.map(p => [dayMs(p[0]), p[1]]) })) }));
+const tide = { ...DATA.tide, series: DATA.tide.series.map(s => ({ name: s.name, pts: s.points.map(p => [Date.parse(p[0]), p[1]]) })) };
+const fish = DATA.fishery.map(c => ({ ...c, series: c.series.map(s => ({ name: s.name, pts: s.points.map(p => [dayMs(p[0]), p[1]]) })) }));
+const allDaily = daily.flatMap(c => c.series.flatMap(s => s.pts.map(p => p[0])));
+const DMAX = allDaily.length ? Math.max(...allDaily) : Date.now();
+const DMIN = allDaily.length ? Math.min(...allDaily) : DMAX - 365 * DAY;
+
+const sources = DATA.health.filter(h => h.rows > 0).length;
+document.getElementById('summary').textContent =
+  `${fmtNum(DATA.total_rows, 0)} observations from ${sources} sources. Updated ` +
+  fmtPT(Date.parse(DATA.generated_utc), { month: 'short', day: 'numeric', year: 'numeric', hour: 'numeric', minute: '2-digit', timeZoneName: 'short' }) + '.';
+
+const tilesEl = document.getElementById('tiles');
+for (const t of DATA.tiles) {
+  const el = $('div', { class: 'card tile' });
+  el.append($('div', { class: 'label' }, t.label));
+  const v = $('div', { class: 'value' }, t.value === null ? 'No data' : fmtNum(t.value, t.decimals));
+  if (t.value !== null) v.append($('span', { class: 'unit' }, t.unit));
+  el.append(v);
+  if (t.at) el.append($('div', { class: 'at' }, t.daily
+    ? 'Daily mean, ' + fmtDay(Date.parse(t.at), true)
+    : fmtPT(Date.parse(t.at), { month: 'short', day: 'numeric', hour: 'numeric', minute: '2-digit', timeZoneName: 'short' })));
+  tilesEl.append(el);
+}
+
+const tideParts = figure(document.getElementById('tideGrid'), tide);
+tideParts.fig.classList.add('wide');
+const dailyParts = daily.map(c => figure(document.getElementById('dailyGrid'), c));
+const fishParts = fish.map(c => figure(document.getElementById('fishGrid'), c, c.season ? c.season + ' season' : ''));
+
+function drawTide() {
+  const pts = tide.series.flatMap(s => s.pts.map(p => p[0]));
+  if (!pts.length) { lineChart(tideParts, tide, { xMin: 0, xMax: 1, xTicks: [], gapMs: 0, fmtX: String }); return; }
+  const xMin = Math.min(...pts), xMax = Math.max(...pts), xTicks = [];
+  // One tick at each Pacific midnight.
+  for (let ms = Math.ceil(xMin / 3600000) * 3600000; ms <= xMax; ms += 3600000)
+    if (fmtPT(ms, { hour: 'numeric', hour12: false }) % 24 === 0) xTicks.push({ ms, label: fmtPT(ms, { weekday: 'short', month: 'short', day: 'numeric' }) });
+  lineChart(tideParts, tide, { xMin, xMax, xTicks, gapMs: 30 * 60000, dashed: [1], nowMs: Date.parse(tide.now),
+    fmtX: ms => fmtPT(ms, { weekday: 'short', month: 'short', day: 'numeric', hour: 'numeric', minute: '2-digit' }) });
+}
+function drawDaily() {
+  const xMax = DMAX, xMin = STATE.days ? Math.max(DMIN, DMAX - STATE.days * DAY) : DMIN;
+  const xTicks = dateTicks(xMin, xMax);
+  daily.forEach((c, i) => lineChart(dailyParts[i], c, { xMin, xMax, xTicks, gapMs: 2.5 * DAY, fmtX: ms => fmtDay(ms, true) }));
+}
+function drawAll() { drawTide(); drawDaily(); fish.forEach((c, i) => barChart(fishParts[i], c)); }
+
+const rangeEl = document.getElementById('range');
+const syncRange = () => rangeEl.querySelectorAll('button').forEach(b => b.setAttribute('aria-pressed', String(+b.dataset.days === STATE.days)));
+rangeEl.addEventListener('click', ev => {
+  const b = ev.target.closest('button');
+  if (!b) return;
+  STATE.days = +b.dataset.days; syncRange(); drawDaily();
+});
+syncRange();
+
+/* Data sources table */
+const LABEL = { current: ['✓', 'Current'], behind: ['!', 'Behind'], failed: ['✕', 'Last run failed'],
+                empty: ['✕', 'No data'], seasonal: ['', 'Seasonal'] };
+const dateOnly = iso => iso ? fmtDay(Date.parse(iso), true) : '';
+const ht = $('table'), hh = $('thead'), hr = $('tr');
+['Source', 'Status', 'Latest data', 'First data', 'Rows', 'Last checked'].forEach((h, i) => hr.append($('th', i === 4 ? { class: 'num' } : {}, h)));
+hh.append(hr);
+const hb = $('tbody');
+for (const h of DATA.health) {
+  const tr = $('tr');
+  const name = $('td', {}, h.title);
+  name.append($('small', {}, h.source_id));
+  const st = $('td'), wrap = $('span', { class: 'status st-' + h.state });
+  wrap.append($('span', { class: 'ic', 'aria-hidden': 'true' }, LABEL[h.state][0]), LABEL[h.state][1]);
+  st.append(wrap);
+  tr.append(name, st, $('td', {}, dateOnly(h.latest)), $('td', {}, dateOnly(h.first)),
+    $('td', { class: 'num' }, fmtNum(h.rows, 0)),
+    $('td', {}, h.last_run ? fmtPT(Date.parse(h.last_run), { month: 'short', day: 'numeric', hour: 'numeric', minute: '2-digit' }) : ''));
+  hb.append(tr);
+}
+ht.append(hh, hb);
+document.getElementById('health').append(ht);
+document.getElementById('foot').textContent =
+  `Charts show daily means by UTC day and leave gaps where there are no readings. ` +
+  `${fmtNum(DATA.flagged_rows, 0)} readings failed the plausibility screen and are not plotted; they stay in the database unchanged. ` +
+  `"Seasonal" sources report only during a fishing season or survey.`;
+
+let rz;
+window.addEventListener('resize', () => { clearTimeout(rz); rz = setTimeout(drawAll, 150); });
+drawAll();
+</script>
+</body>
+</html>

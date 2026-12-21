@@ -644,5 +644,7 @@ def update_window(store: Store, source: Source, today: date | None = None) -> tu
     latest = store.latest_timestamp(source.source_id)
     if latest is None:
         raise LookupError(f"{source.source_id} has no stored data; run a backfill with --start first")
-    start = date.fromisoformat(latest[:10]) - timedelta(days=source.update_overlap_days)
-    return min(start, today), today
+    # Predictions can be stored for days still to come; resume from today at the
+    # latest, so observed products of the same source never skip a day.
+    newest = min(date.fromisoformat(latest[:10]), today)
+    return newest - timedelta(days=source.update_overlap_days), today

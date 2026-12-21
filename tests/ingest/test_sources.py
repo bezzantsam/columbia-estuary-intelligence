@@ -42,6 +42,13 @@ def test_coops_plan_uses_utc_metric_and_datum():
     assert "datum" not in next(r for r in reqs if r.dataset == "wind").params
 
 
+def test_coops_predictions_reach_three_days_past_the_window():
+    reqs = {r.dataset: r for r in NoaaCoops().plan(date(2026, 12, 1), date(2026, 12, 21))
+            if r.station_id == "9439040"}
+    assert reqs["predictions"].params["end_date"] == "20261224"
+    assert reqs["water_level"].params["end_date"] == "20261221"   # observations stop at the window
+
+
 def test_coops_water_level_keeps_flags_datum_and_coordinates():
     src = NoaaCoops()
     payload, res = fetch_one(src, _coops_request(src, "water_level"),
@@ -136,6 +143,9 @@ def test_ndbc_plan_mixes_annual_monthly_and_realtime_files():
     assert urls[0].endswith("realtime2/46029.txt")                 # first, so archives override it
     assert any(u.endswith("historical/stdmet/46029h2025.txt.gz") for u in urls)
     assert any(u.endswith("stdmet/Nov/46029.txt") for u in urls)
+    assert any(u.endswith("stdmet/Nov/46029b2026.txt.gz") for u in urls)
+    assert any(u.endswith("stdmet/Jun/4602962026.txt.gz") for u in urls)   # real file name seen 2026-12-21
+    assert any(u.endswith("stdmet/Oct/46029a2026.txt.gz") for u in urls)
     assert not any("stdmet/Dec/" in u for u in urls)               # current month: realtime only
     old = [r.url for r in src.plan(date(2010, 1, 1), date(2010, 12, 31))]
     assert old == ["https://www.ndbc.noaa.gov/data/historical/stdmet/46029h2010.txt.gz"]

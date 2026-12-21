@@ -133,6 +133,8 @@ def test_update_window_starts_from_latest_minus_overlap(store):
     run_source(src, date(2026, 1, 3), date(2026, 1, 3), store,
                Fetcher(None, session=_tiny_session(["2026-01-03"])))
     assert update_window(store, src, today=date(2026, 1, 10)) == (date(2026, 1, 2), date(2026, 1, 10))
+    # Stored predictions dated after today must not push the window forward.
+    assert update_window(store, src, today=date(2026, 1, 1)) == (date(2025, 12, 31), date(2026, 1, 1))
 
 
 def test_rate_limit_honours_retry_after_and_waits_at_least_a_minute():
