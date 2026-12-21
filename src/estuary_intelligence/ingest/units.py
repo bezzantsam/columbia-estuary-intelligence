@@ -97,6 +97,9 @@ CANONICAL_UNITS: dict[str, str] = {
     "est_winter_steelhead_retained": "count",
     # ODFW ORBS sport halibut landings (pounds net weight, headed and gutted, printed per port)
     "est_halibut_landed_net_weight": "kg",
+    # 2002-2004 pages only: the same landings split by boat type (never add to the total above)
+    "est_halibut_landed_net_weight_charter": "kg",
+    "est_halibut_landed_net_weight_private": "kg",
     # ODFW weekly ocean recreational salmon estimates by port: season-to-date columns. The
     # weekly columns use est_angler_trips, est_chinook_retained, est_coho_retained above.
     "est_angler_trips_cumulative": "count",
@@ -202,6 +205,8 @@ PLAUSIBLE_RANGES: dict[str, tuple[float, float]] = {
     # ODFW halibut: one port/state per week or period. Largest printed weekly port figure
     # 2005-2026 is 42,040 lb (Newport, June 2013) = 19,069 kg.
     "est_halibut_landed_net_weight": (0.0, 50000.0),   # kg
+    "est_halibut_landed_net_weight_charter": (0.0, 50000.0),   # kg
+    "est_halibut_landed_net_weight_private": (0.0, 50000.0),   # kg
     # ODFW ocean salmon by port, season to date. Largest printed 2026 port figures: 22,235
     # angler trips (Newport) and 22,616 coho (Astoria).
     "est_angler_trips_cumulative": (0.0, 1000000.0),
