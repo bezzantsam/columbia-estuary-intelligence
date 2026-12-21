@@ -1,0 +1,14 @@
+{
+  "pdf_by_year": {
+    "2021": "https://wdfw.wa.gov/sites/default/files/publications/02469/wdfw02469.pdf",
+    "2020": "https://wdfw.wa.gov/sites/default/files/publications/02326/wdfw02326.pdf",
+    "2019": "https://wdfw.wa.gov/sites/default/files/publications/02257/wdfw02257.pdf",
+    "2018": "https://wdfw.wa.gov/sites/default/files/publications/02158/wdfw02158.pdf",
+    "2017": "https://wdfw.wa.gov/sites/default/files/publications/02108/wdfw02108.pdf",
+    "2016": "https://wdfw.wa.gov/sites/default/files/publications/02002/wdfw02002.pdf",
+    "2015": "https://wdfw.wa.gov/sites/default/files/publications/01886/wdfw01886.pdf",
+    "2014": "https://wdfw.wa.gov/sites/default/files/publications/01835/wdfw01835.pdf",
+    "2013": "https://wdfw.wa.gov/sites/default/files/publications/01790/wdfw01790.pdf"
+  },
+  "not_used": {}
+}
