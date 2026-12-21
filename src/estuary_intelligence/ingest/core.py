@@ -576,9 +576,11 @@ LEFT JOIN catch_years y ON y.yr = substr(t.tow_date, 1, 4);
             [(s.source_id, s.station_id, s.name, s.latitude, s.longitude, s.horizontal_datum,
               json.dumps(s.extra, sort_keys=True), now) for s in stations])
 
-    def latest_timestamp(self, source_id: str) -> str | None:
-        row = self.db.execute("SELECT MAX(timestamp_utc) FROM observations WHERE source_id=?",
-                              (source_id,)).fetchone()
+    def latest_timestamp(self, source_id: str, dataset: str | None = None) -> str | None:
+        sql, args = "SELECT MAX(timestamp_utc) FROM observations WHERE source_id=?", [source_id]
+        if dataset is not None:
+            sql, args = sql + " AND dataset=?", args + [dataset]
+        row = self.db.execute(sql, args).fetchone()
         return row[0] if row else None
 
     def commit(self) -> None:
@@ -641,7 +643,10 @@ def run_source(source: Source, start: date, end: date, store: Store, fetcher: Fe
 def update_window(store: Store, source: Source, today: date | None = None) -> tuple[date, date]:
     """Window for an incremental run: from the newest stored day minus the overlap, to today (UTC)."""
     today = today or utc_now().date()
-    latest = store.latest_timestamp(source.source_id)
+    # A source that also stores a faster preliminary dataset names the authoritative
+    # one in ``update_dataset``, so the preliminary tail cannot hide days the final
+    # product has not delivered yet.
+    latest = store.latest_timestamp(source.source_id, getattr(source, "update_dataset", None))
     if latest is None:
         raise LookupError(f"{source.source_id} has no stored data; run a backfill with --start first")
     start = date.fromisoformat(latest[:10]) - timedelta(days=source.update_overlap_days)
