@@ -11,14 +11,14 @@ A noncommercial research portfolio project initiated by an ASU online Engineerin
 What has been run on real data, with dates:
 
 - **Real satellite scenes, end to end (2026-12-21).** Five open Sentinel-2 L2A scenes of the river mouth (2025-04-14, 2025-08-22, 2025-09-16, 2025-10-13, 2026-04-24) went through `python -m estuary_intelligence.first_scene --provider sentinel`: AOI window, scene-classification quality mask, optical proxies and matched NOAA CO-OPS and USGS observations. The dates were chosen from catalog and station values before any pixel was read, to span rising, falling and slack water and river flows of 83,200 to 310,000 ft³/s (tidally filtered, Port Westward). Records, previews and mask images are in [`results/first_scenes/`](results/first_scenes/README.md). One date fails an automated check (no Astoria wind that day); all five have only an AI review of the images, not the owner's.
-- **Public data ingestion (2026-12-20).** 14 pipelines and a bathymetry catalog. A GitHub-hosted run (`live-ingest.yml`, run 50660401163, commit 5959f6c) returned real rows from every source, 39,534 in all, plus 3,691 USACE survey and 17 NOAA elevation-tile catalog entries. Per-source windows and counts are in `docs/NEXT_STEPS.md`. Those rows lived in a 14-day workflow artifact; they are not stored anywhere durable yet.
-- **Tests.** 344 offline tests pass, 1 opt-in test is skipped, none are expected to fail (`python -m pytest -q`). They use trimmed real provider responses for ingestion and synthetic data for the imagery code; they test software behaviour, not scientific validity.
+- **Public data ingestion (2026-12-20).** 14 pipelines and a bathymetry catalog. A GitHub-hosted run (`live-ingest.yml`, run 50660401163, commit 5959f6c) returned real rows from every source, 39,534 in all, plus 3,691 USACE survey and 17 NOAA elevation-tile catalog entries. Per-source windows and counts are in `docs/NEXT_STEPS.md`. Those rows lived in a 14-day workflow artifact.
+- **Durable data store (2026-12-21).** The ingestion store now lives as assets on the public pre-release `data-store` of this repository ([docs/DATA_STORE.md](docs/DATA_STORE.md)). Two runs of `store-backfill.yml` proved restore-then-add: it holds 65,728 rows (NOAA CO-OPS 23,520, USGS 18,198, NDBC 24,010) for 2026-12-06 to 12-19, and a local restore matched the manifest's checksums. Only public agency observations go in, never imagery.
+- **Tests.** 357 offline tests pass, 1 opt-in test is skipped, none are expected to fail (`python -m pytest -q`). They use trimmed real provider responses for ingestion and synthetic data for the imagery code; they test software behaviour, not scientific validity.
 
 What has not happened yet:
 
 - **Planet.** ASU access was approved on 2026-11-11. No Planet key has been used from this repository, so account entitlements and quota are unverified and no PlanetScope scene has been processed. The Planet first-scene path has run only on synthetic data (`--dry-run`).
 - **Validation.** `docs/VALIDATION_TARGET.md` is a proposal awaiting the owner's decision. Nothing has been fitted or compared, and the optical numbers stay unvalidated reflectance proxies.
-- **Durable store.** Backfills beyond 14 days need a permanent home; see the ranked list in `docs/NEXT_STEPS.md`.
 
 The November pilot notes in [`docs/PILOT_STATUS.md`](docs/PILOT_STATUS.md) are kept as a dated record.
 
@@ -106,7 +106,7 @@ The primary outcome is a set of reproducible optical features and quality masks.
 
 1. Accept, change or reject the validation target in `docs/VALIDATION_TARGET.md` (owner decision), then extend the Sentinel-2 date ledger toward the 30 dates it needs.
 2. Verify the ASU Planet account's entitlements and quota, then process one PlanetScope scene inside the bounded pilot.
-3. Give the ingestion store a durable home and backfill longer windows.
+3. Backfill longer windows into the durable store, a year per run for the high-rate sources.
 4. Refine the water-only AOI and the reflectance range rule, which drops very dark water on some dates.
 5. Only after a validation target is accepted: a simple baseline with whole dates held out.
 
