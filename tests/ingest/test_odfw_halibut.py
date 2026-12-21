@@ -5,7 +5,8 @@ line ranges of each page; see fixtures/README.md): the index page and the 2008, 
 2025 season pages. Together they cover the layouts seen: the 2005-2013 template with
 abbreviated ports and side-by-side Spring/Summer tables, 2014-2017 two-week Washington cells,
 2018+ ``Total lbs`` with a two-column nearshore ``Dates`` cell, and the 2023 page with a nested
-table inside a cell and a row printed twice."""
+table inside a cell and a row printed twice. The 2002, 2003 and 2004 pages (charter/private
+summary layout) are byte-for-byte copies of the same capture."""
 from datetime import date
 import importlib.util
 import json
@@ -321,16 +322,213 @@ def test_errata_entries_are_well_formed():
         assert (e.kind == "replace") == bool(e.replacement)
 
 
-def test_summary_layout_years_are_archived_not_parsed():
+SUMMARY_PAGES = {y: f"odfw_halcatch_{y}_20261220.html" for y in (2002, 2003, 2004)}
+SUMMARY_ROWS = {2002: 124, 2003: 199, 2004: 253}      # 3 per port row + 1 Washington season line
+
+
+def _summary(year: int, html: str | None = None):
+    return hal.parse_summary_page(html if html is not None else hal.page_text(fixture_bytes(SUMMARY_PAGES[year])),
+                                  year)
+
+
+def _srec(recs, station, stamp, variable=hal.VARIABLE):
+    hit = [r for r in recs if (r["station"], r["stamp"], r["variable"]) == (station, stamp, variable)]
+    assert len(hit) == 1, (station, stamp, variable, hit)
+    return hit[0]
+
+
+def _summary_parse(year: int, start=None, end=None):
+    req = Request(BASE + f"halcatch{year}.html", None, dataset="season_page",
+                  context={"start": (start or date(year, 1, 1)).isoformat(),
+                           "end": (end or date(year, 12, 31)).isoformat(), "year": year})
+    return fetch_one(OdfwHalibut(), req, fixture_bytes(SUMMARY_PAGES[year]), ctype="text/html")[1]
+
+
+@pytest.mark.parametrize("year,port_rows", [(2002, 41), (2003, 66), (2004, 84)])
+def test_summary_pages_row_counts(year, port_rows):
+    page = _summary(year)
+    assert len(page.port_rows) == port_rows
+    assert len(hal.summary_records(page)) == SUMMARY_ROWS[year] == 3 * port_rows + 1
+    res = _summary_parse(year)
+    assert len(res.observations) == SUMMARY_ROWS[year]
+    assert "2002-2004 charter/private summary layout" in res.note
+    for o in res.observations:
+        assert o.unit == "kg" == CANONICAL_UNITS[o.variable] and o.original_unit == "lb"
+        lo, hi = PLAUSIBLE_RANGES[o.variable]
+        assert lo <= o.value <= hi and o.latitude is None
+
+
+def test_summary_2002_hand_checked_values():
+    """halcatch2002.html (fixture line numbers), table "Pounds Landed by Port and Boat Type":
+
+    * Astoria, "May 1 - 25" (lines 110-133): Charter 2,390 | Private 901 | Total 3,291
+    * Newport, "May 10 -11" (line 413): Charter 8,461 | Private 13,307 | Total 21,768
+    * Newport, "Sept. 18-21" (lines 488-497): Charter 2,543 | Private 2,921 | Total 5,464
+    * table "All-depth Pounds Landed by Subarea", Columbia River block (line 874):
+      "Washington (thru May 25)" NA | NA | 6,473
+    * line 76: "* Preliminary estimates" above the port table
+    """
+    recs = hal.summary_records(_summary(2002))
+    a = _srec(recs, "columbia_river_subarea_oregon", date(2002, 5, 1))
+    assert (a["original"], a["value_lb"], a["first"], a["last"]) == ("3,291", 3291, date(2002, 5, 1), date(2002, 5, 25))
+    assert (a["fishery"], a["basis"], a["aggregation"], a["flag"]) == (
+        "all_depth", "local_period", "period_total", "preliminary")
+    assert a["qualifier"] == ("period=2002-05-01/2002-05-25; dates=May 1 - 25; port=Astoria; "
+                              "table=All-Depth Landings by Port and Boat Type; "
+                              "subarea_table=Columbia River subarea (Columbia River ports); boat_type=all")
+    assert _srec(recs, "columbia_river_subarea_oregon", date(2002, 5, 1), hal.VARIABLE_CHARTER)["original"] == "2,390"
+    assert _srec(recs, "columbia_river_subarea_oregon", date(2002, 5, 1), hal.VARIABLE_PRIVATE)["original"] == "901"
+    may = [_srec(recs, "central_coast_subarea_newport", date(2002, 5, 10), v)["value_lb"]
+           for v in (hal.VARIABLE_CHARTER, hal.VARIABLE_PRIVATE, hal.VARIABLE)]
+    assert may == [8461, 13307, 21768]
+    sep = _srec(recs, "central_coast_subarea_newport", date(2002, 9, 18))
+    assert (sep["value_lb"], sep["last"]) == (5464, date(2002, 9, 21))
+    assert "subarea_table=Central coast (Garibaldi through Port Orford)" in sep["qualifier"]
+    assert "subarea_table=North-central subarea (Garibaldi through Newport)" in _srec(
+        recs, "central_coast_subarea_newport", date(2002, 5, 10))["qualifier"]
+    wa = _srec(recs, "columbia_river_subarea_washington", date(2002, 1, 1))
+    assert (wa["original"], wa["value_lb"], wa["basis"], wa["aggregation"], wa["fishery"], wa["flag"]) == (
+        "6,473", 6473, "local_season", "season_total", "all_depth", None)
+    assert wa["qualifier"].startswith("through=2002-05-25; row=Washington (thru May 25);")
+    # no boat-type split is printed for Washington ("NA"): none is stored
+    assert not [r for r in recs if r["station"].endswith("washington") and r["variable"] != hal.VARIABLE]
+    obs = {(o.station_id, o.timestamp_utc, o.variable): o for o in _summary_parse(2002).observations}
+    o = obs[("central_coast_subarea_newport", "2002-05-10T00:00:00Z", hal.VARIABLE)]
+    assert o.value == pytest.approx(21768 * LB_TO_KG) and o.original_value == "21,768"
+    assert (o.dataset, o.quality_flag) == ("all_depth", "preliminary")
+
+
+def test_summary_2002_rows_agree_with_printed_totals():
+    """The page's own sums (none of them stored): port table "Total" 74,711 | 124,854 | 199,565;
+    "Net Pounds Landed during August", "August 2-3" 15,843 | 22,582 | 38,425 - the same pounds as
+    the port table's August 2-3 rows, which is why 2002's "Pounds Landed" is net weight;
+    "Oregon (thru May 25)" 2,390 | 901 | 3,291; Columbia "total" 9,764."""
+    page = _summary(2002)
+    recs = hal.summary_records(page)
+    by_var = lambda v, rows: sum(r["value_lb"] for r in rows if r["variable"] == v)   # noqa: E731
+    ports = [r for r in recs if r["aggregation"] == "period_total"]
+    assert [by_var(v, ports) for v in (hal.VARIABLE_CHARTER, hal.VARIABLE_PRIVATE, hal.VARIABLE)] == [
+        74711, 124854, 199565]
+    aug = [r for r in ports if r["stamp"] == date(2002, 8, 2)]
+    assert [by_var(v, aug) for v in (hal.VARIABLE_CHARTER, hal.VARIABLE_PRIVATE, hal.VARIABLE)] == [
+        15843, 22582, 38425]
+    assert not page.net_in_title and page.preliminary and page.sum_diffs == []
+    oregon = by_var(hal.VARIABLE, [r for r in ports if r["station"] == "columbia_river_subarea_oregon"])
+    assert oregon == 3291 and oregon + page.washington["value_lb"] == 9764
+    assert not any(r["value_lb"] in (199565, 38425, 9764, 113581) for r in recs)   # sums are not stored
+    assert "every port opening = its subarea block line" in page.checks
+
+
+def test_summary_2003_hand_checked_values_and_total_mismatch():
+    """halcatch2003.html (fixture line numbers), "Net Pounds Landed by Port and Boat Type":
+
+    * Newport, "June 19 - 21" (lines 671-680): Charter 4,381 | Private 25,444 | Total 29,825
+    * Port Orford, "August 8 - 9" (lines 1134-1143): Charter 169 | Private 582 | Total 751
+    * Astoria, "July 21 - September 28": 0 | 0 | 0
+    * "Washington (thru September 21)" (line 1217): NA | NA | 6,712
+    * port table "Total" (line 1154): 63,884 | 103,451 | 167,335 - the private rows add to
+      103,474; the summer block's "Season total" (lines 1672-1675) 24,318 | 36,433 | 60,751 is
+      23 lb short in the same two columns while each of its opening lines equals its ports
+    """
+    page = _summary(2003)
+    recs = hal.summary_records(page)
+    newport = [_srec(recs, "central_coast_subarea_newport", date(2003, 6, 19), v)
+               for v in (hal.VARIABLE_CHARTER, hal.VARIABLE_PRIVATE, hal.VARIABLE)]
+    assert [r["original"] for r in newport] == ["4,381", "25,444", "29,825"]
+    assert all(r["flag"] is None and "season=SPRING FISHERY" in r["qualifier"] for r in newport)
+    orford = [_srec(recs, "central_coast_subarea_port_orford", date(2003, 8, 8), v)
+              for v in (hal.VARIABLE_CHARTER, hal.VARIABLE_PRIVATE, hal.VARIABLE)]
+    assert [r["value_lb"] for r in orford] == [169, 582, 751]
+    assert [r["flag"] for r in orford] == [None, "table_total_mismatch", "table_total_mismatch"]
+    assert orford[1]["qualifier"].endswith(
+        "season=SUMMER FISHERY; boat_type=private; printed_block_total=Season total 36,433 "
+        "(does not equal the sum of the block's openings)")
+    late = _srec(recs, "columbia_river_subarea_oregon", date(2003, 7, 21))
+    assert (late["value_lb"], late["original"], late["last"]) == (0, "0", date(2003, 9, 28))
+    wa = _srec(recs, "columbia_river_subarea_washington", date(2003, 1, 1))
+    assert (wa["value_lb"], wa["fishery"]) == (6712, "all_fisheries")
+    assert wa["qualifier"].startswith("through=2003-09-21; row=Washington (thru September 21);")
+    assert page.net_in_title and not page.preliminary
+    assert page.sum_diffs == sorted(hal.SUMMARY_SUM_DIFFS)          # every listed difference is met
+    ports = [r for r in recs if r["aggregation"] == "period_total"]
+    sums = [sum(r["value_lb"] for r in ports if r["variable"] == v)
+            for v in (hal.VARIABLE_CHARTER, hal.VARIABLE_PRIVATE, hal.VARIABLE)]
+    assert sums == [63884, 103474, 167358]                          # printed Total: 63,884 | 103,451 | 167,335
+    flagged = [r for r in recs if r["flag"] == "table_total_mismatch"]
+    assert len(flagged) == 80 and all("SUMMER FISHERY" in r["qualifier"] for r in flagged)
+    # Oregon line of the Columbia block: 3,231 | 64 | 3,295 = the Astoria rows
+    astoria = [r for r in ports if r["station"] == "columbia_river_subarea_oregon"]
+    assert [sum(r["value_lb"] for r in astoria if r["variable"] == v)
+            for v in (hal.VARIABLE_CHARTER, hal.VARIABLE_PRIVATE, hal.VARIABLE)] == [3231, 64, 3295]
+
+
+def test_summary_2004_hand_checked_values_and_rounding():
+    """halcatch2004.html (fixture line numbers), "Net Pounds (heads-off and gutted) Landed by
+    Port and Boat Type":
+
+    * Newport, "May 13-15" (lines 777-780): Charter 7,799 | Private 29,888 | Total 37,688
+      (printed one above 7,799 + 29,888: the page rounds from fractional pounds)
+    * Newport, "July 10" (lines 841-850): Charter 425 | Private 12,241 | Total 12,666
+    * Florence, "July 10" (line 997): 0 | 606 | 606
+    * "Washington (thru July 25)" (line 1548): NA | NA | 7,548
+    * port table "Total" (line 1481): 71,391 | 160,286 | 231,677 (private rows add to 160,284)
+    """
+    page = _summary(2004)
+    recs = hal.summary_records(page)
+    may = [_srec(recs, "central_coast_subarea_newport", date(2004, 5, 13), v)["original"]
+           for v in (hal.VARIABLE_CHARTER, hal.VARIABLE_PRIVATE, hal.VARIABLE)]
+    assert may == ["7,799", "29,888", "37,688"]
+    july = _srec(recs, "central_coast_subarea_newport", date(2004, 7, 10))
+    assert (july["value_lb"], july["first"], july["last"]) == (12666, date(2004, 7, 10), date(2004, 7, 10))
+    assert "season=Spring Fishery (May-July)" in july["qualifier"]
+    assert _srec(recs, "central_coast_subarea_florence", date(2004, 7, 10), hal.VARIABLE_PRIVATE)["value_lb"] == 606
+    wa = _srec(recs, "columbia_river_subarea_washington", date(2004, 1, 1))
+    assert (wa["value_lb"], wa["qualifier"][:18]) == (7548, "through=2004-07-25")
+    assert page.sum_diffs == [] and not any(r["flag"] for r in recs)
+    ports = [r for r in recs if r["aggregation"] == "period_total"]
+    sums = [sum(r["value_lb"] for r in ports if r["variable"] == v)
+            for v in (hal.VARIABLE_CHARTER, hal.VARIABLE_PRIVATE, hal.VARIABLE)]
+    assert sums == [71391, 160284, 231677]         # within rounding of the printed 71,391 | 160,286 | 231,677
+    astoria = [r["value_lb"] for r in ports if r["station"] == "columbia_river_subarea_oregon"
+               and r["variable"] == hal.VARIABLE]
+    assert sum(astoria) == 7230                    # "Oregon (thru July 25)" 3,127 | 4,103 | 7,230
+
+
+def test_summary_page_changes_raise():
+    html = hal.page_text(fixture_bytes(SUMMARY_PAGES[2003]))
+    with pytest.raises(ValueError, match="not a listed difference"):       # exact sums in 2002-2003
+        _summary(2003, html.replace(">25,444<", ">25,445<").replace(">29,825<", ">29,826<"))
+    with pytest.raises(ValueError, match="charter \\+ private do not add"):
+        _summary(2003, html.replace(">25,444<", ">25,445<"))
+    with pytest.raises(ValueError, match="no longer on the page"):         # a corrected total is noticed
+        _summary(2003, html.replace(">103,451<", ">103,474<"))
+    with pytest.raises(ValueError, match="does not open with"):
+        _summary(2002, html)
+    with pytest.raises(ValueError, match="unknown port heading"):
+        _summary(2003, html.replace("Bandon", "Gold Beach", 1))
+    with pytest.raises(ValueError, match="unexpected Washington line"):
+        _summary(2003, html.replace(">NA<", ">12<", 1))
+    html04 = hal.page_text(fixture_bytes(SUMMARY_PAGES[2004]))
+    with pytest.raises(ValueError, match="more than rounding"):
+        _summary(2004, html04.replace(">12,241<", ">12,251<").replace(">12,666<", ">12,676<"))
+    with pytest.raises(ValueError, match="unrecognized dates"):
+        _summary(2004, html04.replace(">July 24<", ">Late July<", 1))
+
+
+def test_summary_layout_years_reject_other_layouts_and_filter_by_window():
     src = OdfwHalibut()
     req = Request(BASE + "halcatch2003.html", None, dataset="season_page",
                   context={"start": "2003-01-01", "end": "2003-12-31", "year": 2003})
     old = b"<html><body><table><tr><td>Charter</td><td>Private</td></tr></table></body></html>"
-    _, res = fetch_one(src, req, old, ctype="text/html")
-    assert res.observations == [] and "charter/private summary layout" in res.note
+    with pytest.raises(ValueError, match="does not open with"):
+        fetch_one(src, req, old, ctype="text/html")
     week_table = b"<html><body><table><tr><td>Wk</td><td>Dates</td><td>Total</td></tr></table></body></html>"
     with pytest.raises(ValueError, match="layout changed"):
         fetch_one(src, req, week_table, ctype="text/html")
+    june = _summary_parse(2003, date(2003, 6, 1), date(2003, 6, 30)).observations
+    assert {o.timestamp_utc[:10] for o in june if o.aggregation == "period_total"} == {
+        "2003-05-26", "2003-06-02", "2003-06-09", "2003-06-16", "2003-06-19", "2003-06-23", "2003-06-30"}
+    assert [o.station_id for o in june if o.aggregation == "season_total"] == ["columbia_river_subarea_washington"]
 
 
 def test_run_through_store_archives_index_and_page(tmp_path, store):
@@ -363,13 +561,14 @@ def test_every_captured_season_parses_and_uses_every_erratum():
     used, counts = set(), {}
     for year, url in links.items():
         year = int(year)
-        if year in hal.SUMMARY_LAYOUT_YEARS:
-            continue
         content = (folder / f"odfw_halcatch_{year}{Path(url).suffix}").read_bytes()
+        if year in hal.SUMMARY_LAYOUT_YEARS:
+            counts[year] = len(hal.summary_records(hal.parse_summary_page(hal.page_text(content), year)))
+            continue
         page = parse_season_page(hal.page_text(content), year)
         used |= set(page.errata_used)
         counts[year] = len(season_records(page))
-    assert counts == ROWS_PER_YEAR
+    assert counts == {**ROWS_PER_YEAR, **SUMMARY_ROWS}
     assert used == set(range(len(ERRATA)))
 
 

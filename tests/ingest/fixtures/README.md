@@ -69,10 +69,16 @@ The synthetic files used by the satellite-side tests live in `tests/fixtures/` a
 | `odfw_columbia_index_lcr_excerpt_20261220.html` | 4,510 | 2026-12-20 06d8fa1 |
 | `odfw_lcr_2009_pypdf_text_20261220.txt` | 1,934 | 2026-12-20 06d8fa1 |
 | `odfw_lcr_2012_pypdf_text_20261220.txt` | 2,536 | 2026-12-20 06d8fa1 |
+| `odfw_lcr_2013_20261220.pdf` | 90,733 | 2026-12-20 (capture), added 2026-12-21 |
+| `odfw_lcr_2013_pypdf_text_20261220.txt` | 2,514 | 2026-12-20 (capture), added 2026-12-21 |
+| `odfw_lcr_2013_pypdf_words_20261220.json` | 14,418 | 2026-12-20 (capture), added 2026-12-21 |
 | `odfw_lcr_2017_pypdf_text_20261220.txt` | 3,348 | 2026-12-20 06d8fa1 |
 | `odfw_lcr_2022_20261220.pdf` | 64,202 | 2026-12-20 06d8fa1 |
 | `odfw_lcr_2022_pypdf_text_20261220.txt` | 4,196 | 2026-12-20 06d8fa1 |
 | `odfw_halibut_index_excerpt_20261220.html` | 3,377 | 2026-12-20 aa80242 |
+| `odfw_halcatch_2002_20261220.html` | 52,106 | 2026-12-20 (capture), added 2026-12-21 |
+| `odfw_halcatch_2003_20261220.html` | 72,769 | 2026-12-20 (capture), added 2026-12-21 |
+| `odfw_halcatch_2004_20261220.html` | 72,325 | 2026-12-20 (capture), added 2026-12-21 |
 | `odfw_halcatch_2008_excerpt_20261220.html` | 8,124 | 2026-12-20 (this branch) |
 | `odfw_halcatch_2014_excerpt_20261220.html` | 31,172 | 2026-12-20 (this branch) |
 | `odfw_halcatch_2023_excerpt_20261220.html` | 20,363 | 2026-12-20 (this branch) |
@@ -94,9 +100,17 @@ GitHub runner (manifest: URL, SHA-256, retrieval time); the `*_pypdf_text_*` fil
 |---|---|---|---|
 | `odfw_lcr_2009_pypdf_text_20261220.txt` | https://dfw.state.or.us/fish/OSCRP/CRM/LCR%20recreational/2009%20LCR%20Recreational%20Fisheries%20Season%20and%20Catch%20Summary.pdf | `ae6b55b7…556f9` | 2026-12-20T17:14:00Z |
 | `odfw_lcr_2012_pypdf_text_20261220.txt` | https://dfw.state.or.us/fish/OSCRP/CRM/LCR%20recreational/2012%20LCR%20Recreational%20Fisheries%20Season%20and%20Catch%20Summary.pdf | `88f98316…bbe586` | 2026-12-20T17:14:00Z |
+| `odfw_lcr_2013_20261220.pdf` (byte-for-byte copy), `odfw_lcr_2013_pypdf_text_20261220.txt`, `odfw_lcr_2013_pypdf_words_20261220.json` | https://dfw.state.or.us/fish/OSCRP/CRM/LCR%20recreational/2013%20LCR%20Recreational%20Fisheries%20Season%20and%20Catch%20Summary.pdf | `bcb6c825ca2c78ce2ad969215ac48a212f8b63848668bba525c10913ae9e40aa` | 2026-12-20T17:32:16Z |
 | `odfw_lcr_2017_pypdf_text_20261220.txt` | https://dfw.state.or.us/fish/OSCRP/CRM/LCR%20recreational/2017%20LCR%20Recreational%20Fisheries%20Season%20and%20Catch%20Summary.pdf | `a8da9c6b…c3c686a` | 2026-12-20T17:14:00Z |
 | `odfw_lcr_2022_20261220.pdf`, `odfw_lcr_2022_pypdf_text_20261220.txt` | https://dfw.state.or.us/fish/OSCRP/CRM/sport_fishery_updates/docs/2022%20Lower%20Columbia%20River%20Recreational%20Fisheries%20Season%20and%20Catch%20Summary.pdf | `66606778…be3ea2` | 2026-12-20T17:13:59Z |
 | `odfw_columbia_index_lcr_excerpt_20261220.html` | https://dfw.state.or.us/fish/OSCRP/CRM/sport_fishery_updates/columbia.asp (lines 466–519 verbatim) | page `6c2045db…1167f` | 2026-12-20T17:13:58Z |
+
+The 2013 files were derived on 2026-12-21 from `captures/2026-12-20/odfw_2013_20LCR_20Recreational_20Fisheries_20Season_20and_20Catch_20Summary.pdf`
+on branch `claude/capture-fixtures` (capture manifest: URL, SHA-256 and time as in the table). The
+`_pypdf_words_` JSON is `pdf_words.page_words` (pypdf 7.4.2) of the PDF's single page, each word as
+`[x0, x1, y, text]` rounded to 0.01 pt; `test_2013_end_to_end_real_pdf` checks that both derived
+files still equal what the PDF yields. The 2009 text fixture is identical under the capture's
+later fetch of the same file (same SHA-256 `ae6b55b7…556f9`).
 
 `odfw_halibut_index_excerpt_20261220.html`: trimmed excerpt of https://dfw.state.or.us/MRP/finfish/halibut/estimates.asp, captured on a hosted runner 2026-12-20T17:14:01Z (full page sha256 `0ec29908de15bb6b60486c925c3545e389a35e41a21b59061dc781bb11e1448a`). Site chrome, scripts, the methods prose and the worked example were removed; the year list and the footer's "last updated 05/13/2025" lines are verbatim. The page has no catch numbers.
 
@@ -114,5 +128,15 @@ from the full page for the tables kept.
 | `odfw_halcatch_2023_excerpt_20261220.html` | https://dfw.state.or.us/MRP/finfish/halibut/estimates/halcatch2023.asp | `df4d4506fba46ae3975bbe17ba1cd1207ed15c43f2ba5196c07f19f9d30c668c` | 2026-12-20T17:32:20Z | 7–9, 437–440, 604–608, 860–1062, 1063–1227 | Central Coast summer all-depth (nested table in the "Remaining lbs" cell; three row-total and one table-total misprint); Southern Oregon with week 36 printed twice |
 | `odfw_halcatch_2025_excerpt_20261220.html` | https://dfw.state.or.us/MRP/finfish/halibut/estimates/halcatch2025.asp | `901591bda27145fe24d7802dbb6327fdc8e9bbd4bb0fc68b1e14001ff44b17f3` | 2026-12-20T17:32:18Z | 17–19, 447–661, 1150–1316 | current layout: listed open days ("Jun 9, 10, 12, 13, 15"), nearshore "… beginning May 5" (start only), Southern Oregon `Pounds` column |
 
-The other 21 season pages of that capture are not committed; `CEI_HALIBUT_CAPTURES=<folder>`
+The 2002–2004 pages (charter/private summary layout) are committed whole, byte for byte, because
+every table on them takes part in a check (port rows against subarea blocks and totals); derived
+2026-12-21 from `captures/2026-12-20/` on branch `claude/capture-fixtures`:
+
+| file | source URL | page sha256 (= fixture sha256) | retrieved (UTC) |
+|---|---|---|---|
+| `odfw_halcatch_2002_20261220.html` | https://dfw.state.or.us/MRP/finfish/halibut/estimates/halcatch2002.html | `bc94c6fac09999e77647d833e53069a39422f41db7da8b2c47825175dc937e3a` | 2026-12-20T17:32:44Z |
+| `odfw_halcatch_2003_20261220.html` | https://dfw.state.or.us/MRP/finfish/halibut/estimates/halcatch2003.html | `073c78a214cc508a9b2afe6453775d58fea4101eb4886a802f725acba92eef16` | 2026-12-20T17:32:43Z |
+| `odfw_halcatch_2004_20261220.html` | https://dfw.state.or.us/MRP/finfish/halibut/estimates/halcatch2004.html | `32faacb986b3fabca237082349a1129664f8a0d94dfe47722db2abf35174072b` | 2026-12-20T17:32:42Z |
+
+The other 18 season pages of that capture are not committed; `CEI_HALIBUT_CAPTURES=<folder>`
 runs `test_every_captured_season_parses_and_uses_every_erratum` over all of them.
