@@ -47,8 +47,8 @@ env:
   GH_REPO: ${{ github.repository }}
   # Used only by the push trigger on the test branch (see the note at the top).
   PUSH_TEST_SOURCES: "noaa_coops usgs_waterdata ndbc"
-  PUSH_TEST_START: "2026-12-06"
-  PUSH_TEST_END: "2026-12-12"
+  PUSH_TEST_START: "2026-12-13"
+  PUSH_TEST_END: "2026-12-19"
 
 jobs:
   backfill:
