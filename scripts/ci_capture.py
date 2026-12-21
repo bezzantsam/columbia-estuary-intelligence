@@ -4,7 +4,7 @@ URL, final URL, HTTP status, SHA-256, bytes and retrieval time. Files are saved 
 received. Only addresses already recorded in docs/SOURCE_INVENTORY.md, or linked from those
 pages, are fetched.
 
-``python scripts/ci_capture.py`` runs every job; ``python scripts/ci_capture.py estuary_salinity``
+``python scripts/ci_capture.py`` runs every job; ``python scripts/ci_capture.py odfw_ocean_salmon estuary_salinity``
 (any of the names in ``JOBS``) runs only the named ones, so a new parser's files can be captured
 without asking every other provider again.
 """
@@ -31,6 +31,12 @@ MAX_TOTAL = 120_000_000
 
 ODFW_COLUMBIA = "https://dfw.state.or.us/fish/OSCRP/CRM/sport_fishery_updates/columbia.asp"
 ODFW_HALIBUT = "https://dfw.state.or.us/MRP/finfish/halibut/estimates.asp"
+ODFW_OCEAN_SALMON = "https://dfw.state.or.us/MRP/salmon/catchindex.asp"
+# Weekly sport reports to save, if the index links them: first of the season, a week the index
+# links but the server did not have on 2026-12-21 (17), weeks with mixed cells such as "***3",
+# the week Astoria opens, the season peak, and the latest.
+ODFW_OCEAN_SALMON_WEEKS = (11, 17, 19, 25, 33, 37, 39, 44)
+_OCEAN_SPORT_PDF = re.compile(r"/Wk_(\d{1,2})_(\d{4})_Sport_Salmon_Estimates\.pdf$", re.I)
 WDFW_CRC = "https://wdfw.wa.gov/publications/02326"
 EHYDRO = ("https://services7.arcgis.com/n1YM8pTrFmm7L4hs/arcgis/rest/services/"
           "eHydro_Survey_Data/FeatureServer/0/query")
@@ -159,6 +165,32 @@ def capture_halibut_years(cap, index_html: bytes, pause: float = 1.0) -> dict[in
     return years
 
 
+def capture_odfw_ocean_salmon(cap, weeks=ODFW_OCEAN_SALMON_WEEKS, pause: float = 2.0) -> list:
+    """Save the ODFW ocean salmon catch index and a few of the weekly sport PDFs it links.
+
+    Every sport-report link found on the page is written to the links file; only ``weeks`` are
+    fetched, and only from the page's own links (a week the page does not link is not requested).
+    """
+    page = cap.get(ODFW_OCEAN_SALMON, "odfw_ocean_salmon_catchindex.html")
+    if not page:
+        return []
+    found: dict[tuple[int, int], dict] = {}
+    for url, text in pdf_links(page, ODFW_OCEAN_SALMON, "dfw.state.or.us"):
+        m = _OCEAN_SPORT_PDF.search(urlparse(url).path)
+        if m:
+            key = (int(m.group(2)), int(m.group(1)))
+            found.setdefault(key, {"year": key[0], "week": key[1], "url": url, "link_texts": []})
+            found[key]["link_texts"].append(text)
+    links = [found[k] for k in sorted(found)]
+    (cap.root / "odfw_ocean_salmon_sport_links.json").write_text(json.dumps(links, indent=2))
+    for rec in links:
+        if rec["week"] in weeks:
+            if pause:
+                time.sleep(pause)
+            cap.get(rec["url"], f"odfw_ocean_salmon_Wk_{rec['week']:02d}_{rec['year']}_Sport.pdf")
+    return links
+
+
 def capture_odfw_columbia(cap) -> None:
     page = cap.get(ODFW_COLUMBIA, "odfw_columbia_index.html")
     if page:
@@ -210,7 +242,7 @@ def capture_ehydro(cap) -> None:
 def capture_estuary_salinity(cap, pause: float = 2.0) -> None:
     """Save the small responses behind the 2026-12-21 estuary salinity / dissolved-oxygen survey.
 
-    Dataset listings of the two ERDDAP servers, the metadata and one day each of the SATURN-04
+    Dataset listings of the two ERDDAP servers, one day each of the SATURN-04
     series (including one real "no matching results" answer, kept although it is HTTP 404), one
     CO-OPS "no data" answer for salinity at Astoria, and the USGS series lists for specific
     conductance and dissolved oxygen inside the estuary box.
@@ -222,9 +254,7 @@ def capture_estuary_salinity(cap, pause: float = 2.0) -> None:
     cap.get(CMOP_ERDDAP + _ALL_DATASETS, "cmop_erddap_allDatasets.csv")
     nap()
     cap.get(NANOOS_ERDDAP + _ALL_DATASETS, "nanoos_erddap_allDatasets.csv")
-    for ds in ("saturn04_620_A_CT", "saturn04_620_A_Oxygen"):
-        nap()
-        cap.get(f"{CMOP_ERDDAP}/info/{ds}/index.csv", f"cmop_info_{ds}.csv")
+    # The ERDDAP info/<id>/index.csv pages for these datasets are 11-20 MB; they are not fetched.
     for name, ds, cols, first, after in CMOP_DAYS:
         nap()
         cap.get(f"{CMOP_ERDDAP}/tabledap/{ds}.csv?{cols}&time%3E={first}T00:00:00Z&time%3C{after}T00:00:00Z",
@@ -244,6 +274,7 @@ def capture_estuary_salinity(cap, pause: float = 2.0) -> None:
 JOBS = {
     "odfw_columbia": capture_odfw_columbia,
     "odfw_halibut": capture_odfw_halibut,
+    "odfw_ocean_salmon": capture_odfw_ocean_salmon,
     "wdfw_crc": capture_wdfw_crc,
     "ehydro": capture_ehydro,
     "estuary_salinity": capture_estuary_salinity,
