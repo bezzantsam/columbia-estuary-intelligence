@@ -111,7 +111,7 @@ def true_colour(bands: dict[str, np.ndarray]) -> np.ndarray:
 def ramp_colours(values: np.ndarray) -> np.ndarray:
     """Map values in PROXY_RANGE onto PROXY_RAMP (clipped at both ends)."""
     lo, hi = PROXY_RANGE
-    t = np.clip((values - lo) / (hi - lo), 0, 1)
+    t = np.clip(np.nan_to_num((values - lo) / (hi - lo)), 0, 1)   # NaN pixels are masked by the caller
     stops = np.array([s for s, _ in PROXY_RAMP])
     cols = np.array([c for _, c in PROXY_RAMP], "float32")
     return np.dstack([np.interp(t, stops, cols[:, k]) for k in range(3)]).astype("uint8")
