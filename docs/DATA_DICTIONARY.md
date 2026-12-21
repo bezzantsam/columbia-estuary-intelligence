@@ -1,6 +1,6 @@
 # Data dictionary — `estuary_intelligence.ingest`
 
-Schema version `1.2` (`core.SCHEMA_VERSION`). This file describes only what the code in
+Schema version `1.3` (`core.SCHEMA_VERSION`). This file describes only what the code in
 `src/estuary_intelligence/ingest/` does. Registered sources: `noaa_coops`, `usgs_waterdata`,
 `ndbc`, `ncei_ghcnd`, `erddap_oisst`, `wdfw_creel`, `cmop_saturn`, `nwfsc_trawl`, `odfw_buoy10`, `wdfw_ocean_creel`,
 `odfw_lcr_summary`, `odfw_halibut`, `odfw_ocean_salmon`.
@@ -122,7 +122,7 @@ Index `obs_var_time (variable, timestamp_utc)`.
 | `status` | TEXT | NOT NULL | `running`, `succeeded`, `failed` |
 | `requests`, `observations` | INTEGER | default 0 | counts |
 | `error` | TEXT | yes | `ExceptionType: message` on failure |
-| `schema_version` | TEXT | NOT NULL | code's `SCHEMA_VERSION` when the run started (now `1.2`) |
+| `schema_version` | TEXT | NOT NULL | code's `SCHEMA_VERSION` when the run started (now `1.3`) |
 
 **`bathymetry_assets`** — catalog of bathymetry files (metadata only), written by
 `bathymetry-catalog` (`ingest/bathymetry_catalog.py`). PK `asset_id`; `INSERT OR REPLACE` on each
@@ -143,13 +143,16 @@ pages to `raw_files`.
 | `download_url` | TEXT | NOT NULL | survey ZIP or GeoTIFF |
 | `bytes` | INTEGER | yes | CUDEM: S3 object size; eHydro: NULL (not published) |
 | `horizontal_datum` | TEXT | yes | as stated by provider: eHydro `sourceprojection` from the index (CRS of the files in the ZIP; not changed by `fetch-asset`); CUDEM `NAD83` |
-| `vertical_datum` | TEXT | yes | as written by the provider. CUDEM: `NAVD88 height` (metres) from the VRT. eHydro: NULL until the survey ZIP is fetched with `fetch-asset`, then the text the survey's metadata XML states (e.g. `SD (Columbia River Datum: CRD)` for the two Nov 2026 CENWP surveys checked); stays NULL if the XML does not state one |
+| `vertical_datum` | TEXT | yes | as written by the provider. CUDEM: `NAVD88 height` (metres) from the VRT. eHydro: NULL until the survey's metadata XML is read (`fetch-asset` or `bathymetry-datum`), then the text the survey's metadata XML states (e.g. `SD (Columbia River Datum: CRD)` for the two Nov 2026 CENWP surveys checked); stays NULL if the XML does not state one |
 | `vertical_units` | TEXT | yes | eHydro only, read with the datum (e.g. `usSurveyFoot`); NULL otherwise. Added in schema 1.2 |
 | `outline_json` | TEXT | yes | eHydro Esri polygon rings `[[[lon,lat],…],…]` (generalised); NULL for tiles |
 | `source_record_json` | TEXT | yes | provider record verbatim (eHydro attributes; CUDEM S3 entry + VRT bounds) |
 | `raw_sha256` | TEXT | yes | raw page the row came from (CUDEM: index page) |
 | `retrieved_at_utc` | TEXT | NOT NULL | when that page was fetched |
-| `datum_metadata_json` | TEXT | yes | eHydro only, set by `fetch-asset` (schema 1.2): `rule`, `member` (ZIP member read), `selected_by` (`job_named_root_xml` / `sole_root_xml`), `member_bytes`, `member_sha256`, `zip_sha256`, `read_at_utc`, and `extracted` (below) or `error` (why no datum was read). Once set, catalog refreshes keep `vertical_datum`, `vertical_units` and this column |
+| `datum_metadata_json` | TEXT | yes | eHydro only, set by `fetch-asset` or `bathymetry-datum` (schema 1.2): `rule`, `member` (ZIP member read), `selected_by` (`job_named_root_xml` / `sole_root_xml`), `member_bytes`, `member_sha256`, `read_at_utc`, and `extracted` (below) or `error` (why no datum was read). `fetch-asset` adds `zip_sha256`; `bathymetry-datum` adds `read_via` = `http_range`, `url`, `zip_bytes`, `range_requests`, `range_bytes` instead (it never sees the whole ZIP). Once set, catalog refreshes keep this column and the five datum columns |
+| `datum_name` | TEXT | yes | eHydro only (schema 1.3): `MLLW`, `CRD`, `other` or `unknown` — the datum the abstract says the soundings are below. NULL = metadata XML not read. If the abstract names no datum the parser recognises, the survey's own `vertical_datum` value is classified instead and `datum_parsed_json.datum_name_source` says `elevationDatum` |
+| `datum_parse_status` | TEXT | yes | eHydro only (schema 1.3): `exact`, `stated_with_issues`, `no_offset_stated`, `offset_unparsed`, `unparsed`, `no_note` (see below). NULL = metadata XML not read |
+| `datum_parsed_json` | TEXT | yes | eHydro only (schema 1.3): the abstract's "Vertical Datum:" passage as fields (below). Stated values only; the passage itself stays verbatim in `datum_metadata_json.extracted.vertical_datum_note` |
 
 eHydro datum read (`bathymetry_catalog.parse_ehydro_metadata`, run by `fetch-asset` after the
 download is complete and size-checked). The XML read is the root-level ZIP member named
@@ -170,6 +173,104 @@ in both 2026 surveys (template text; use `survey_date`); `Z_depth`, `Z_use` and
 depths below CRD, positive down, even for the field named "Elev". No conversion to NAVD88 or
 MLLW is done: the offset varies by river mile and is only stated in the note.
 
+**Stated datum and NAVD 88 offsets** (`ingest/vertical_datum.py`, schema 1.3). These depths are
+survey soundings on the survey date; the surveys' own purpose line reads "Channel Depth Status,
+not intended for Navigation". Nothing here is navigation advice, and no depth is ever converted.
+
+`parse_vertical_datum_note` reads the passage with a fixed grammar: a sounding sentence
+("Soundings are shown in feet and indicate depths below *datum*."), then one offset sentence
+("*MLLW/CRD* is *N* feet *above/below* the North American Vertical Datum [of 1988] (NAVD 88
+Geoid 09) at Columbia River Mile *M*", optionally followed by ", *N* feet *above/below* at
+[Columbia] River Mile *M*" once or twice). `datum_parsed_json` holds:
+
+| key | meaning |
+|---|---|
+| `datum_name`, `datum_text`, `sounding_units_text` | class, and the provider's words ("Columbia River Datum", "feet") |
+| `offset_subject` | the datum the offset sentence is about (`MLLW` / `CRD` / `other`) |
+| `reference_text`, `geoid` | as written, e.g. `the North American Vertical Datum of 1988 (NAVD 88 Geoid 09)`, `Geoid 09` |
+| `offsets` | one entry per stated river mile: `value` (number, **no sign applied**), `value_text`, `unit` (the provider's word, `feet`; null if left out), `direction` (`above` / `below`, the provider's word), `river_mile`, `river_mile_text`, `text` (the fragment matched) |
+| `parse_status`, `issues`, `parser_version`, `sign_convention`, `datum_name_source` | see below |
+
+Sign convention, exactly as stated: `offset_subject` is `value` `unit` `direction` NAVD 88 at
+`river_mile`. "CRD is 1.49 feet above … at Columbia River Mile 44.6" is stored as value 1.49,
+unit feet, direction above, river mile 44.6.
+
+| `parse_status` | meaning |
+|---|---|
+| `exact` | the whole passage matched; every point has value, unit, direction and river mile; one direction; the offset sentence is about the sounding datum; `vertical_datum` names the same datum |
+| `stated_with_issues` | the whole passage matched and the points are stored as stated, but `issues` lists `unit_missing` ("CRD is 0.82 above …"), `direction_mixed` ("… 1.15 feet above … River Mile 28.9, 1.30 feet below at River Mile 32.2"), `offset_subject_differs_from_sounding_datum` ("depths below Mean Lower Low Water. CRD is 1.40 feet above …") and/or `attribute_datum_differs` |
+| `no_offset_stated` | sounding sentence only |
+| `offset_unparsed` | sounding sentence read; what follows is not covered by the grammar, so no number is extracted |
+| `unparsed` | a passage exists but does not start with the sounding sentence |
+| `no_note` | the abstract has no "Vertical Datum:" passage |
+
+What is never done: no interpolation between river miles, no value carried from one survey to
+another, no default, no correction of what looks like a provider slip (the "below" at river mile
+32.2 and the missing "feet" are kept and flagged, not fixed). The stated river miles are the
+provider's reference points. The text does not say the survey lies at or between them: every
+lower-estuary reach from the entrance to Upper Sands (`CL_00_*` to `CL_04_USN`) quotes river mile
+2.0. So a stated offset is a fact about that river mile, not a correction for each sounding.
+
+Wordings found in 202 abstracts read on 2026-12-21: for each survey-name prefix in the estuary
+box (`CL_05_TNG_`, `CL_05_TNGX`, `CP_05_TNG_` …) the newest and the earliest survey, for `CL_*`
+also the one nearest June 2018, plus the earliest `CENWP_DIS_*` survey per reach. Survey dates
+run from 1981-10-21 to 2026-11-24. Within the sample, every survey of a reach carries the same
+passage, old or new (48 reaches, one wording each):
+
+| wording (N = a number) | surveys | status |
+|---|---:|---|
+| depths below Mean Lower Low Water. MLLW is N feet below … (NAVD 88 Geoid 09) at Columbia River Mile N. | 101 | `exact` |
+| depths below Columbia River Datum. CRD is N feet above … at Columbia River Mile N, N feet above at River Mile N. | 36 | `exact` |
+| … CRD is N feet above … at Columbia River Mile N. | 20 | `exact` |
+| … CRD is N feet above … at Columbia River Mile N, N feet above at River Mile N, N feet above at River Mile N. | 20 | `exact` |
+| … CRD is N above … at Columbia River Mile N, N feet above at Columbia River Mile N. (Miller Sands, `*_06_MLN*`) | 10 | `stated_with_issues` (`unit_missing`) |
+| … CRD is N feet above … at Columbia River Mile N, N feet below at River Mile N.. (Brookfield-Welch Island, `*_08_BKW*`) | 10 | `stated_with_issues` (`direction_mixed`) |
+| two river miles, ending ".." (Elochoman Slough, `CM_13_ELO`) | 2 | `exact` |
+| three river miles, ending ".." (Skamokawa Creek, `CM_15_SKC`) | 2 | `exact` |
+| depths below Mean Lower Low Water. CRD is N feet above … (`CM_14_CC1_20170210_CS`) | 1 | `stated_with_issues` (`offset_subject_differs_from_sounding_datum`) |
+
+So 181 of the 202 are `exact`, 21 `stated_with_issues`, none unparsed. In this sample every reach
+whose stated river mile is 17.5 or less (through Tongue Point, `*_05_TNG`, and Cathlamet Bay,
+`CM_11_CBY`) says its soundings are below MLLW, and every reach whose stated river mile is 23.3
+or more (from Miller Sands, `*_06_MLN`) says Columbia River Datum, except `CM_14_CC1` (river mile
+36.6), whose passage says MLLW and then gives a CRD offset. No reach states a river mile between
+17.5 and 23.3. Two real abstracts from outside the
+box are kept as fixtures because the grammar must not read them: Coos Bay (`CB_07_CB7`,
+"MLLW is 1.07 feet below … at Coos Bay City, 1.11 feet at Coos Bay Corps Dock …" →
+`offset_unparsed`) and Grays Harbor, Seattle District (`GH_04_CHR`, "Vertical Datum: Mean Lower
+Low Water (MLLW) 1983-2001." → `unparsed`). A Willamette survey ("at Willamette River Mile 9.7")
+is also left `offset_unparsed`: the grammar accepts Columbia river miles only.
+
+Derived view `bathymetry_navd88_offsets_exact` (rebuilt by `ensure_table`; stores nothing): one
+row per stated river mile of each survey whose `datum_parse_status` is `exact` and whose unit is
+feet — `asset_id`, `channel_area`, `survey_date`, `datum_name`, `river_mile`, `offset_stated`,
+`offset_unit`, `direction`, `reference_text`, and `datum_height_above_navd88_ft` (the stated
+value, negative where the provider wrote "below"). It is the height of the sounding datum at that
+river mile as the provider states it. It is not a height at the survey's position, and turning a
+sounding into a NAVD 88 elevation still needs a decision this code does not make (which river
+mile applies to a sounding). `stated_with_issues` surveys are not in the view.
+
+Reading the datum without the ZIP: `python -m estuary_intelligence.ingest bathymetry-datum
+[--limit N] [--since YYYY-MM-DD] [--asset-id ID] [--redo] [--pause S] [--summary-only]` reads the
+metadata XML of catalogued surveys not yet read, newest first (default 25 per run; `--limit 0` =
+no bound), with one HEAD and one to four HTTP Range requests per survey (about 70 KB; the ZIPs
+are 2–100 MB). The XML is saved unchanged under `data/raw/bathymetry_catalog/usace_ehydro_metadata/`
+and the run is logged as `bathymetry_catalog:usace_ehydro_datum`. A server that does not honour
+Range is recorded as an error and the survey stays unread; it never falls back to a full
+download. The command ends by printing counts by `datum_name` and `datum_parse_status`
+(`not_read` = XML not asked for yet; `no_usable_xml` = the ZIP held no metadata XML that could be
+parsed, recorded with its `error`). A network or Range failure leaves the survey `not_read`.
+
+Live run of 2026-12-21 (20:43–20:50 UTC, from a workstation into a scratch store): the catalog
+listed 3,691 eHydro surveys in the estuary box; `bathymetry-datum --since 2026-01-01 --limit 0`
+selected the 236 surveys dated 2026-01-05 to 2026-11-24 and read 235 (1,161 requests, 16.8 MB in
+all). One, `CL_13_EUR_20260924_CS`, is listed in the index but its ZIP address answered HTTP 404
+and stays `not_read`. Of the 235: `datum_name` CRD 142, MLLW 93; `datum_parse_status` `exact`
+206 (CRD 113, MLLW 93), `stated_with_issues` 29 (`unit_missing` 15, `direction_mixed` 14), none
+unparsed. The view held 316 stated river-mile rows for the 206 exact surveys. The other 3,455
+surveys (1981–2025) were not read in that run and are `not_read`, which is not a statement about
+their datum; the 202-abstract sample above is the only evidence for those years.
+
 Point lookup: `bathymetry_catalog.assets_covering(store, lat, lon, kind=None, exact=True)` —
 bbox filter, then point-in-polygon on survey outlines; newest first. Download one file:
 `python -m estuary_intelligence.ingest fetch-asset <asset_id> [--dest DIR]` (streamed, SHA-256
@@ -178,8 +279,11 @@ disk; for eHydro ZIPs the datum is read as above and also written to `.meta.json
 
 ### 1.2b Schema version and derived views
 
-- `schema_info` (key, value) holds `schema_version` (now **1.2**; 1.1 → 1.2 adds
-  `bathymetry_assets.vertical_units` and `.datum_metadata_json`, via a guarded `ALTER TABLE`). Opening a store runs each
+- `schema_info` (key, value) holds `schema_version` (now **1.3**; 1.1 → 1.2 adds
+  `bathymetry_assets.vertical_units` and `.datum_metadata_json`, via a guarded `ALTER TABLE`;
+  1.2 → 1.3 adds `.datum_name`, `.datum_parse_status` and `.datum_parsed_json` the same way and
+  fills them for surveys whose XML was already read, from the text stored in
+  `datum_metadata_json`, without fetching anything or changing any other column). Opening a store runs each
   `MIGRATIONS` step from the stored version up to the code's version; a store made before
   versioning existed is treated as 1.0. A store whose version is newer than the code is refused,
   so older code never writes to it. Bump `SCHEMA_VERSION` with a `MIGRATIONS` entry whenever a

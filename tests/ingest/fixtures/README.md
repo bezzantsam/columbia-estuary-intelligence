@@ -34,6 +34,29 @@ endings kept) and `CL_12_WST_20261124_CS_tin/metadata.xml` (ArcGIS TIN history, 
 `3dc6bcd3…84f905`). Tests wrap them in a ZIP built in the test; the XML bytes are real, the ZIP
 container is not the provider's.
 
+**eHydro survey metadata for the vertical-datum parser.** The ten `ehydro_*_metadata_20261221.*`
+files are each survey's FGDC record (`<surveyjobidpk>.XML` at the ZIP root), unchanged. They were
+read on a GitHub runner on 2026-12-21 20:39 UTC by the `ehydro_datum` job of
+`scripts/ci_capture.py` (workflow run 50893949979, branch `claude/capture-crd-20261221`, files
+under `captures/2026-12-21/`, commit `f9085e8`). The job takes each ZIP address from the eHydro
+index and asks for only the ZIP directory and that one member by HTTP Range, so the ZIP itself
+was never downloaded and has no recorded hash; `zipfile` checked each member's CRC-32. Each
+fixture's SHA-256 equals the capture manifest's. Two more surveys in that capture
+(`CL_05_TNG_20261105_CS`, `CM_08_HMB_20140527`) are not fixtures.
+
+| fixture | bytes | sha256 | ZIP (under `https://ehydroprod.blob.core.usgovcloudapi.net/ehydro-surveys/`) | ZIP bytes | read (UTC) |
+|---|---:|---|---|---:|---|
+| `ehydro_CB_07_CB7_20261124_CS_metadata_20261221.XML` | 27,527 | `4344d337bb9738db5a63d72f19588fe2dff211c90a9b7d87b1be2c819d95250d` | `CENWP/CENWP_DIS_CB_07_CB7_20261124_CS.ZIP` | 8,834,974 | 2026-12-21T20:39:28Z |
+| `ehydro_CL_00_MCR_20261031_CS_metadata_20261221.XML` | 29,272 | `59d90d44057716a1a272a4bf0d9ca4bf73c0e12f6f5bb99df93208d1fc49f2e7` | `CENWP/CENWP_DIS_CL_00_MCR_20261031_CS.ZIP` | 51,418,788 | 2026-12-21T20:39:31Z |
+| `ehydro_CL_06_MLN_20261116_CS_metadata_20261221.XML` | 27,486 | `0b26646abf50f3ce2655c1a012722bf51afdd10a2a145921772f195e7d1aa37e` | `CENWP/CENWP_DIS_CL_06_MLN_20261116_CS.ZIP` | 13,299,425 | 2026-12-21T20:39:35Z |
+| `ehydro_CL_07_PIL_20261110_CS_metadata_20261221.XML` | 27,475 | `beba0e5d7b4230e00c07a665473bd4934ccca643c6aac92943679aa269a47bd9` | `CENWP/CENWP_DIS_CL_07_PIL_20261110_CS.ZIP` | 12,232,704 | 2026-12-21T20:39:38Z |
+| `ehydro_CL_08_BKW_20261109_CS_metadata_20261221.XML` | 27,538 | `4ed004ce16430f0c4ea3425009df7837de6cf8bfb06f013c5bf914f50a8694f1` | `CENWP/CENWP_DIS_CL_08_BKW_20261109_CS.ZIP` | 14,440,925 | 2026-12-21T20:39:40Z |
+| `ehydro_CL_09_SKM_20261118_CS_metadata_20261221.XML` | 27,560 | `0d1c094822da3d15708cdbabdafd4d2de751116b845bf3577725c8c12652a52f` | `CENWP/CENWP_DIS_CL_09_SKM_20261118_CS.ZIP` | 14,359,811 | 2026-12-21T20:39:42Z |
+| `ehydro_CM_13_ELO_20201229_CS_metadata_20261221.XML` | 28,899 | `22e546fdd79f75c8a9a23ad0a91cf38a6972ce1e78dd70aa5e6af1cb0c41428f` | `CENWP/CM_13_ELO_20201229_CS.ZIP` | 2,922,204 | 2026-12-21T20:39:46Z |
+| `ehydro_CM_14_CC1_20170210_CS_metadata_20261221.xml` | 28,782 | `80f132596c373bb92b673ef87b589ef1c15cad126b68fb5000c6ef352fddcef2` | `CENWP/CM_14_CC1_20170210_CS.ZIP` | 5,862,683 | 2026-12-21T20:39:48Z |
+| `ehydro_CM_15_SKC_20261110_BD_AA1_metadata_20261221.XML` | 29,487 | `327528f4d649b57293ab958197f70979334758a75c490c4df2482a48c54c3101` | `CENWP/CENWP_DIS_CM_15_SKC_20261110_BD_AA1.ZIP` | 1,851,897 | 2026-12-21T20:39:51Z |
+| `ehydro_GH_04_CHR_20261124_BD_E_5_2_1030_metadata_20261221.XML` | 29,629 | `4d95c1c7ff3838f76be1b19f89c6625b2f3b7c90333838b48c9a206aad87e9dc` | `CENWS/CENWS_DIS_GH_04_CHR_20261124_BD_E_5_2_1030.ZIP` | 99,275,321 | 2026-12-21T20:39:53Z |
+
 **Estuary salinity / dissolved-oxygen survey (2026-12-21).** Captured on a GitHub runner by the
 `estuary_salinity` job of `scripts/ci_capture.py` (branch `claude/capture-salinity-20261221`, commit
 `29d2b91`, `captures/2026-12-21/manifest.json`). Every file below is the **whole response, byte for
@@ -75,6 +98,16 @@ The synthetic files used by the satellite-side tests live in `tests/fixtures/` a
 | `cudem_ninth_mosaic_excerpt_20261220.vrt` | 2,947 | 2026-12-20 095b056 |
 | `ehydro_CL_12_WST_20261124_CS_metadata_20261220.XML` | 27,522 | 2026-12-20 9526bde |
 | `ehydro_CL_12_WST_20261124_CS_tin_metadata_20261220.xml` | 1,396 | 2026-12-20 9526bde |
+| `ehydro_CB_07_CB7_20261124_CS_metadata_20261221.XML` | 27,527 | 2026-12-21 (CRD/NAVD88 branch) |
+| `ehydro_CL_00_MCR_20261031_CS_metadata_20261221.XML` | 29,272 | 2026-12-21 (CRD/NAVD88 branch) |
+| `ehydro_CL_06_MLN_20261116_CS_metadata_20261221.XML` | 27,486 | 2026-12-21 (CRD/NAVD88 branch) |
+| `ehydro_CL_07_PIL_20261110_CS_metadata_20261221.XML` | 27,475 | 2026-12-21 (CRD/NAVD88 branch) |
+| `ehydro_CL_08_BKW_20261109_CS_metadata_20261221.XML` | 27,538 | 2026-12-21 (CRD/NAVD88 branch) |
+| `ehydro_CL_09_SKM_20261118_CS_metadata_20261221.XML` | 27,560 | 2026-12-21 (CRD/NAVD88 branch) |
+| `ehydro_CM_13_ELO_20201229_CS_metadata_20261221.XML` | 28,899 | 2026-12-21 (CRD/NAVD88 branch) |
+| `ehydro_CM_14_CC1_20170210_CS_metadata_20261221.xml` | 28,782 | 2026-12-21 (CRD/NAVD88 branch) |
+| `ehydro_CM_15_SKC_20261110_BD_AA1_metadata_20261221.XML` | 29,487 | 2026-12-21 (CRD/NAVD88 branch) |
+| `ehydro_GH_04_CHR_20261124_BD_E_5_2_1030_metadata_20261221.XML` | 29,629 | 2026-12-21 (CRD/NAVD88 branch) |
 | `ehydro_surveyjob_lastpage_20261220.json` | 7,810 | 2026-12-20 095b056 |
 | `ehydro_surveyjob_page1_20261220.json` | 8,354 | 2026-12-20 095b056 |
 | `erddap_oisst_20261101.csv` | 355 | 2026-12-19 9545f18 |

@@ -7,6 +7,7 @@
     python -m estuary_intelligence.ingest export --source ndbc --output outputs/ndbc.csv
     python -m estuary_intelligence.ingest bathymetry-catalog
     python -m estuary_intelligence.ingest fetch-asset usace_ehydro:CL_07_PIL_20240917_CS
+    python -m estuary_intelligence.ingest bathymetry-datum --limit 25
 
 Raw responses go to ``data/raw`` and the standardized store to
 ``data/processed/cei.sqlite`` (both git-ignored). Re-running any command is
@@ -55,6 +56,15 @@ def main(argv: list[str] | None = None) -> int:
     f = sub.add_parser("fetch-asset", help="download one catalogued bathymetry file (streamed, sha256)")
     f.add_argument("asset_id")
     f.add_argument("--dest", type=Path, default=None, help="default: <data-dir>/raw/bathymetry")
+    d = sub.add_parser("bathymetry-datum",
+                       help="read the stated vertical datum of catalogued eHydro surveys (metadata XML only, "
+                            "by HTTP Range; no ZIP download) and print counts")
+    d.add_argument("--limit", type=int, default=25, help="surveys to read this run, newest first (0 = no bound)")
+    d.add_argument("--since", default=None, help="only surveys dated on or after YYYY-MM-DD")
+    d.add_argument("--asset-id", action="append", default=None, help="read this survey (repeatable)")
+    d.add_argument("--redo", action="store_true", help="re-read surveys already read")
+    d.add_argument("--pause", type=float, default=1.0, help="seconds between surveys")
+    d.add_argument("--summary-only", action="store_true", help="print stored counts without fetching")
     args = p.parse_args(argv)
 
     if args.command == "sources":
@@ -69,7 +79,7 @@ def main(argv: list[str] | None = None) -> int:
     try:
         if args.command == "export":
             return _export(store, args.source, args.output)
-        if args.command in ("bathymetry-catalog", "fetch-asset"):
+        if args.command in ("bathymetry-catalog", "fetch-asset", "bathymetry-datum"):
             return _bathymetry(store, args)
         failures = 0
         for sid in _ids(args.source):
@@ -136,6 +146,14 @@ def _bathymetry(store: Store, args) -> int:
             (args.asset_id,)).fetchone()
         print(json.dumps({"path": str(path), "sha256": sha, "bytes": n,
                           "vertical_datum": vdatum, "vertical_units": vunits}))
+        return 0
+    if args.command == "bathymetry-datum":
+        if not args.summary_only:
+            run = bc.refresh_ehydro_datums(
+                store, limit=args.limit or None, since=args.since, asset_ids=args.asset_id, redo=args.redo,
+                pause=args.pause, xml_dir=args.data_dir / "raw" / bc.SOURCE_ID / "usace_ehydro_metadata")
+            print(json.dumps({"run": run}))
+        print(json.dumps({"summary": bc.datum_summary(store)}))
         return 0
     failures = 0
     for provider, refresh in (("usace_ehydro", lambda f: bc.refresh_ehydro(store, f, args.bbox or bc.ESTUARY_BBOX)),
