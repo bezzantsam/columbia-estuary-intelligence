@@ -107,7 +107,9 @@ def check_account(api_key: str, *, session=None) -> dict:
         }
         if entry["active_to"]:
             try:
-                entry["expired"] = datetime.fromisoformat(entry["active_to"].replace("Z", "+00:00")) <= now
+                ends = datetime.fromisoformat(entry["active_to"].replace("Z", "+00:00"))
+                # A date or naive time from the provider is read as UTC rather than left unknown.
+                entry["expired"] = (ends if ends.tzinfo else ends.replace(tzinfo=timezone.utc)) <= now
             except (ValueError, TypeError):
                 pass
         result["subscriptions"].append(entry)

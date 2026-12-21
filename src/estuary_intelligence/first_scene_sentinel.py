@@ -13,6 +13,9 @@ features are uncalibrated reflectance proxies, not turbidity.
 from __future__ import annotations
 
 import csv
+import os
+import shutil
+import tempfile
 from datetime import date, datetime, timedelta, timezone
 import json
 from pathlib import Path
@@ -39,6 +42,7 @@ SCL_CLASSES = {
     5: "not_vegetated", 6: "water", 7: "unclassified", 8: "cloud_medium_probability",
     9: "cloud_high_probability", 10: "thin_cirrus", 11: "snow_or_ice",
 }
+MIN_TILE_COVERAGE_OF_AOI = 0.99
 MASK_LEGEND = ("outside AOI", "excluded by quality mask", "clear, not NDWI water", "clear NDWI water")
 
 
@@ -73,10 +77,12 @@ def tide_change(rows: list[dict], acquired_utc: str) -> dict:
 
 def collect_tide_context(acquired_utc: str, *, session=None) -> dict:
     target = datetime.fromisoformat(acquired_utc)
-    start, context = (target - timedelta(hours=TIDE_LOOKBACK_HOURS, minutes=TIDE_MATCH_MINUTES)).date(), {}
+    start = (target - timedelta(hours=TIDE_LOOKBACK_HOURS, minutes=TIDE_MATCH_MINUTES)).date()
+    end = (target + timedelta(minutes=TIDE_MATCH_MINUTES)).date()
+    context = {}
     for name, station in TIDE_STATIONS:
         try:
-            rows = fetch_noaa(start, target.date(), product="water_level", station=station, session=session)
+            rows = fetch_noaa(start, end, product="water_level", station=station, session=session)
         except requests.RequestException:
             raise
         except (ValueError, KeyError) as exc:
@@ -90,8 +96,10 @@ def mask_summary(masks: dict, ndwi_water: np.ndarray) -> dict:
     inside, scl, valid = masks["inside"], masks["scl"], masks["valid"]
     total = int(inside.sum())
     counts = {name: int(((scl == code) & inside).sum()) for code, name in SCL_CLASSES.items()}
+    counts["unknown_class"] = int((inside & ~np.isin(scl, list(SCL_CLASSES))).sum())
     clear_class = inside & np.isin(scl, sentinel.CLEAR_SCL)
     return {
+        "aoi_pixels_full": int(masks.get("aoi_pixels_full", total)),
         "source": "Sentinel-2 L2A Scene Classification Layer (20 m, nearest neighbour on the 10 m grid)",
         "kept_classes": [SCL_CLASSES[c] for c in sentinel.CLEAR_SCL],
         "pixels_in_aoi": total,
@@ -171,7 +179,28 @@ def run_sentinel_scene(*, aoi: dict, start: date, end: date, max_cloud: float, l
         raise FirstSceneError("Station request failed for the tide context; check the network.") from None
 
     row, ndwi, ndwi_water, masks = sentinel.process_item_with_masks(item, aoi)
-    scene_out.mkdir(parents=True, exist_ok=True)
+    masks = {**masks, "aoi_pixels_full": row.get("aoi_pixels_full", row["pixel_count_in_aoi"])}
+    if scene_out.exists():
+        raise FirstSceneError(f"An output folder already exists at {scene_out}; it was not overwritten.")
+    scene_out.parent.mkdir(parents=True, exist_ok=True)
+    # Everything is written to a private folder first and moved into place only when complete,
+    # so a crash or a second run never leaves a mixed or half-written bundle.
+    staging = Path(tempfile.mkdtemp(prefix=f".{item['id']}.", dir=scene_out.parent))
+    try:
+        record = _write_bundle(staging, item, items, aoi, start, end, max_cloud, limit, scene_id, acquired_utc,
+                               stations, tide, row, ndwi, ndwi_water, masks,
+                               min_clear_water_fraction, min_water_pixels)
+        os.rename(staging, scene_out)
+    except BaseException:
+        shutil.rmtree(staging, ignore_errors=True)
+        raise
+    return record, record_path
+
+
+def _write_bundle(scene_out, item, items, aoi, start, end, max_cloud, limit, scene_id, acquired_utc,
+                  stations, tide, row, ndwi, ndwi_water, masks, min_clear_water_fraction, min_water_pixels):
+    from .first_scene import assess_usability
+
     with (scene_out / "scene_features.csv").open("w", newline="", encoding="utf-8") as f:
         writer = csv.DictWriter(f, fieldnames=list(row))
         writer.writeheader()
@@ -180,7 +209,8 @@ def run_sentinel_scene(*, aoi: dict, start: date, end: date, max_cloud: float, l
     save_mask_image(masks, ndwi_water, item, scene_out / "quality_mask.png")
 
     features = {
-        "water_pixel_count": row["ndwi_water_pixel_count"], "pixel_count": row["pixel_count_in_aoi"],
+        # Fractions are over the whole AOI, including any part the tile does not cover.
+        "water_pixel_count": row["ndwi_water_pixel_count"], "pixel_count": masks["aoi_pixels_full"],
         "median_red_reflectance_water": row["median_red_reflectance_ndwi_water"],
         "median_green_reflectance_water": row["median_green_reflectance_ndwi_water"],
     }
@@ -209,8 +239,7 @@ def run_sentinel_scene(*, aoi: dict, start: date, end: date, max_cloud: float, l
         "tide_context": tide,
         "quality_mask": mask_summary(masks, ndwi_water),
         "features": row,
-        "usability": assess_usability(features, stations, min_clear_water_fraction=min_clear_water_fraction,
-                                      min_water_pixels=min_water_pixels),
+        "usability": _usability(features, stations, row, min_clear_water_fraction, min_water_pixels),
         "outputs": ["scene_features.csv", "scene_preview.png", "quality_mask.png"],
         "attribution": f"Contains modified Copernicus Sentinel data {acquired_utc[:4]}. "
                        "Station data: NOAA CO-OPS and USGS.",
@@ -219,9 +248,22 @@ def run_sentinel_scene(*, aoi: dict, start: date, end: date, max_cloud: float, l
                              "fixed instruments, not measurements at the pixels; Port Westward is about 56 km "
                              "upstream of the AOI.",
     }
-    with record_path.open("x", encoding="utf-8") as f:
+    with (scene_out / "first_scene_record.json").open("x", encoding="utf-8") as f:
         f.write(json.dumps(record, indent=2, allow_nan=False) + "\n")
-    return record, record_path
+    return record
+
+
+def _usability(features, stations, row, min_clear_water_fraction, min_water_pixels):
+    from .first_scene import assess_usability
+
+    result = assess_usability(features, stations, min_clear_water_fraction=min_clear_water_fraction,
+                              min_water_pixels=min_water_pixels)
+    coverage = row.get("tile_coverage_of_aoi", 1.0)
+    result["tile_coverage_of_aoi"] = coverage
+    result["checks"]["tile_covers_aoi"] = coverage >= MIN_TILE_COVERAGE_OF_AOI
+    result["failed_checks"] = [name for name, ok in result["checks"].items() if not ok]
+    result["usable_by_automated_criteria"] = all(result["checks"].values())
+    return result
 
 
 def survey_candidates(aoi: dict, start: date, end: date, max_cloud: float, *, limit: int = 300, session=None) -> list[dict]:
@@ -239,7 +281,13 @@ def survey_candidates(aoi: dict, start: date, end: date, max_cloud: float, *, li
             chosen = sentinel.select_scene([item], aoi)
         except ValueError:
             continue
-        by_day.setdefault(chosen["properties"]["datetime"][:10], chosen)
+        day = chosen["properties"]["datetime"][:10]
+        cloud = chosen["properties"].get("eo:cloud_cover")
+        cloud = cloud if isinstance(cloud, (int, float)) else 100.0
+        held = by_day.get(day)
+        held_cloud = held["properties"].get("eo:cloud_cover") if held else None
+        if held is None or cloud < (held_cloud if isinstance(held_cloud, (int, float)) else 100.0):
+            by_day[day] = chosen
     rows = []
     for day in sorted(by_day):
         item = by_day[day]
@@ -251,7 +299,9 @@ def survey_candidates(aoi: dict, start: date, end: date, max_cloud: float, *, li
             tide = collect_tide_context(acquired, session=session)
             for name, _ in TIDE_STATIONS:
                 row[f"{name}_change_3h_m"] = tide[name].get("change_m")
-            flow = match_station(fetch_usgs(target.date(), target.date(), parameter="72137", session=session), acquired, 60)
+            hour = timedelta(minutes=60)
+            flow = match_station(fetch_usgs((target - hour).date(), (target + hour).date(), parameter="72137",
+                                            session=session), acquired, 60)
             row["port_westward_tidally_filtered_discharge_ft3_s"] = (flow["observation"] or {}).get("value")
         except (requests.RequestException, ValueError, KeyError) as exc:
             row["station_error"] = type(exc).__name__
@@ -269,6 +319,8 @@ def main(argv: list[str] | None = None) -> None:
     parser.add_argument("--max-cloud", type=float, default=0.1, help="Catalog cloud cover limit as a fraction")
     parser.add_argument("--output", required=True, help="CSV path")
     args = parser.parse_args(argv)
+    if Path(args.output).exists():
+        parser.exit(1, f"Refusing to overwrite {args.output}; choose a new --output path.\n")
     rows = survey_candidates(sentinel.load_aoi(args.aoi), args.start, args.end, args.max_cloud)
     fields = sorted({key for row in rows for key in row}, key=lambda k: (k != "scene_id", k != "acquired_utc", k))
     Path(args.output).parent.mkdir(parents=True, exist_ok=True)

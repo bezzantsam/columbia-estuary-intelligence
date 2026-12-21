@@ -31,6 +31,7 @@ def synthetic_layers():
     water = valid & (scl == 6)
     ndwi = np.where(water, 0.4, np.nan).astype("float32")
     row = {"scene_id": "SYNTHETIC_S2_A", "pixel_count_in_aoi": int(inside.sum()), "ndwi_water_pixel_count": int(water.sum()),
+           "aoi_pixels_full": int(inside.sum()), "tile_coverage_of_aoi": 1.0,
            "median_red_reflectance_ndwi_water": 0.02, "median_green_reflectance_ndwi_water": 0.03}
     return row, ndwi, water, {"scl": scl, "inside": inside, "valid": valid}
 
@@ -74,6 +75,10 @@ def test_existing_record_is_not_overwritten_and_unknown_scene_is_refused(tmp_pat
     run(tmp_path, scene_id="SYNTHETIC_S2_A")
     with pytest.raises(first_scene.FirstSceneError, match="not overwritten"):
         run(tmp_path, scene_id="SYNTHETIC_S2_A")
+    # A folder left by anything else is not written into either.
+    (tmp_path / "SYNTHETIC_S2_B").mkdir()
+    with pytest.raises(first_scene.FirstSceneError, match="not overwritten"):
+        run(tmp_path, scene_id="SYNTHETIC_S2_B")
     with pytest.raises(first_scene.FirstSceneError, match="not in the search results"):
         run(tmp_path, scene_id="SYNTHETIC_S2_MISSING")
 
@@ -95,3 +100,36 @@ def test_command_routes_to_sentinel_and_rejects_dry_run(tmp_path, offline, capsy
     assert "Sentinel-2, open data" in out and "not turbidity" in out
     with pytest.raises(SystemExit):
         first_scene.main(["--provider", "sentinel", "--start", "2025-08-22", "--end", "2025-08-23", "--dry-run"])
+
+
+def test_partial_tile_cannot_inflate_the_clear_water_fraction(tmp_path, offline, monkeypatch):
+    row, ndwi, water, masks = synthetic_layers()
+    row = {**row, "aoi_pixels_full": row["pixel_count_in_aoi"] * 5, "tile_coverage_of_aoi": 0.2}
+    monkeypatch.setattr(sentinel, "process_item_with_masks", lambda *a, **k: (row, ndwi, water, masks))
+    record, _ = run(tmp_path, scene_id="SYNTHETIC_S2_A")
+    usability = record["usability"]
+    assert usability["clear_water_fraction"] == pytest.approx(10 / 80)
+    assert "tile_covers_aoi" in usability["failed_checks"] and usability["usable_by_automated_criteria"] is False
+    assert record["quality_mask"]["aoi_pixels_full"] == 80
+
+
+def test_failed_write_leaves_no_folder(tmp_path, offline, monkeypatch):
+    monkeypatch.setattr(fss, "save_mask_image", lambda *a, **k: (_ for _ in ()).throw(OSError("disk full")))
+    with pytest.raises(OSError):
+        run(tmp_path, scene_id="SYNTHETIC_S2_A")
+    assert list(tmp_path.iterdir()) == []
+
+
+def test_tide_window_spans_utc_midnight(monkeypatch):
+    calls = []
+    monkeypatch.setattr(fss, "fetch_noaa", lambda start, end, **k: calls.append((start, end)) or [])
+    fss.collect_tide_context("2025-08-22T23:55:00+00:00")
+    assert calls[0] == (date(2025, 8, 22), date(2025, 8, 23))
+
+
+def test_unknown_scene_classes_are_counted():
+    row, ndwi, water, masks = synthetic_layers()
+    masks["scl"][2, 2] = 255
+    summary = fss.mask_summary(masks, water)
+    assert summary["scl_class_pixel_counts_in_aoi"]["unknown_class"] == 1
+    assert sum(summary["scl_class_pixel_counts_in_aoi"].values()) == summary["pixels_in_aoi"]

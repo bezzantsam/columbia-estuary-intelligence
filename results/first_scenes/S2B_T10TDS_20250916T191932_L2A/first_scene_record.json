@@ -1,6 +1,6 @@
 {
   "schema_version": "1.1",
-  "created_at_utc": "2026-12-21T17:08:19.236466+00:00",
+  "created_at_utc": "2026-12-21T20:40:41.494538+00:00",
   "mode": "live",
   "provider": "sentinel-2-l2a",
   "data_origin": "Sentinel-2 L2A scene from the public Earth Search STAC catalog (AOI window of public cloud-optimized GeoTIFFs); NOAA CO-OPS and USGS station observations.",
@@ -214,6 +214,7 @@
     }
   },
   "quality_mask": {
+    "aoi_pixels_full": 3785537,
     "source": "Sentinel-2 L2A Scene Classification Layer (20 m, nearest neighbour on the 10 m grid)",
     "kept_classes": [
       "vegetation",
@@ -233,7 +234,8 @@
       "cloud_medium_probability": 2486,
       "cloud_high_probability": 4,
       "thin_cirrus": 0,
-      "snow_or_ice": 12236
+      "snow_or_ice": 12236,
+      "unknown_class": 0
     },
     "clear_valid_pixels": 3769011,
     "excluded_pixels": 16526,
@@ -249,6 +251,8 @@
     "tile": "MGRS-10TDS",
     "catalog_cloud_cover_percent": 0.004924,
     "pixel_count_in_aoi": 3785537,
+    "aoi_pixels_full": 3785537,
+    "tile_coverage_of_aoi": 1.0,
     "clear_valid_pixel_fraction": 0.9956344370692982,
     "scl_water_pixel_count": 2762133,
     "ndwi_water_pixel_count": 2741459,
@@ -271,11 +275,13 @@
       "red_and_green_medians_present": true,
       "water_level_matched": true,
       "wind_matched": true,
-      "discharge_matched": true
+      "discharge_matched": true,
+      "tile_covers_aoi": true
     },
     "failed_checks": [],
     "usable_by_automated_criteria": true,
-    "manual_review": "pending: inspect the preview for cloud, haze, glint and footprint before using this scene"
+    "manual_review": "pending: inspect the preview for cloud, haze, glint and footprint before using this scene",
+    "tile_coverage_of_aoi": 1.0
   },
   "outputs": [
     "scene_features.csv",

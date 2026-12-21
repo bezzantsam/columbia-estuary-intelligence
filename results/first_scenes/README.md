@@ -10,7 +10,7 @@ Processed on 2026-12-21 with `python -m estuary_intelligence.first_scene --provi
 
 ## Scenes
 
-AOI: `config/aoi.geojson`, 3,785,537 pixels of 10 m. Reflectance is surface reflectance (unitless). Water level is metres above MLLW at Astoria (9439040). Discharge is ft³/s at Port Westward (USGS-14246900), about 56 km upstream of the AOI.
+AOI: `config/aoi.geojson`, 3,785,537 pixels of 10 m. Tile 10TDS covers the whole AOI on all five dates (`tile_coverage_of_aoi` = 1.0). Reflectance is surface reflectance (unitless). Water level is metres above MLLW at Astoria (9439040). Discharge is ft³/s at Port Westward (USGS-14246900), about 56 km upstream of the AOI.
 
 | Acquired (UTC) | Scene | Excluded by scene classification | Excluded by reflectance range | Clear NDWI water pixels | Median red | Median green | Median NDWI | Median red/green |
 |---|---|---:|---:|---:|---:|---:|---:|---:|
@@ -32,7 +32,7 @@ Station values are the nearest non-null observation to the overpass (water level
 
 ## Review of each scene
 
-Reviewed by Claude (the project's AI engineer) on 2026-12-21 from the preview and mask images. The owner has not reviewed them; each record's `manual_review` field still says pending.
+Reviewed by Claude (the project's AI engineer) on 2026-12-21 from the preview and mask images. The code that made these records was also reviewed independently with the Gemini CLI; the defects it found were fixed and the scenes regenerated, with every feature and station value unchanged. The owner has not reviewed them; each record's `manual_review` field still says pending.
 
 - **2025-04-14** (`S2C_T10TDS_20250414T191846_L2A`, sentinel-2c): Water clear of cloud. Astoria reported no wind for the whole day (0 non-null of the returned rows), so the automated wind check fails; the gap is kept, not filled.
 - **2025-08-22** (`S2C_T10TDS_20250822T191956_L2A`, sentinel-2c): Water clear of cloud. Same scene as the 2025-12-07 Sentinel pilot; pixel counts and medians match that run exactly.
