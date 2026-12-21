@@ -12,9 +12,11 @@ come from the WDFW 2020 Washington State Sport Catch Report
 `https://wdfw.wa.gov/publications/02326`, captured 2026-12-20 17:14 UTC on a GitHub runner, PDF
 sha256 `a49b17175cc6f9c4d349a5c5f424c61c39762df4b928429ddf698ae1da6ba2fd`): the `_pypdf_words_` JSON
 is the positioned words `pdf_words.page_words` (pypdf 7.4.2) extracted from report pages 26, 38, 56
-and 62, and the `_pages_26_38_56_62_` PDF is those four pages copied out of the 9.2 MB original
-with pypdf's `PdfWriter` (content streams unchanged). `wdfw_publication_02326_excerpt_20261220.html`
-is the captured publication page cut to its head, title, heading and download link. Nothing here is
+and 62, and the page-excerpt PDF is those pages copied out of the 9.2 MB original
+with pypdf's `PdfWriter` (content streams unchanged; since 2026-12-21 it also holds page 24). `wdfw_publication_02326_excerpt_20261220.html`
+is the captured publication page cut to its head, title, heading and download link. The
+`wdfw_crc_*_20261221*` files and the 2018/2019/2021 page excerpts were derived the same way from a
+second capture on 2026-12-21 (table below). Nothing here is
 simulated, and no file may be edited to change a value: a parser change that needs a different
 response needs a newly captured one.
 
@@ -80,11 +82,30 @@ The synthetic files used by the satellite-side tests live in `tests/fixtures/` a
 | `wdfw_publication_02326_excerpt_20261220.html` | 1,771 | 2026-12-20 (this branch) |
 | `usgs_continuous_14246900_00060_page1.json` | 2,787 | 2026-12-19 9545f18 |
 | `usgs_daily_14105700_00060.json` | 2,284 | 2026-12-19 9545f18 |
-| `wdfw_crc_2020_pages_26_38_56_62_20261220.pdf` | 219,718 | 2026-12-20 (this branch) |
 | `wdfw_crc_2020_pages_pypdf_words_20261220.json` | 26,819 | 2026-12-20 (this branch) |
 | `wdfw_buoy10_excerpt_20261219.html` | 8,693 | 2026-12-19 64cf605 |
 | `wdfw_ocean_archives_excerpt_20261220.html` | 20,611 | 2026-12-20 ef53356 |
 | `wdfw_ocean_current_excerpt_20261220.html` | 6,595 | 2026-12-20 ef53356 |
+
+**WDFW Sport Catch Report, reports 2018–2021** (`wdfw_crc` tests). Captured on a GitHub runner by the
+"Capture provider files" workflow, run 50854315706 on branch `claude/capture-wdfw-crc-20261221`
+(`captures/2026-12-21/manifest.json` there records URL, final URL, status, SHA-256, bytes and
+retrieval time; the full PDFs stay on that branch and are not in this one). For each report the
+`_pages_<n>_…pdf` file is the listed PDF pages copied out with pypdf's `PdfWriter` (content streams
+unchanged), the `_pypdf_words_` JSON is what `pdf_words.page_words` (pypdf 7.4.2) extracts from those
+pages (its header repeats the source URL, SHA-256 and capture time), and the `_excerpt_` HTML is the
+captured publication page cut to its first four lines, its `<title>` line and the lines from the
+`<h1>` block to the download link. No value was typed or changed. The 2020 PDF captured on 2026-12-21
+has the same SHA-256 as the 2026-12-20 capture; `wdfw_crc_2020_pages_24_26_38_56_62_20261221.pdf`
+replaces the earlier four-page excerpt (it adds page 24, Table 4), and
+`wdfw_crc_2020_pages_pypdf_words_20261220.json` is unchanged.
+
+| report | fixture files (bytes) | PDF pages | source PDF, sha256, retrieved (UTC) | publication page, sha256, retrieved (UTC) |
+|---|---|---|---|---|
+| 2018 | `wdfw_crc_2018_pages_26_38_56_62_63_20261221.pdf` (217,432), `wdfw_crc_2018_pages_pypdf_words_20261221.json` (38,325), `wdfw_publication_02158_excerpt_20261221.html` (1,771) | 26, 38, 56, 62, 63 of 81 | https://wdfw.wa.gov/sites/default/files/publications/02158/wdfw02158.pdf (15,017,710 bytes), `b0a52ba516615d713358e53a1938078f5d19a9095b58baabc02a671963b77a67`, 2026-12-21T17:09:17Z | https://wdfw.wa.gov/publications/02158, `c71299cd900b4235002ac1b52231bd2a7d05e1d837764fae8228072ea521a9f6`, 2026-12-21T17:09:14Z |
+| 2019 | `wdfw_crc_2019_pages_26_39_56_62_20261221.pdf` (180,353), `wdfw_crc_2019_pages_pypdf_words_20261221.json` (31,984), `wdfw_publication_02257_excerpt_20261221.html` (1,772) | 26, 39, 56, 62 of 79 | https://wdfw.wa.gov/sites/default/files/publications/02257/wdfw02257.pdf (8,106,293 bytes), `6ceda9d5dbd978ac94d9210073e3cd9266365c756b865fe05c6d2f4efee29aab`, 2026-12-21T17:09:11Z | https://wdfw.wa.gov/publications/02257, `c73664a1d49fea1f8cdd84432b5a77c4b137980801da432f342394a518dd9f11`, 2026-12-21T17:09:08Z |
+| 2020 | `wdfw_crc_2020_pages_24_26_38_56_62_20261221.pdf` (246,714), `wdfw_crc_2020_table4_page_24_pypdf_words_20261221.json` (36,343; page 24 only) | 24, 26, 38, 56, 62 of 79 | https://wdfw.wa.gov/sites/default/files/publications/02326/wdfw02326.pdf (9,167,557 bytes), `a49b17175cc6f9c4d349a5c5f424c61c39762df4b928429ddf698ae1da6ba2fd`, 2026-12-21T17:09:05Z | https://wdfw.wa.gov/publications/02326, `8597e4bcefa01140f58385b0d765fb52b0b6e97e3ba6422bac3c61cd40d30874`, 2026-12-21T17:09:02Z (excerpt fixture is the 2026-12-20 one) |
+| 2021 | `wdfw_crc_2021_pages_26_37_56_61_20261221.pdf` (171,113), `wdfw_crc_2021_pages_pypdf_words_20261221.json` (31,485), `wdfw_publication_02469_excerpt_20261221.html` (1,771) | 26, 37, 56, 61 of 77 | https://wdfw.wa.gov/sites/default/files/publications/02469/wdfw02469.pdf (8,876,771 bytes), `85191d1a1dc64dd53e0276fbe475eb824b113e537116bb4248739c9daf0895f8`, 2026-12-21T17:08:59Z | https://wdfw.wa.gov/publications/02469, `999cae35835697cd424056dc76030555e81373ea893c9ccfc9e7bc721b0b7432`, 2026-12-21T17:08:56Z |
 
 **ODFW lower Columbia season summaries** (`odfw_lcr_summary` tests). Captured 2026-12-20 on a
 GitHub runner (manifest: URL, SHA-256, retrieval time); the `*_pypdf_text_*` files are
