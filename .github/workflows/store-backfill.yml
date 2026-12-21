@@ -7,10 +7,8 @@ name: Store backfill (durable data store)
 # No secrets: only the workflow's own GITHUB_TOKEN, with contents: write to manage the release.
 # Nothing is committed to the repository. No satellite imagery is ever packed.
 #
-# Triggers: run by hand (Actions > Store backfill > Run workflow). The push trigger exists only
-# so the workflow could be proven before it reached main (a workflow can be dispatched by hand
-# only once it is on the default branch). It fires on the one test branch named below and
-# never on main; remove it, and the PUSH_TEST_* values, at or after merge.
+# Trigger: run by hand (Actions > Store backfill > Run workflow). It was proven before merge by
+# two runs on claude/durable-store-20261221 (runs 50853946377 and 50854334537, 2026-12-21).
 on:
   workflow_dispatch:
     inputs:
@@ -24,11 +22,6 @@ on:
       end:
         description: "Last day, YYYY-MM-DD (inclusive)"
         required: true
-  push:
-    branches: [claude/durable-store-20261221]
-    paths:
-      - .github/workflows/store-backfill.yml
-      - scripts/store_release.py
 
 permissions:
   contents: write   # create the `data-store` release and upload assets to it; nothing else
@@ -45,10 +38,6 @@ env:
   STORE: data/processed/cei.sqlite
   GH_TOKEN: ${{ github.token }}
   GH_REPO: ${{ github.repository }}
-  # Used only by the push trigger on the test branch (see the note at the top).
-  PUSH_TEST_SOURCES: "noaa_coops usgs_waterdata ndbc"
-  PUSH_TEST_START: "2026-12-13"
-  PUSH_TEST_END: "2026-12-19"
 
 jobs:
   backfill:
@@ -70,9 +59,6 @@ jobs:
           IN_END: ${{ inputs.end }}
         run: |
           set -euo pipefail
-          if [ "$GITHUB_EVENT_NAME" = "push" ]; then
-            IN_SOURCES="$PUSH_TEST_SOURCES"; IN_START="$PUSH_TEST_START"; IN_END="$PUSH_TEST_END"
-          fi
           export IN_SOURCES IN_START IN_END
           python - <<'PY' >> "$GITHUB_OUTPUT"
           import os, sys
