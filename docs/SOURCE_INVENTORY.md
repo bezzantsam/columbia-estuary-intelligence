@@ -41,7 +41,7 @@ An entry's "Years" range comes from provider metadata when the provider exposes 
 
 | Topic | Official source and access | Years | Resolution / format | Update | Status |
 |---|---|---|---|---|---|
-| Salinity, DO, temperature, turbidity in the estuary | CMOP SATURN network (OHSU/CRITFC) ERDDAP `https://critfcweb.ohsu.edu/erddap`, tabledap. Stations: saturn04 Astoria (live), saturn02 mouth (to 2025-10), saturn03, saturn07, saturn09 | e.g. saturn02_100_F_CT from 2004; saturn04 oxygen from 2009 | 1–2 min; CSV; depth in cm; `_qc` flags | live (saturn04) | **PIPELINE** `cmop_saturn`: 14 datasets (CT and Oxygen at saturn04, 03, 02, 07, 09; the saturn04 6.2 m pair `saturn04_620_A_CT` / `_Oxygen` added 2026-12-21, running to 2026-11-03 / 2026-10-27). The saturn04 30 cm pair is live (newest row 2026-12-19T23:56Z when read 2026-12-21); saturn02, 03 and 07 end 2025-10/11; saturn09 ends 2023-12. Oxygen comes in ml/L and is converted to mg/L (×1.42905). QC codes 0–9 are stored raw. saturn07 oxygen has impossible negative values flagged 2, so a plausibility screen is needed. Dataset license: "may be redistributed and used without restriction". NCEI archive copies: accessions 0162617 (SATURN-03) and 0162185 (SATURN-09) |
+| Salinity, DO, temperature, turbidity in the estuary | CMOP SATURN network (OHSU/CRITFC) ERDDAP `https://critfcweb.ohsu.edu/erddap`, tabledap. Stations: saturn04 Astoria (live), saturn02 mouth (to 2025-10), saturn03, saturn07, saturn09 | e.g. saturn02_100_F_CT from 2004; saturn04 oxygen from 2009 | 1–2 min; CSV; depth in cm; `_qc` flags | live (saturn04) | **PIPELINE** `cmop_saturn`: 38 datasets (CT and Oxygen at saturn04, 03, 02, 07, 09; the saturn04 6.2 m pair `saturn04_620_A_CT` / `_Oxygen` added 2026-12-21, running to 2026-11-03 / 2026-10-27; also added 2026-12-21: saturn02 at 6, 11, 16, 21 and 35 m (CT and Oxygen), saturn03 8.2 m (CT, Oxygen), and Turbidity (NTU) and Fluorometer (chlorophyll, ug/L) at saturn04 0.3 and 6.2 m, saturn03 2.4, 8.2 and 13 m, saturn07 1 m; see the section below for what was left out and why). The saturn04 30 cm pair is live (newest row 2026-12-19T23:56Z when read 2026-12-21); saturn02, 03 and 07 end 2025-10/11; saturn09 ends 2023-12. Oxygen comes in ml/L and is converted to mg/L (×1.42905). QC codes 0–9 are stored raw. saturn07 oxygen has impossible negative values flagged 2, so a plausibility screen is needed. Dataset license: "may be redistributed and used without restriction". NCEI archive copies: accessions 0162617 (SATURN-03) and 0162185 (SATURN-09) |
 | Bottom temperature (shelf) | NWFSC Groundfish Bottom Trawl Survey, `https://www.webapps.nwfsc.noaa.gov/trips/api/v1/source/trawl.operation_haul_fact/selection.json?filters=date_dim$year=YYYY` | 2003–2025 (WCGBTS; the table also holds 1990s–2000s AFSC/NWFSC slope surveys, skipped) | per haul, May–Oct; JSON | annual | **PIPELINE** `nwfsc_trawl` (dataset `haul`): bottom temperature, salinity, DO (ml/L→mg/L) per tow inside lat 45.8–46.8, lon −125.0 to −123.8; 2022: 35 tows, 2023: 42. Dates are local days (API time field is date-only). Offshore shelf only (55–1100 m); no estuary hauls. `/variables` returns the full table, not a field list. Public domain (NOAA) |
 | NOAA trawl catch (incl. Dungeness *Cancer magister*) | Same API, `trawl.catch_fact/selection.csv?filters=field_identified_taxonomy_dim$scientific_name=Cancer%20magister,date_dim$year=YYYY`. Join to hauls on `trawl_id` | 2003–2025 | per haul; CSV | annual | **PIPELINE** `nwfsc_trawl` (dataset `catch`): Dungeness count, kg, kg/ha for in-box tows; 2022: 24 tows, 2023: 33. Positive catches only; missing row is not stored as zero. Shelf survey, not estuary. Public domain |
 | NOAA estuary juvenile-salmon purse seine (lower Columbia) | NWFSC InPort 30834. Its data link at `webapps.nwfsc.noaa.gov/apex/parrdata/...` returned HTTP 504 on every try | 2006–present | biweekly to monthly | ? | **PARTIAL / unreachable**. Contact the dataset owner listed on InPort |
@@ -216,3 +216,57 @@ Pages checked (no account, no login): `https://www.recfin.org/`, `/about/about-r
 * **Data-use terms:** the report pages say users should read the "data usage guidelines" in each report's Metadata PDF; that PDF is generated in the session and was not obtained, so the actual terms are **not verified**. The public "Citing RecFIN Data and Documents" page asks users to cite the query, agency and year.
 * **Scope:** RecFIN's data partners are marine surveys (WDFW Ocean Sampling Program, Puget Sound Sampling Program, Marine Fish Science BDS; ODFW Ocean Recreational Boat Survey and ORFS; CDFW CRFS; SAC). The CTE005 default view (2025) shows OR/WA ocean ports plus Puget Sound, with one "River" and one "Estuary" row, both on the Washington coast (Wa Central/Southern Coast), none named for the Columbia. So the Columbia River Buoy 10 fishery (an inland ODFW/WDFW creel and punch-card fishery) is **not** a RecFIN survey; ocean salmon off Astoria/Ilwaco is already covered by `odfw_ocean_salmon` and `wdfw_ocean_creel`. No Dungeness crab appears in the 1,000 CTE001 rows or 661 CTE005 rows I read, and the report text describes finfish; recreational crab is not shown in scope, but I did not enumerate every species or year, so treat it as not found rather than proven absent. RecFIN's Washington/Oregon data are the agencies' own ORBS and OSP estimates, so using them would double count `odfw_halibut` and the ocean salmon sources.
 
+
+## CMOP SATURN datasets on the CRITFC ERDDAP not in the pipeline (catalog read 2026-12-21)
+
+Catalog: `https://critfcweb.ohsu.edu/erddap/tabledap/allDatasets.csv?datasetID,minTime,maxTime,minAltitude,maxAltitude,title`
+(HTTP 200: 154 datasets = 151 SATURN, `allDatasets`, `etopo180`, `etopo360`), then each SATURN dataset's `/erddap/info/<id>/index.csv`. Times are the `minTime` /
+`maxTime` the server reported. **The server has no pH dataset, no water-velocity/current dataset, and no nitrate dataset reporting after 2023-03-20**: the complete list of data variables across
+all 151 datasets is temperature, salinity, conductivity, pressure, oxygen, oxygensat, turbidity,
+chlorophyll, cdom, phycoerythrin, scatter, nitrate, fluorescence (multi-wavelength),
+fluorescence_min/max, quantum_yield, par, wind/air/humidity (one buoy met package), GPS offsets
+and pump flow counts. Nitrate exists only in `*_ISUS` (2015), `*_SUNA` (to 2023-03-20) and
+`saturn05_250_A_LOBO` (2020).
+
+**Data in 2024 or later, not added** (revisit if a use appears):
+
+| dataset id(s) | measures | coverage | why not added |
+|---|---|---|---|
+| `saturn03_{240_A,820_A,1300_R}_Phycoerythrin`, `saturn07_100_F_Phycoerythrin` | phycoerythrin, RFU (unitless, "not a UDUNIT") | 2020-07-01/2020-08-01/2022-01-01 to 2025-11-13/14 | cyanobacteria/cryptophyte proxy; relative units with no calibration to concentration |
+| `saturn03_{240_A,820_A,1300_R}_CDOM_Fluorometer` | CDOM, ppb | 2012-08-02 to 2025-11-14 | not on the priority list; ready to add as a fifth kind (`cdom`, ppb) |
+| `saturn03_{240_A,820_A,1300_R}_Phytoflash` | Fo, Fm, quantum yield | 2010-01-01 / 2020-10-01 to 2025-11-14 | phytoplankton physiology, three variables, no habitat-model use yet |
+| `saturn03_{240,820,1300}_B_Multi_exciter`, `saturn02_{600,1100,1600,2100,3500}_P_Multi_exciter` | fluorescence by wavelength (extra `wavelength` axis), turbidity, temperature, pressure | 2020-10-01 (saturn02: 2022-05-24) to 2025-11-14 (saturn02: 2025-10-23) | needs a wavelength dimension; its turbidity and temperature duplicate other sensors |
+| `saturn03_{240,820,1300}_B_Oxygen` | oxygen, oxygensat | 2020-06-05 to 2025-11-14 | second oxygen sensor at the same depth as the `_A`/`_R` one; kept out so one depth has one oxygen series |
+| `saturn02_100_F_CT` | temperature, conductivity, salinity | 2004-05-18 to 2025-10-25 | second instrument at the same 100 cm depth as `saturn02_100_P_CT` (2016-05-27 to 2025-10-23), so overlapping; decide which to trust before adding. Older CT at other depths ended earlier (below) |
+| `saturn03_{240_A,820_A,1300_R}_Thermistor` | temperature | 2020-10-01 to 2025-11-13/17 | temperature already comes from the CT sensors at those depths |
+| `saturn04_0_A_PAR`, `saturn02__300_F_PAR` | photosynthetically available radiation, micromol m-2 s-1 | saturn04: 2020-10-01 to 2026-12-21 (live); saturn02: 2022-05-24 to 2025-10-25 | light above the water, not a water-quality variable; easy next addition (live) |
+| `saturn02__300_B_MET` | wind speed/gust/direction, air temperature/pressure, humidity, PAR | 2022-05-26 to 2025-09-23 | atmospheric; NDBC/CO-OPS already supply wind and pressure |
+| `saturn04_30_F_PUMP`, `saturn04_620_A_PUMP`, `saturn03_{240,820,1300}_*_PUMP` | pump flow counts | 2020-10-01 / 2023-09-21 to 2026-12-19 / 2026-10-27 / 2025-11-14 | instrument housekeeping, not water properties |
+| `saturn02_0_F_GPS`, `saturn07_0_F_GPS` | buoy GPS offsets | to 2025-09-23 / 2025-11-13 | position, not a measurement |
+| `saturn03_88888_*`, `saturn04_88888_*`, `saturn03_88887_A_Fluorometer` | instrument calibration (de-ionized water; "88888" is not a real depth) | to 2025-11-14 / 2026-11-20 | not river water |
+
+**Stopped before 2024: not in the pipeline, listed for a future historical backfill.**
+
+| station | dataset id | measures | time coverage (UTC date) |
+|---|---|---|---|
+| saturn04 | `saturn04_30_B_Oxygen` | oxygen | 2020-09-22 to 2021-02-27 |
+| saturn04 | `saturn04_30_F_AlgaeWatch` / `_CyanoWatch` | chlorophyll / phycoerythrin | 2019-01-01 to 2022-06-04 / 2020-10-01 to 2022-06-01 |
+| saturn04 | `saturn04_30_F_CDOM_Fluorometer` | CDOM | 2020-04-22 to 2023-05-11 |
+| saturn04 | `saturn04_30_F_Thermistor` | temperature | 2020-10-01 to 2022-11-16 |
+| saturn04 | `saturn04_860_A_CT` / `_A_CTD` / `_B_CT` / `_B_Oxygen` | 8.6 m CT; CT plus pressure; CT; oxygen | 2023-07-26 (one day) / 2023-06-18 to 2023-09-21 / 2020-10-01 to 2023-08-03 / 2020-09-22 to 2020-11-28 |
+| saturn04 | `saturn04_860_R_Fluorometer` / `_Oxygen` / `_Turbidity` / `_Thermistor` / `_PUMP` / `_CDOM_Fluorometer` / `_AlgaeWatch` / `_CyanoWatch` | 8.6 m chlorophyll / oxygen / turbidity / temperature / pump / CDOM / AlgaeWatch / CyanoWatch | 2011-01-07 to 2023-09-19 / 2011-01-07 to 2023-09-19 / 2020-10-01 to 2023-09-19 / 2020-10-01 to 2023-06-16 / 2020-10-01 to 2022-12-20 / 2020-03-01 to 2022-12-20 / 2019-01-01 to 2022-06-03 / 2020-10-01 to 2022-06-01 |
+| saturn02 | `saturn02_{100,600,2100,3500}_P_CDOM_Fluorometer` | CDOM | 2021-08-04 to 2023-01-19 |
+| saturn02 | `saturn02_1100_F_CT` / `saturn02_1700_F_CT` / `saturn02_500_F_CT` | temperature, conductivity, salinity at 11 / 17 / 5 m | 2005-06-12 to 2015-08-29 / 2005-06-04 to 2006-10-17 / 2005-06-04 to 2006-09-09 |
+| saturn03 | `saturn03_240_Z_Fluorometer` / `_Turbidity` / `_Phycoerythrin` | chlorophyll / turbidity / phycoerythrin | 2021-01-20 to 2023-12-07 / 2021-01-20 to 2023-10-31 / 2021-01-20 to 2023-10-31 |
+| saturn03 | `saturn03_820_Z_Fluorometer` / `_Turbidity` / `_Phycoerythrin` | same | 2021-01-20 to 2023-12-12 (all three) |
+| saturn03 | `saturn03_1300_Z_Fluorometer` / `_Turbidity` / `_Phycoerythrin` | same | 2021-01-20 to 2023-12-12 / 2021-01-20 to 2023-10-31 / 2021-01-20 to 2023-10-31 |
+| saturn03 | `saturn03_{240,820,1300}_Z_CDOM_Fluorometer` | CDOM | 2021-01-20 to 2022-02-24 |
+| saturn03 | `saturn03_{240,820,1300}_Z_Oxygen` | oxygen | 2022-02-15 to 2022-11-30 |
+| saturn03 | `saturn03_{240_A,820_A,1300_R}_SUNA` | nitrate (millimol m-3) | 2020-10-01 to 2023-03-20 |
+| saturn03 | `saturn03_{240_A,820_A,1300_R}_ISUS` | nitrate | 2015-01-01 to 2015-08-07 |
+| saturn05 | `saturn05_250_A_LOBO` | CT, oxygen, chlorophyll, nitrate, turbidity, CDOM, scatter (one package) | 2020-10-01 to 2020-12-23 |
+| saturn07 | `saturn07_100_F_CDOM_Fluorometer` / `saturn07_100_F_Multi_exciter` | CDOM / multi-wavelength fluorescence | 2021-04-13 to 2023-05-01 / 2012-12-02 to 2013-10-18 |
+| saturn09 | `saturn09_50_F_Fluorometer` / `_Turbidity` / `_Phycoerythrin` / `_CDOM_Fluorometer` | chlorophyll / turbidity / phycoerythrin / CDOM | 2020-12-10 to 2023-12-07 / 2020-12-10 to 2023-12-07 / 2014-09-09 to 2023-12-07 / 2020-12-10 to 2022-11-02 |
+| saturn09 | `saturn09_0_F_GPS` | GPS | 2020-12-10 to 2023-12-07 |
+
+(saturn09 CT and Oxygen, to 2023-12-05, are already in the pipeline.)

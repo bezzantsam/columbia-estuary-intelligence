@@ -23,6 +23,8 @@ CANONICAL_UNITS: dict[str, str] = {
     "discharge": "m3/s",
     "discharge_tidally_filtered": "m3/s",
     "turbidity": "FNU",
+    "turbidity_ntu": "NTU",          # CMOP optical sensors report NTU; not interchangeable with FNU
+    "chlorophyll_fluorescence": "ug/L",  # CMOP fluorometer estimate, not lab chlorophyll-a
     "salinity": "PSU",              # practical salinity (dimensionless, PSS-78)
     "dissolved_oxygen": "mg/L",
     "dissolved_oxygen_saturation": "%",
@@ -127,7 +129,7 @@ _CONVERTERS = {
 _ALIASES = {"degC": "degC", "deg C": "degC", "C": "degC", "m": "m", "m/s": "m/s",
             "hPa": "hPa", "mb": "hPa", "s": "s", "sec": "s", "degT": "deg_true",
             "deg_true": "deg_true", "mm": "mm", "FNU": "FNU", "m3/s": "m3/s", "count": "count",
-            "PSU": "PSU", "mg/L": "mg/L", "%": "%", "kg": "kg", "kg/ha": "kg/ha", "d": "d"}
+            "PSU": "PSU", "NTU": "NTU", "ug/L": "ug/L", "mg/L": "mg/L", "%": "%", "kg": "kg", "kg/ha": "kg/ha", "d": "d"}
 
 
 def to_canonical(variable: str, value: float | None, unit: str) -> tuple[float | None, str]:
@@ -167,6 +169,8 @@ PLAUSIBLE_RANGES: dict[str, tuple[float, float]] = {
     "discharge": (-30000.0, 60000.0),            # m3/s; negative = tidal reversal (real)
     "discharge_tidally_filtered": (0.0, 60000.0),
     "turbidity": (0.0, 4000.0),
+    "turbidity_ntu": (-1.0, 4000.0),             # NTU; clean-water baseline reads about -0.2 (seen 2025-09)
+    "chlorophyll_fluorescence": (0.0, 1000.0),   # ug/L fluorometer estimate; high bound catches faults
     "wave_height_significant": (0.0, 30.0),
     "wave_period_dominant": (0.0, 40.0),
     "wave_period_average": (0.0, 40.0),
