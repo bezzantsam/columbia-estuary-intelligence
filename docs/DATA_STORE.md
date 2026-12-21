@@ -119,6 +119,27 @@ The raw archive is already outside the store, so it does not count toward the st
 - **Starting over on purpose.** Delete the `cei-store.sqlite.*` and `store-manifest.json`
   assets by hand; the next run starts an empty store.
 
+## Proven live (2026-12-21)
+
+Two runs on GitHub-hosted runners, the second restoring the first run's store from the
+release and adding to it. Rows are observation rows in the store after each run.
+
+| source | after run 1 (window 2026-12-06..12) | after run 2 (adds 2026-12-13..19) |
+|---|---:|---:|
+| noaa_coops | 11,760 | 23,520 |
+| usgs_waterdata | 9,100 | 18,198 |
+| ndbc | 11,992 | 24,010 |
+| total | 32,852 | 65,728 |
+
+Run 1: Actions run 50853946377, store 705,077 bytes compressed. Run 2: Actions run
+50854334537, store 1,397,395 bytes compressed (30,134,272 uncompressed); its manifest's
+`previous` block names run 1's archive checksum. The published asset was then downloaded and
+restored on a separate machine: checksums matched the manifest, integrity check `ok`, and the
+rows before 2026-12-13 equal run 1's counts exactly (11,760 / 9,100 / 11,992).
+
+At roughly 0.7 MB compressed per week for these three sources, a year is about 36 MB and
+twenty years about 0.7 GB, so the 2 GiB limit is far off for them; the other sources are small.
+
 ## Tests
 
 `tests/ingest/test_store_release.py` (offline): round trip, checksum mismatch refused, overwrite

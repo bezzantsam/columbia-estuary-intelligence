@@ -36,9 +36,10 @@ bathymetry catalog (3,691 USACE surveys, 17 NOAA tiles):
 
 ## Ranked next steps
 
-1. **Longer backfills into a durable store.** Runner artifacts last 14 days. Decide where the
-   store lives (for example a private release asset or a free database tier) before backfilling
-   decades; nothing paid is set up.
+1. **Longer backfills into the durable store.** The store now has a home: release assets under
+   the rolling pre-release tag `data-store`, written by `.github/workflows/store-backfill.yml`
+   (see `docs/DATA_STORE.md`; proven on 2026-12-21 with two one-week runs). What remains is to
+   run the long windows, a year or so per run for the high-rate sources.
 2. **ODFW weekly ocean sport salmon PDFs**: find the index page that links them (not yet
    located), capture, parse. Largest remaining gap in ODFW recreational catch.
 3. **WDFW Sport Catch Report, more years and Table 4** (annual salmon by area, 1971–2020). Each
