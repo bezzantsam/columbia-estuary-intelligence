@@ -28,10 +28,13 @@ Season pages (25 captured 2026-12-20 on a hosted runner, one per season 2002-202
   total) spanning two week rows ("Washington generates a two-week estimate every other
   week"). After the weeks: ``Total lbs`` / ``Landed lbs`` / ``Landed pounds`` / ``Lbs landed
   thru July 6`` (partial totals, 2011), then quota, remaining, percent, transfer and balance.
-* **2002-2004, charter/private summary tables** (not parsed; the page is archived and parse
-  returns a note). They print season-to-date Oregon and Washington totals ("Oregon (thru May
-  25)", Washington "NA" cells), opening-by-opening rows split by boat type and other subareas
-  ("North-central", "South-central").
+* **2002-2004, charter/private summary tables** (parsed by ``parse_summary_page``; see "2002-2004
+  pages" below). One "All-Depth Landings ... by Port and Boat Type" table (port heading rows,
+  then one row per opening or week: dates | Charter | Private | Total), then "Pounds Landed by
+  Subarea" blocks that repeat the same openings summed over ports ("North-central subarea
+  (Garibaldi through Newport)", "South-central", "Central coast"), the Columbia River block
+  ("Oregon (thru May 25)", "Washington (thru May 25)" with "NA" boat-type cells), quota lines,
+  and a closing sentence about the 30/40-fathom fishery.
 
 Stored, at the resolution printed (never disaggregated or summed):
 
@@ -64,6 +67,38 @@ Time (local Pacific calendar days; ``T00:00:00Z`` marks a date label, not a UTC 
   ``weeks=...; period=first/last; dates=<printed>``; the span may include closed days.
 * a row giving only a start ("... beginning May 5") and South Coast lines: ``local_season``,
   aggregation ``season_total``, timestamp ``YYYY-01-01`` (a year label).
+
+2002-2004 pages (stored at the resolution printed; verified against the capture of 2026-12-20):
+
+* each port x opening row gives three values: the printed ``Total`` as
+  ``est_halibut_landed_net_weight`` (the same quantity as a 2005+ port cell: all boat types)
+  and the printed boat-type split as ``est_halibut_landed_net_weight_charter`` and
+  ``est_halibut_landed_net_weight_private``. The split has its own variables so that adding up
+  one variable never counts a pound twice; never add the split to the total.
+* stations: ``central_coast_subarea_<port>`` for Garibaldi ... Port Orford (in 2002-2003 the
+  spring openings were managed as "North-central" and "South-central" subareas; both lie inside
+  the Central Coast subarea of later years, and the heading the opening is printed under is kept
+  in ``qualifier`` as ``subarea_table=...``). The port "Astoria" is stored as
+  ``columbia_river_subarea_oregon`` only because the page itself confirms it: its rows must add
+  up to the printed "Oregon (thru ...)" line of the Columbia River block, in all three columns.
+* dataset ``all_depth`` (the table is titled "All-Depth Landings"); ``time_basis``
+  ``local_period`` (no week numbers are printed), timestamp = first printed day.
+* Washington's Columbia River landings are printed only as a season-to-date total with "NA"
+  boat-type cells: stored as one ``local_season`` ``season_total`` for
+  ``columbia_river_subarea_washington`` with ``through=<date>`` in ``qualifier`` (dataset
+  ``all_depth`` when the block title says "All-depth" (2002), else ``all_fisheries``).
+* 2002's table is headed "* Preliminary estimates": its rows carry ``preliminary``. It says
+  "Pounds Landed", not "Net Pounds"; the same page's "Net Pounds Landed during August" block
+  repeats its August-September openings pound for pound (checked), and 2003-2004 say "Net
+  Pounds" in the title.
+* checks (``ValueError``): charter + private = total in every row; the table's "Total" row =
+  the sum of its rows per column; every subarea-block opening = the sum of that opening over
+  the block's ports ("Garibaldi through Newport" is read against the page's own port order),
+  and every port row outside Astoria is covered by exactly one block; block totals = the sum
+  of their openings; Oregon + Washington = the Columbia total; periods advance within a port.
+  Same rounding tolerance as below. Subarea-block sums, totals and quota lines are not stored.
+* not stored: the closing 30/40-fathom sentence ("Catch through October 31, 2003 was 1,100
+  pounds out of the 19,797 pound quota"): it names neither a subarea nor a port.
 
 Not stored: quota, remaining, percent, transfer and balance rows (management figures and values
 derived from them); fish counts and angler trips (not printed on these pages); prose notes
@@ -112,8 +147,10 @@ _YEAR_TEXT = re.compile(r"\d{4}")
 # time_basis values (same strings as core.LOCAL_STAT_WEEK / LOCAL_PERIOD / LOCAL_SEASON)
 STAT_WEEK, PERIOD, SEASON = "local_stat_week", "local_period", "local_season"
 
-# Seasons whose page uses the 2002-2004 charter/private summary layout (archived, not parsed).
+# Seasons whose page uses the 2002-2004 charter/private summary layout (parse_summary_page).
 SUMMARY_LAYOUT_YEARS = frozenset({2002, 2003, 2004})
+VARIABLE_CHARTER = VARIABLE + "_charter"
+VARIABLE_PRIVATE = VARIABLE + "_private"
 
 
 # --------------------------------------------------------------------------- index page
@@ -1022,6 +1059,398 @@ def season_records(page: SeasonPage) -> list[dict]:
     return out
 
 
+# --------------------------------------------------------------------------- 2002-2004 pages
+
+class _SummaryReader(HTMLParser):
+    """Tables of a 2002-2004 page as rows of cell text, and the text outside tables."""
+
+    def __init__(self):
+        super().__init__(convert_charrefs=True)
+        self.tables: list[list[list[str]]] = []
+        self.outside: list[str] = []
+        self._in = False
+        self._cell: list[str] | None = None
+        self._skip = 0
+
+    def _close_cell(self):
+        if self._cell is not None:
+            self.tables[-1][-1].append(_clean("".join(self._cell)))
+            self._cell = None
+
+    def handle_starttag(self, tag, attrs):
+        if tag in ("script", "style"):
+            self._skip += 1
+        elif tag == "table":
+            if self._in:
+                raise ValueError("ODFW halibut summary page: nested table; layout changed")
+            self._in = True
+            self.tables.append([])
+        elif self._in and tag == "tr":
+            self._close_cell()
+            self.tables[-1].append([])
+        elif self._in and tag in ("td", "th"):
+            self._close_cell()
+            if not self.tables[-1]:
+                self.tables[-1].append([])
+            self._cell = []
+        elif tag in _BLOCK and self._cell is not None:
+            self._cell.append(" ")
+        elif tag in _BLOCK:
+            self.outside.append(" ")
+
+    def handle_endtag(self, tag):
+        if tag in ("script", "style"):
+            self._skip = max(0, self._skip - 1)
+        elif tag == "table" and self._in:
+            self._close_cell()
+            self._in = False
+
+    def handle_data(self, data):
+        if self._skip:
+            return
+        if self._cell is not None:
+            self._cell.append(data)
+        elif not self._in:
+            self.outside.append(data)
+
+
+_SUM_PORT_ORDER = ["garibaldi", "pacific_city", "depoe_bay", "newport", "florence",
+                   "winchester_bay", "charleston", "bandon", "port_orford"]
+_SUM_TITLE = re.compile(r"(?:net )?pounds(?: \(heads-off and gutted\))? landed by port and boat type", re.I)
+_SUM_DATES = re.compile(r"([A-Za-z]+)\.? ?(\d{1,2})(?: ?- ?(?:([A-Za-z]+)\.? ?)?(\d{1,2}))?")
+_SUM_MONTHS = ("january february march april may june july august september october "
+               "november december").split()
+_SUM_BLOCK = re.compile(r"(columbia river|north-central|south-central|central coast)(?: subarea)? "
+                        r"\(([^)]*)\)", re.I)
+_SUM_THRU = re.compile(r"(oregon|washington) \(thru ([^)]*)\)", re.I)
+_SUM_SEASON = re.compile(r"(?:spring|summer) fishery(?: \([^)]*\))?", re.I)
+_SUM_MGMT = re.compile(r"(?:revised )?quota(?: \*)?|(?:fishery is closed )?(?:spring |summer )?"
+                       r"pounds remaining(?: \*)?", re.I)
+_SUM_NOTE = re.compile(r"\* revised august quota includes|revised quota of ", re.I)
+
+
+def _sum_month(name: str, text: str) -> int:
+    n = name.lower()
+    hits = [i for i, full in enumerate(_SUM_MONTHS, 1) if len(n) >= 3 and full.startswith(n)]
+    if len(hits) != 1:
+        raise ValueError(f"unrecognized month in ODFW halibut dates {text!r}")
+    return hits[0]
+
+
+def _sum_period(text: str, year: int) -> tuple[date, date]:
+    """"May 10 -11", "Sept. 18-21", "May 26-June 1", "July 10" -> (first, last) day."""
+    m = _SUM_DATES.fullmatch(text)
+    if not m:
+        raise ValueError(f"ODFW halibut {year}: unrecognized dates {text!r}")
+    month = _sum_month(m.group(1), text)
+    try:
+        first = date(year, month, int(m.group(2)))
+        last = first if not m.group(4) else date(
+            year, _sum_month(m.group(3), text) if m.group(3) else month, int(m.group(4)))
+    except ValueError as exc:
+        if "month" in str(exc) and "unrecognized" in str(exc):
+            raise
+        raise ValueError(f"ODFW halibut {year}: impossible date in {text!r}") from None
+    if last < first:
+        raise ValueError(f"ODFW halibut {year}: dates {text!r} run backwards")
+    return first, last
+
+
+def _sum_num(text: str, where: str) -> float:
+    if not _NUMBER.fullmatch(text):
+        raise ValueError(f"{where}: {text!r} is not a number")
+    return float(text.replace(",", ""))
+
+
+# Printed sums on the 2002-2004 pages that are not exactly the sum of the printed parts, found by
+# reading the capture of 2026-12-20: (year, place, column) -> (printed, sum of printed parts).
+# In 2002 and 2003 every other printed sum must be exact, and each entry must still match (or
+# parsing raises, so a corrected page is noticed). 2002 has none.
+# 2003: the port table's Total and the summer block's "Season total" are both 23 lb below their
+#   private rows (and so their Total columns), while every opening line of that block agrees
+#   with its ports exactly and the spring and Columbia sums are exact. The private and total
+#   values of the summer block's port rows are stored as printed with quality_flag
+#   ``table_total_mismatch`` and the printed total in ``qualifier``.
+_PORT_TABLE = "port table Total"
+_CC03 = "Central coast subarea (Garibaldi through Port Orford) Season total"
+SUMMARY_SUM_DIFFS: dict[tuple[int, str, str], tuple[int, int]] = {
+    (2003, _PORT_TABLE, "private"): (103451, 103474),
+    (2003, _PORT_TABLE, "total"): (167335, 167358),
+    (2003, _CC03, "private"): (36433, 36456),
+    (2003, _CC03, "total"): (60751, 60774),
+}
+# 2004 prints figures rounded from fractional pounds: ten port rows print charter + private one
+# off their row total, and sums of the rounded figures are a pound or two off the printed sums.
+# For these seasons a printed sum may differ by 0.5 per addend + 0.5 (the module's tolerance).
+SUMMARY_ROUNDED_YEARS = frozenset({2004})
+_SUM_COLS = ("charter", "private", "total")
+
+
+def _sum_exact(year: int, place: str, col: str, parts: list[float], printed: float, used: list) -> None:
+    got = sum(parts)
+    if got == printed:
+        return
+    if year in SUMMARY_ROUNDED_YEARS:
+        if abs(got - printed) <= 0.5 * len(parts) + 0.5:
+            return
+        raise ValueError(f"ODFW halibut {year}: {place} {col} prints {printed:g} but its parts add to "
+                         f"{got:g} (more than rounding)")
+    known = SUMMARY_SUM_DIFFS.get((year, place, col))
+    if known is None or known != (printed, got):
+        raise ValueError(f"ODFW halibut {year}: {place} {col} prints {printed:g} but its parts add to "
+                         f"{got:g} (not a listed difference)")
+    used.append((year, place, col))
+
+
+@dataclass
+class SummaryPage:
+    year: int
+    preliminary: bool
+    net_in_title: bool
+    sum_diffs: list          # keys of SUMMARY_SUM_DIFFS that were met
+    port_rows: list          # dicts: port key/name, printed dates, first, last, cells (3 printed), block, season
+    washington: dict | None  # printed total, through date, row label, fishery
+    checks: list
+
+
+def parse_summary_page(html: str, year: int) -> SummaryPage:
+    """Read and validate one 2002-2004 season page; raise ``ValueError`` on anything unexpected."""
+    reader = _SummaryReader()
+    reader.feed(html)
+    reader.close()
+    tables = [[row for row in t] for t in reader.tables]
+    where = f"ODFW halibut {year}"
+    if not tables or not tables[0] or not tables[0][0] or \
+            tables[0][0][0].lower() != f"oregon {year} pacific halibut":
+        raise ValueError(f"{where}: summary page does not open with 'OREGON {year} PACIFIC HALIBUT'; "
+                         f"wrong page or layout changed")
+    # ---- table 1: by port and boat type
+    first = tables[0]
+    try:
+        hi = next(i for i, r in enumerate(first) if [c.lower() for c in r] == ["port", "charter", "private", "total"])
+    except StopIteration:
+        raise ValueError(f"{where}: header row Port | Charter | Private | Total not found") from None
+    titles = [r[0] for r in first[1:hi] if any(r)]
+    preliminary = "* Preliminary estimates" in titles
+    pounds = [t for t in titles if _SUM_TITLE.fullmatch(t)]
+    other = [t for t in titles if t not in ("All-Depth Landings", "Season Totals", "* Preliminary estimates")
+             and t not in pounds]
+    if "All-Depth Landings" not in titles or len(pounds) != 1 or other:
+        raise ValueError(f"{where}: unexpected title rows above the port table: {titles}")
+    port_rows: list[dict] = []
+    port = None
+    seen_ports: list[str] = []
+    total = None
+    for r in first[hi + 1:]:
+        if total is not None:
+            if any(r):
+                raise ValueError(f"{where}: row after the port table's Total: {r}")
+            continue
+        if not any(r):
+            continue
+        if len(r) != 4:
+            raise ValueError(f"{where}: port table row with {len(r)} cells: {r}")
+        label, cells = r[0], r[1:]
+        if not any(cells):
+            key = re.sub(r"[^a-z]", "", label.lower())
+            if key == "astoria":
+                port = ("astoria", "Astoria")
+            elif key in COLUMNS and COLUMNS[key][0] in _SUM_PORT_ORDER:
+                port = COLUMNS[key]
+            else:
+                raise ValueError(f"{where}: unknown port heading {label!r}")
+            if port[0] in seen_ports:
+                raise ValueError(f"{where}: port {label!r} printed twice")
+            seen_ports.append(port[0])
+            continue
+        nums = [_sum_num(c, f"{where} {label!r}") for c in cells]
+        if label.lower() == "total":
+            total = (cells, nums)
+            continue
+        if port is None:
+            raise ValueError(f"{where}: data row {label!r} before any port heading")
+        d0, d1 = _sum_period(label, year)
+        prev = [p for p in port_rows if p["port"] == port[0]]
+        if prev and d0 <= prev[-1]["last"]:
+            raise ValueError(f"{where} {port[1]}: row {label!r} does not follow the row before it")
+        try:
+            _sum_exact(year, f"{port[1]} {label}", "total", nums[:2], nums[2], [])
+        except ValueError:
+            raise ValueError(f"{where} {port[1]} {label!r}: charter + private do not add to the total {cells}") from None
+        port_rows.append({"port": port[0], "port_name": port[1], "dates": label, "first": d0, "last": d1,
+                          "cells": cells, "nums": nums, "block": None, "season": None, "mismatch": {}})
+    if total is None or not port_rows:
+        raise ValueError(f"{where}: port table has no rows or no Total row")
+    used: list = []
+    for j, col in enumerate(_SUM_COLS):
+        _sum_exact(year, _PORT_TABLE, col, [p["nums"][j] for p in port_rows], total[1][j], used)
+    checks = ["port table rows = Total"]
+    central = [k for k in seen_ports if k != "astoria"]
+    if central != [k for k in _SUM_PORT_ORDER if k in central]:
+        raise ValueError(f"{where}: ports are not in north-to-south order: {seen_ports}")
+    # ---- subarea blocks (checks; Washington's season line is the only value stored from them)
+    block = None            # {"name", "ports", "heading", "rows": [(nums)], "kind"}
+    season = None
+    block_title = None
+    oregon = washington = None
+
+    def close_block(total_cells: list[str] | None, label: str):
+        if block is None or total_cells is None:
+            return
+        if block["kind"] == "columbia":
+            if oregon is None or washington is None:
+                raise ValueError(f"{where}: Columbia River total before the Oregon and Washington lines")
+            _sum_exact(year, f"{block['heading']} {label}", "total", [oregon[2], washington["value_lb"]],
+                       _sum_num(total_cells[2], where), used)
+            checks.append("Columbia Oregon + Washington = total")
+        else:
+            nums = [_sum_num(c, f"{where} {block['heading']} {label!r}") for c in total_cells]
+            for j, col in enumerate(_SUM_COLS):
+                before = len(used)
+                _sum_exact(year, f"{block['heading']} {label}", col, [r[j] for r in block["rows"]], nums[j], used)
+                if len(used) > before:
+                    for p in block["members"]:
+                        p["mismatch"][col] = f"{label} {total_cells[j]}"
+            checks.append(f"{block['heading']}: openings = total")
+
+    for table in tables[1:]:
+        for r in table:
+            cells = [c for c in r]
+            if not any(cells):
+                continue
+            label, rest = cells[0], cells[1:]
+            low = label.lower()
+            if not any(rest):
+                m = _SUM_BLOCK.fullmatch(label)
+                if m:
+                    kind = m.group(1).lower()
+                    if kind == "columbia river":
+                        block = {"kind": "columbia", "heading": label, "rows": []}
+                    else:
+                        ends = re.fullmatch(r"(.+) through (.+)", m.group(2))
+                        keys = [COLUMNS.get(re.sub(r"[^a-z]", "", e.lower()), (None,))[0] for e in ends.groups()] \
+                            if ends else [None, None]
+                        if None in keys or keys[0] not in _SUM_PORT_ORDER or keys[1] not in _SUM_PORT_ORDER:
+                            raise ValueError(f"{where}: port range not understood in {label!r}")
+                        a, b = _SUM_PORT_ORDER.index(keys[0]), _SUM_PORT_ORDER.index(keys[1])
+                        block = {"kind": "ports", "heading": label, "rows": [], "members": [],
+                                 "ports": set(_SUM_PORT_ORDER[a:b + 1]), "season": season}
+                    continue
+                if re.fullmatch(r"(?:all-depth |net )?pounds landed (?:by subarea|during august)", low):
+                    block_title = label
+                    continue
+                if _SUM_SEASON.fullmatch(label):
+                    season = label
+                    if block is not None and block["kind"] == "ports":
+                        block = dict(block, rows=[], members=[], season=season)   # 2004: season label inside the block
+                    continue
+                if _SUM_NOTE.match(label):
+                    continue
+                raise ValueError(f"{where}: unrecognized line in the subarea tables: {label!r}")
+            if len(cells) != 4:
+                raise ValueError(f"{where}: subarea table row with {len(cells)} cells: {cells}")
+            if not label and [c.lower() for c in rest] == ["charter", "private", "total"]:
+                continue
+            if block is None:
+                raise ValueError(f"{where}: subarea table row {label!r} before any subarea heading")
+            if _SUM_MGMT.fullmatch(label):
+                if rest[0] or rest[1]:
+                    raise ValueError(f"{where}: quota line with boat-type cells: {cells}")
+                continue
+            if low in ("total", "season total"):
+                close_block(rest, label)
+                continue
+            thru = _SUM_THRU.fullmatch(label)
+            if thru:
+                if block["kind"] != "columbia":
+                    raise ValueError(f"{where}: {label!r} outside the Columbia River block")
+                through = _sum_period(thru.group(2), year)[1]
+                if thru.group(1).lower() == "oregon":
+                    nums = [_sum_num(c, f"{where} {label!r}") for c in rest]
+                    astoria = [p for p in port_rows if p["port"] == "astoria"]
+                    for j, col in enumerate(_SUM_COLS):
+                        _sum_exact(year, f"{block['heading']} {label}", col,
+                                   [p["nums"][j] for p in astoria], nums[j], used)
+                    if any(p["last"] > through and p["nums"][2] for p in astoria):
+                        raise ValueError(f"{where}: Astoria landings after {label!r}")
+                    for p in astoria:
+                        p["block"] = block["heading"]
+                    oregon = nums
+                    checks.append("Astoria rows = Columbia River Oregon line")
+                else:
+                    if [c.lower() for c in rest[:2]] != ["na", "na"] or washington is not None:
+                        raise ValueError(f"{where}: unexpected Washington line {cells}")
+                    fishery = "all_depth" if (block_title or "").lower().startswith("all-depth") else "all_fisheries"
+                    washington = {"value_lb": _sum_num(rest[2], f"{where} {label!r}"), "original": rest[2],
+                                  "through": through, "label": label, "fishery": fishery,
+                                  "block": block["heading"]}
+                continue
+            if block["kind"] != "ports":
+                raise ValueError(f"{where}: unrecognized Columbia River line {label!r}")
+            d0, d1 = _sum_period(label, year)
+            nums = [_sum_num(c, f"{where} {block['heading']} {label!r}") for c in rest]
+            mine = [p for p in port_rows if p["port"] in block["ports"] and (p["first"], p["last"]) == (d0, d1)]
+            for j, col in enumerate(_SUM_COLS):
+                _sum_exact(year, f"{block['heading']} {label}", col, [p["nums"][j] for p in mine], nums[j], used)
+            for p in mine:
+                if p["block"] is not None:
+                    raise ValueError(f"{where}: {p['port_name']} {p['dates']!r} is in two subarea blocks")
+                p["block"], p["season"] = block["heading"], block.get("season")
+                block["members"].append(p)
+            block["rows"].append(nums)
+    loose = [f"{p['port_name']} {p['dates']}" for p in port_rows if p["block"] is None]
+    if loose:
+        raise ValueError(f"{where}: port rows not found in any subarea block: {loose[:5]}")
+    if oregon is None or washington is None:
+        raise ValueError(f"{where}: Columbia River Oregon/Washington lines not found")
+    checks.append("every port opening = its subarea block line")
+    unmet = sorted(k for k in SUMMARY_SUM_DIFFS if k[0] == year and k not in used)
+    if unmet:
+        raise ValueError(f"{where}: listed sum differences no longer on the page (corrected?): {unmet}; "
+                         f"recheck SUMMARY_SUM_DIFFS")
+    return SummaryPage(year, preliminary, pounds[0].lower().startswith("net"), sorted(used), port_rows,
+                       washington, checks)
+
+
+def summary_records(page: SummaryPage) -> list[dict]:
+    """One dict per stored value of a 2002-2004 page (pounds, before unit conversion)."""
+    out = []
+    for p in page.port_rows:
+        if p["port"] == "astoria":
+            subarea, station, column = "columbia_river_subarea", "columbia_river_subarea_oregon", "Oregon"
+        else:
+            subarea, station, column = "central_coast_subarea", f"central_coast_subarea_{p['port']}", p["port_name"]
+        base = (f"period={p['first'].isoformat()}/{p['last'].isoformat()}; dates={p['dates']}; "
+                f"port={p['port_name']}; table=All-Depth Landings by Port and Boat Type; "
+                f"subarea_table={p['block']}" + (f"; season={p['season']}" if p["season"] else ""))
+        for variable, boat, col, cell, num in zip((VARIABLE_CHARTER, VARIABLE_PRIVATE, VARIABLE),
+                                                  ("charter", "private", "all"), _SUM_COLS,
+                                                  p["cells"], p["nums"]):
+            flag = "preliminary" if page.preliminary else None
+            extra = ""
+            if col in p["mismatch"]:
+                flag = flag or "table_total_mismatch"
+                extra = (f"; printed_block_total={p['mismatch'][col]} (does not equal the sum of the "
+                         f"block's openings)")
+            out.append({"year": page.year, "subarea": subarea, "fishery": "all_depth", "station": station,
+                        "column": column, "variable": variable, "basis": PERIOD, "aggregation": "period_total",
+                        "stamp": p["first"], "first": p["first"], "last": p["last"], "value_lb": num,
+                        "original": cell, "flag": flag, "qualifier": f"{base}; boat_type={boat}{extra}"})
+    w = page.washington
+    out.append({"year": page.year, "subarea": "columbia_river_subarea", "fishery": w["fishery"],
+                "station": "columbia_river_subarea_washington", "column": "Washington", "variable": VARIABLE,
+                "basis": SEASON, "aggregation": "season_total", "stamp": date(page.year, 1, 1),
+                "first": date(page.year, 1, 1), "last": date(page.year, 12, 31),
+                "value_lb": w["value_lb"], "original": w["original"], "flag": None,
+                "qualifier": f"through={w['through'].isoformat()}; row={w['label']}; "
+                             f"subarea_table={w['block']}; boat_type=all (charter and private printed NA)"})
+    keys = [(r["variable"], r["fishery"], r["station"], r["aggregation"], r["stamp"]) for r in out]
+    dup = sorted({k for k in keys if keys.count(k) > 1})
+    if dup:
+        raise ValueError(f"ODFW halibut {page.year}: two values for {dup[:3]}")
+    return out
+
+
 def page_text(content: bytes) -> str:
     """Decode a page: UTF-8 when declared (2014+), else cp1252 (2002-2013 declare iso-8859-1)."""
     if b"charset=utf-8" in content[:4000].lower():
@@ -1054,18 +1483,24 @@ class OdfwHalibut:
             if any(e[0] == "table" for e in read_page(html)):
                 raise ValueError(f"ODFW halibut {year}: page now has week tables; layout changed, "
                                  f"take {year} out of SUMMARY_LAYOUT_YEARS and recheck")
-            return ParseResult(note=f"{year} page uses the 2002-2004 charter/private summary "
-                                    f"layout; archived, not parsed")
-        page = parse_season_page(html, year)
+            page = parse_summary_page(html, year)
+            records = summary_records(page)
+            note = (f"{year}: 2002-2004 charter/private summary layout; port rows stored by boat type and "
+                    f"total; 30/40-fathom sentence not stored (names no subarea or port)")
+        else:
+            page = parse_season_page(html, year)
+            records = season_records(page)
+            note = f"{year}: applied ERRATA {page.errata_used}" if page.errata_used else None
         rows, stations = [], {}
-        for rec in season_records(page):
+        for rec in records:
             if rec["last"] < start or rec["first"] > end:
                 continue
-            value, unit = to_canonical(VARIABLE, rec["value_lb"], "lb")
+            variable = rec.get("variable", VARIABLE)
+            value, unit = to_canonical(variable, rec["value_lb"], "lb")
             rows.append(Observation(
                 source_id=SOURCE_ID, dataset=rec["fishery"], station_id=rec["station"],
                 timestamp_utc=f"{rec['stamp'].isoformat()}T00:00:00Z", time_basis=rec["basis"],
-                variable=VARIABLE, aggregation=rec["aggregation"], value=value, unit=unit,
+                variable=variable, aggregation=rec["aggregation"], value=value, unit=unit,
                 original_value=rec["original"], original_unit="lb", quality_flag=rec["flag"],
                 qualifier=rec["qualifier"], raw_sha256=payload.sha256))
             if rec["station"] not in stations:
@@ -1076,7 +1511,6 @@ class OdfwHalibut:
                            "columbia_river_subarea": rec["subarea"] == "columbia_river_subarea"})
         if not rows:
             return ParseResult(note=f"{year} season page has no rows in {start}..{end}")
-        note = f"{year}: applied ERRATA {page.errata_used}" if page.errata_used else None
         return ParseResult(rows, list(stations.values()), note=note)
 
 
