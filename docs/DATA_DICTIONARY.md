@@ -3,7 +3,7 @@
 Schema version `1.3` (`core.SCHEMA_VERSION`). This file describes only what the code in
 `src/estuary_intelligence/ingest/` does. Registered sources: `noaa_coops`, `usgs_waterdata`,
 `ndbc`, `ncei_ghcnd`, `erddap_oisst`, `wdfw_creel`, `cmop_saturn`, `nwfsc_trawl`, `odfw_buoy10`, `wdfw_ocean_creel`,
-`odfw_lcr_summary`, `odfw_halibut`, `odfw_ocean_salmon`.
+`odfw_lcr_summary`, `odfw_halibut`, `odfw_ocean_salmon`, `odfw_ocean_sport`.
 `ndbc`, `ncei_ghcnd`, `erddap_oisst`, `wdfw_creel`, `cmop_saturn`, `nwfsc_trawl`, `odfw_buoy10`, `wdfw_ocean_creel`, `wdfw_crc`.
 
 ## 1. Storage layout
@@ -29,7 +29,11 @@ data/raw/<source_id>/<dataset>/<YYYY-MM-DD>/<sha256>.meta.json
   `odfw_lcr_summary` likewise (PDFs `.pdf`, index page under `odfw_lcr_summary/index_page/`),
   and `odfw_ocean_salmon` (weekly PDFs `.pdf` under `odfw_ocean_salmon/ocean_sport_salmon_weekly/`,
   index page under `odfw_ocean_salmon/index_page/`; a linked week the server answers 404 for is
-  archived as the 404 body and listed in `raw_files` with a `SKIPPED` note).
+  archived as the 404 body and listed in `raw_files` with a `SKIPPED` note),
+  and `odfw_ocean_sport` (the Columbia catch-area PDF `.pdf` under
+  `odfw_ocean_sport/ocean_salmon_columbia_catch_area_weekly/`, index page under
+  `odfw_ocean_sport/index_page/`; the PDF is one URL re-issued during the season, each version is kept
+  under its own SHA-256).
   Likewise the WDFW Sport Catch Report PDF is archived as `.pdf` under `wdfw_crc/sport_catch_report_pdf/`
   and its publication page (fetched in `plan()`) under `wdfw_crc/publication_page/` (not in `raw_files`).
 - Written for every response with HTTP 200 or an allowed status (NDBC and CMOP 404s are archived too).
@@ -337,7 +341,7 @@ disk; for eHydro ZIPs the datum is read as above and also written to `.meta.json
 | `local_stat_week` | **a date label**: first local calendar date of a WDFW statistical week (Mon–Sun) or of the open days of it; the period's first/last dates are in `qualifier` as `stat_week=NN; period=YYYY-MM-DD/YYYY-MM-DD` | WDFW ocean quota report |
 | `local_period` | **a date label**: first local calendar day of a printed period (a month, part-month or listed days, e.g. "May 2,3,9 & 16-31"); the value is a total over that period. First/last printed day in `qualifier` as `period=YYYY-MM-DD/YYYY-MM-DD`; the span may include closed days | ODFW LCR summary mainstem rows; `odfw_halibut` rows spanning weeks ("19-23", "26+", two-week Washington cells; `weeks=…; period=…; dates=<printed>`) |
 | `local_season` | **a year label** `YYYY-01-01T00:00:00Z`: the value is a season total for that year's fishery, not a Jan 1 value. Season dates are in `qualifier` (`season_printed=…`) only where the PDF prints them on the row | ODFW LCR summary Buoy 10 rows; `odfw_halibut` South Coast season lines and nearshore rows printed only with a start date (`start=…`) |
-| `local_stat_week` | **a date label**: first local calendar date of a WDFW statistical week (Mon–Sun) or of the open days of it; the period's first/last dates are in `qualifier` as `stat_week=NN; period=YYYY-MM-DD/YYYY-MM-DD` (`wdfw_crc`: the report prints no week number, so `period=…; week_ending=YYYY-MM-DD`) | WDFW ocean quota report; `wdfw_crc` Area 1 weekly tables ("Week Ending" a Sunday); `odfw_halibut` weeks (ODFW week number, the printed open days in `dates=`; checked to fall in one Mon–Sun week); `odfw_ocean_salmon` ("Through Week NN (Month DD - Month DD)", checked to fall in one Mon–Sun week; qualifier ends `; preliminary`) |
+| `local_stat_week` | **a date label**: first local calendar date of a WDFW statistical week (Mon–Sun) or of the open days of it; the period's first/last dates are in `qualifier` as `stat_week=NN; period=YYYY-MM-DD/YYYY-MM-DD` (`wdfw_crc`: the report prints no week number, so `period=…; week_ending=YYYY-MM-DD`) | WDFW ocean quota report; `wdfw_crc` Area 1 weekly tables ("Week Ending" a Sunday); `odfw_halibut` weeks (ODFW week number, the printed open days in `dates=`; checked to fall in one Mon–Sun week); `odfw_ocean_salmon` ("Through Week NN (Month DD - Month DD)", checked to fall in one Mon–Sun week; qualifier ends `; preliminary`); `odfw_ocean_sport` (weekly rows "June 15-21", "Aug. 31 - Sept. 6"; no week number printed; qualifier `period=…/…; table=oregon\|wa_or; through=YYYY-MM-DD; preliminary`) |
 | `local_period` | **a date label**: first local calendar date of a multi-day period the agency printed as one row that is not a single statistical week or month (e.g. "Sep 28-Oct 31"); `period=YYYY-MM-DD/YYYY-MM-DD` in `qualifier` | `wdfw_crc` Buoy 10 weekly table's last row; `wdfw_crc` annual salmon by area (`salmon_annual_by_area`): the first day of the year the row covers — Jan 1 for 1971–1999 (calendar years; 1999 runs to 2000-03-31), Apr 1 from 2000 (license year to Mar 31) |
 | `local_stat_month` | **a date label**: the 1st of the month whose name the agency printed, but the value covers the WDFW **statistical** month — whole Mon–Sun statistical weeks approximating that calendar month; the exact boundaries are not printed, so do not treat it as the calendar month | `wdfw_crc` freshwater salmon by month (Table 23 in 2020) |
 | `local_month` | **a date label**: the 1st of the local calendar month the value covers | `wdfw_crc` sturgeon and steelhead by month (report Methods: calendar months) |
@@ -359,6 +363,7 @@ CMOP SATURN uses `instant_utc` (ERDDAP `time`, UTC). Do not join `local_standard
 | wdfw_ocean_creel | none — a management area, not a point; lat/lon NULL |
 | wdfw_crc | none — WDFW catch areas / river sections, not points; lat/lon NULL |
 | odfw_halibut | none — ports and states of landing, not fishing locations; the pages give no coordinates, so lat/lon NULL (none are looked up) |
+| odfw_ocean_sport | none — a catch area (Leadbetter Pt. WA to Cape Falcon OR), no coordinates printed; lat/lon NULL |
 | odfw_ocean_salmon | none — ports of landing, not fishing locations; the PDFs give no coordinates, so lat/lon NULL (none are looked up) |
 | cmop_saturn | ERDDAP `latitude`/`longitude` per row (nominal station position); `stations` uses the first row's position, else the constants in `cmop_saturn.py` |
 | nwfsc_trawl | haul `latitude_dd`/`longitude_dd`; catch rows take the position of their haul (joined on `trawl_id`) |
@@ -386,6 +391,7 @@ provider's text. Unknown unit combinations raise an error (no mixed units are st
 | boats_sampled, anglers_sampled, chinook_kept, coho_kept | count | anglers, chinook_landed, coho_landed, pink_landed, chinook_landed_cumulative, coho_landed_cumulative | count |
 | est_halibut_landed_net_weight | kg | est_halibut_landed_net_weight_charter, est_halibut_landed_net_weight_private | kg |
 | est_angler_trips, est_chinook_retained, est_coho_retained | count | stat_week_total | odfw_ocean_salmon | "NUMBER OF ANGLER TRIPS" and "NUMBER OF FISH HARVESTED" (Chinook, coho), column "Weekly": ODFW's **preliminary estimates** for one Mon–Sun week of the ocean recreational fishery, per Oregon **port of landing**. Reported catch and effort only. Taken from that week's own report; never recomputed |
+| est_angler_trips, est_chinook_retained, est_coho_retained, est_coho_released, est_chinook_released | count | stat_week_total | odfw_ocean_sport | "No. Angler Trips", "No. Fish Harvested" (Coho, Chinook) and "No. Fish Released" (Coho, Chinook) of ODFW's "Preliminary Oregon Effort and Catch (Leadbetter Point, WA to Cape Falcon, OR)" table, one Mon–Sun week, Oregon-landed, station `ocean_catch_area_columbia_oregon`. Preliminary **estimates**; harvested = `_retained`. The released columns are not in `odfw_ocean_salmon`. The WA & OR table (station `ocean_catch_area_columbia_wa_or`) stores only trips, coho and Chinook harvested; the PDF does not say how its Washington share was obtained. Retained Catch per Angler, Totals and quota percentages are not stored |
 | est_{angler_trips,chinook_retained,coho_retained}_cumulative | count | season_cumulative | odfw_ocean_salmon | the same three measures, column "Cumulative" for the report year: season to the end of that week, as printed. Not the sum of the stored weekly rows: later reports differ by 1 (rounding) or more (ODFW revisions of earlier weeks), and week 17 of 2026 is missing. The prior-year Cumulative columns are not stored |
 
 Conversions applied: `ft^3/s`/`ft3/s` → m3/s × 0.028316846592 (exact, from 1 ft = 0.3048 m);
@@ -421,6 +427,7 @@ NULL on every row is dropped, because it means the buoy has no such sensor (e.g.
 | wdfw_ocean_creel | NULL for a plain count; `missing` (blank), `not_reported` (`-`/`—`), `fishery_closed` ("closed") → value NULL, never 0; `zero_effort` on weekly rows whose counts are all literal 0 (0 kept) | `stat_week=NN; period=start/end`; cumulative rows also get the area section's `*` footnotes (e.g. non-retention mortality assessed to the guideline) |
 | odfw_halibut | NULL for a plain number; `missing` (blank), `not_sampled` ("." — the 2006 page's legend: "no sampling conducted for this fishery"), `not_reported` ("-"), `not_yet_estimated` ("TBD"), `not_available` ("NA") → value NULL, never 0; `footnote` (number printed with "*", value kept); `row_total_mismatch` / `table_total_mismatch` (a listed misprint: the printed row or table total disagrees with the stored values, which are kept as printed; on the 2003 page the summer block's private and total values, whose printed "Season total" is 23 lb short); `preliminary` (2002 port table, headed "* Preliminary estimates"); `erratum_corrected` (a stored cell read through a listed `replace` erratum; none on the 2026-12-20 pages) | `stat_week=NN; period=first/last; dates=<printed>` or `weeks=…; period=…; dates=…` or `start=…; dates=…`, then `table=<printed label>`; plus `footnote=…`, `printed_row_total=…`, `printed_table_total=…` where they apply; South Coast lines `line=<printed line>` (`through=…` when printed); 2002–2004 port rows `period=first/last; dates=<printed>; port=<printed port>; table=All-Depth Landings by Port and Boat Type; subarea_table=<block heading>[; season=<printed label>]; boat_type=all\|charter\|private` (plus `printed_block_total=…`), Washington season line `through=…; row=<printed>; subarea_table=…` |
 | odfw_ocean_salmon | NULL for a plain number. From the legend printed on every report: `not_sampled` (`*`), `closed_salmon` (`**`), `closed_coho` (`***`), `closed_chinook` (`****`) → value NULL, never 0. `closed_salmon_with_count` / `closed_coho_with_count` / `closed_chinook_with_count`: the cell prints the closure mark followed by a number (`***3`); the number is stored because ODFW's own Total row includes it, and `original_value` keeps the cell as printed. `zero_effort`: the port's weekly angler trips are a printed 0 and no weekly fish are printed for it (zeros kept) | `stat_week=NN; period=YYYY-MM-DD/YYYY-MM-DD; preliminary` |
+| odfw_ocean_sport | NULL for a printed number (a printed 0 stays 0). A blank cell → value NULL, `original_value` empty, `quality_flag` `missing`: in 2026 the blanks (Chinook harvested Aug 24-30 and Aug 31-Sep 6, Chinook released Aug 24-30; Oregon table) are red-shaded cells of the closed Chinook fishery in the rendered PDF, but shading is not in the text layer and is not read, so they are not called zero or closed. A week printed with only "NA" has no figures and gives no rows | `period=YYYY-MM-DD/YYYY-MM-DD; table=oregon\|wa_or; through=YYYY-MM-DD; preliminary` |
 | cmop_saturn | `<var>_qc` byte, raw text (NULL if blank): 0 no_qc_performed, 1 good_data, 2 probably_good_data, 3 value_changed, 4 bad_data_that_are_potentially_useful, 5 bad_data, 6 not_used, 7 not_used, 8 interpolated_value, 9 missing_value. Nothing is filtered on it | NULL |
 
 `wdfw_creel` `quality_flag` (missing is never treated as zero):
@@ -558,6 +565,8 @@ unmapped ids are stored as the raw id text.
 | wdfw_ocean_creel | ocean_salmon_quota_report | `ocean_ma1_columbia` | Columbia River Area incl. Oregon (Leadbetter Pt WA – Cape Falcon OR), from https://wdfw.wa.gov/fishing/reports/creel/ocean (current season) and its linked `/archives` page (2016–previous season) | anglers, chinook/coho/pink_landed, *_cumulative | weekly in season (late Jun–Sep) |
 | odfw_ocean_salmon | ocean_sport_salmon_weekly | `ocean_port_astoria` | Port of Astoria: the Oregon port for the Columbia River ocean area (Leadbetter Pt. WA – Cape Falcon OR); station `extra.columbia_river_port` = true. By port of landing — the report prints no catch-area boundaries. Weekly PDFs linked from https://dfw.state.or.us/MRP/salmon/catchindex.asp | est_angler_trips, est_chinook_retained, est_coho_retained, and their `_cumulative` | weekly in season (2026: weeks 11–44, Mar 9 – Nov 1; Astoria has numbers from week 25, Jun 15) |
 | odfw_ocean_salmon | ocean_sport_salmon_weekly | `ocean_port_<port>`: garibaldi, pacific_city, depoe_bay, newport, florence, winchester_bay, charleston, bandon, port_orford, gold_beach, brookings | the other eleven Oregon ports printed in the same table, south of Cape Falcon | same | same |
+| odfw_ocean_sport | ocean_salmon_columbia_catch_area_weekly | `ocean_catch_area_columbia_oregon` | Oregon-landed catch and effort in the Columbia River ocean catch area, Leadbetter Pt. WA to Cape Falcon OR. PDF https://dfw.state.or.us/MRP/salmon/docs/2026_NOF_Sport_Update.pdf, linked from https://dfw.state.or.us/MRP/salmon/catchindex.asp | est_angler_trips, est_chinook_retained, est_coho_retained, est_chinook_released, est_coho_released | weekly in season (2026: Jun 15 – Sep 13 have figures) |
+| odfw_ocean_sport | ocean_salmon_columbia_catch_area_weekly | `ocean_catch_area_columbia_wa_or` | the same area, Washington and Oregon landings together, as printed on page 2 | est_angler_trips, est_chinook_retained, est_coho_retained | same |
 
 `wdfw_crc` (WDFW Washington State Sport Catch Report PDFs, each discovered from its publication page: reports 2018 `…/publications/02158`, 2019 `…/02257`, 2020 `…/02326`, 2021 `…/02469`, i.e. license years Apr 2018–Mar 2022; the annual table comes from the 2020 report only. Other report years are not parsed — see SOURCE_INVENTORY). No coordinates. Station ids are WDFW catch areas, shared across species and report years where the printed area is the same:
 
@@ -671,6 +680,19 @@ below their private rows; those 80 values carry `table_total_mismatch`), within 
 quotas, and the closing 30/40-fathom sentence ("Catch through October 31, 2003 was 1,100 pounds
 out of the 19,797 pound quota"), which names no subarea or port. Rows: 2002 124, 2003 199,
 2004 253.
+
+`odfw_ocean_sport` (the one PDF `YYYY_NOF_Sport_Update.pdf` linked from the same index page; 2026 layout, 3 pages). Pages 1–2 hold the
+Oregon table (week rows × trips, harvested Coho/Chinook, released Coho/Chinook, Retained Catch per Angler) and the WA & OR table, each
+with a Total row, plus a "Preliminary Total Landings through M/D/YYYY" block. The text layer has one item per cell and blank cells
+leave no item, so cells are assigned to columns by horizontal centre (digit 4.4 pt, comma/point 2.2 pt), calibrated on the Total row,
+tolerance 2.5 pt. Checks, per file: title year equals the link's; Oregon and WA & OR headings and the landings block exist once and
+carry one "through" date in the report year; header species order is Coho, Chinook(, Coho, Chinook); every row label is a
+consecutive Monday–Sunday week of the report year; each stored column adds up exactly to its printed Total; the Oregon table's
+retained Chinook and coho and the combined table's equal the landings block's "Oregon" and "Total Landings" lines. A file that fails
+is archived and skipped whole with a `SKIPPED …` note. Retained Catch per Angler is compared with (coho + chinook) / trips and a
+disagreement is reported in the run note only (2026: WA & OR June 15-21 prints 0.76, the Oregon-only figure; the counts give 0.80);
+the column is not stored. Rows: 104 for 2026 (13 weeks × 5 Oregon + 13 weeks × 3 combined; three NULL `missing`). Re-running
+replaces rows of the same week (same key) when ODFW re-issues the file; earlier PDFs stay in the raw archive.
 
 `odfw_ocean_salmon` (weekly PDFs linked from https://dfw.state.or.us/MRP/salmon/catchindex.asp;
 one layout, 2026). Each report is one page with a row per port and twelve cells per row; six are

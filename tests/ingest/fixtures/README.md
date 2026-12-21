@@ -241,3 +241,11 @@ unedited; the `.pdf` is the captured file, byte for byte. Source URLs are
 Week 17 was also requested by that capture (it is linked on the index) and answered HTTP 404, so
 there is no fixture for it; the test for that case uses a 404 written in the test.
 
+
+**ODFW Columbia River catch-area weekly salmon update** (`odfw_ocean_sport` tests). Downloaded 2026-12-21
+(about 21:06 UTC, direct `curl`/`pypdf` from the developer machine; no login).
+
+| file | bytes | source URL | sha256 | what it covers |
+|---|---:|---|---|---|
+| `odfw_ocean_nof_sport_update_2026_20261221.pdf` | 177,473 | https://dfw.state.or.us/MRP/salmon/docs/2026_NOF_Sport_Update.pdf (`Last-Modified` 2026-09-22 19:08 GMT; "Updated through September 13, 2026") | `9f11f7bff3f7b716445a258a9db963e08245a19300aa0b337a3c1a22c04e9d0b` | the whole file, byte for byte (3 pages): Oregon table with released fish, WA & OR table, landings block |
+| `odfw_ocean_nof_catchindex_excerpt_20261221.html` | | https://dfw.state.or.us/MRP/salmon/catchindex.asp, lines 424–433 verbatim after an added `<!-- excerpt -->` comment | page `643155d8b528d7c1a300d2aeb6f11f881c9783ee3e54666797e8e9614fa42f14` (same page as the `odfw_ocean_salmon` capture) | the NOF and SOF headline links |
