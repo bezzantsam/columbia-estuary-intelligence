@@ -4,7 +4,7 @@
 
 14 registered pipelines plus a bathymetry catalog, one SQLite store (schema 1.2, with
 migrations), a raw archive, `docs/SOURCE_INVENTORY.md` and `docs/DATA_DICTIONARY.md`.
-Offline suite on 2026-12-21: 357 passed, 1 skipped (opt-in check over all captured halibut pages),
+Offline suite on 2026-12-21: 370 passed, 1 skipped (opt-in check over all captured halibut pages),
 no expected failures (the signed-URL redaction gap in the satellite QA code was fixed).
 
 **Live confirmation.** `.github/workflows/live-ingest.yml` runs on every push to
