@@ -186,6 +186,18 @@ class Fetcher:
     """
 
     RETRY_STATUSES = (429, 500, 502, 503, 504)
+    # ERDDAP answers 404 "Currently unknown datasetID" while it reloads a
+    # dataset (seen on CoastWatch for ncdcOisst21Agg_LonPM180, 2026-12-20; the
+    # same ID worked again shortly after). Treat that one body as transient.
+    TRANSIENT_404_MARKERS = (b"Currently unknown datasetID",)
+
+    def _is_transient(self, status: int, response: Any) -> bool:
+        if status in self.RETRY_STATUSES:
+            return True
+        if status == 404:
+            body = response.content or b""
+            return any(marker in body for marker in self.TRANSIENT_404_MARKERS)
+        return False
 
     def __init__(self, archive: "RawArchive | None", session: Any = None,
                  timeout: float = 60, retries: int = 5, backoff: float = 2.0,
@@ -215,7 +227,8 @@ class Fetcher:
                     delay = max(delay, float(header))
             except ValueError:
                 pass
-            if int(response.status_code) == 429:
+            if int(response.status_code) in (429, 404):
+                # Rate limits and ERDDAP dataset reloads both take minutes.
                 delay = max(delay, 60.0 * (attempt + 1))
         return min(delay, self.max_wait)
 
@@ -236,7 +249,7 @@ class Fetcher:
                     return self._payload(request, response, status)
                 last_error = SourceUnavailable(
                     f"HTTP {status} from {request.url}: {response.content[:300]!r}")
-                if status not in self.RETRY_STATUSES:
+                if not self._is_transient(status, response):
                     break
             if attempt < self.retries:
                 self.sleep(self._retry_delay(attempt, response))

@@ -146,6 +146,22 @@ def test_rate_limit_honours_retry_after_and_waits_at_least_a_minute():
     assert sleeps == [60.0, 120.0]
 
 
+def test_erddap_dataset_reload_404_is_retried_but_plain_404_is_not():
+    req = Request("https://example.test/erddap/info/x/index.csv", None, "ds")
+    reload_body = b'Error {\n    code=404;\n    message="Not Found: Currently unknown datasetID=x";\n}\n'
+    responses = [FakeResponse(reload_body, 404), FakeResponse(b"{}", 200)]
+    session = FakeSession([])
+    session.get = lambda url, params=None, timeout=None, headers=None: responses.pop(0)
+    sleeps = []
+    assert Fetcher(None, session=session, sleep=sleeps.append).get(req).status == 200
+    assert sleeps == [60.0]
+
+    plain = FakeSession([("", FakeResponse(b"Not Found", 404))])
+    with pytest.raises(SourceUnavailable):
+        Fetcher(None, session=plain, sleep=lambda s: None).get(req)
+    assert len(plain.calls) == 1
+
+
 def test_min_interval_spaces_requests():
     now = [0.0]
     sleeps = []
