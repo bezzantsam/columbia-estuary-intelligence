@@ -1,0 +1,247 @@
+name: Store backfill (durable data store)
+
+# Restores the ingestion store from the rolling release `data-store`, backfills the requested
+# window from the public agency sites, and publishes the store back as release assets, so data
+# outlasts the 14-day workflow artifacts. See docs/DATA_STORE.md.
+#
+# No secrets: only the workflow's own GITHUB_TOKEN, with contents: write to manage the release.
+# Nothing is committed to the repository. No satellite imagery is ever packed.
+#
+# Triggers: run by hand (Actions > Store backfill > Run workflow). The push trigger exists only
+# so the workflow could be proven before it reached main (a workflow can be dispatched by hand
+# only once it is on the default branch). It fires on the one test branch named below and
+# never on main; remove it, and the PUSH_TEST_* values, at or after merge.
+on:
+  workflow_dispatch:
+    inputs:
+      sources:
+        description: "Source ids separated by spaces (see `python -m estuary_intelligence.ingest sources`), or `all`"
+        required: true
+        default: "noaa_coops usgs_waterdata ndbc"
+      start:
+        description: "First day, YYYY-MM-DD (inclusive)"
+        required: true
+      end:
+        description: "Last day, YYYY-MM-DD (inclusive)"
+        required: true
+  push:
+    branches: [claude/durable-store-20261221]
+    paths:
+      - .github/workflows/store-backfill.yml
+      - scripts/store_release.py
+
+permissions:
+  contents: write   # create the `data-store` release and upload assets to it; nothing else
+
+# One run at a time, across all branches: two runs must never race on the release asset.
+# A run that arrives while another is in progress waits (GitHub keeps one waiting run per
+# group; a third arriving while one waits replaces the waiting one, so start runs one by one).
+concurrency:
+  group: data-store-release
+  cancel-in-progress: false
+
+env:
+  TAG: data-store
+  STORE: data/processed/cei.sqlite
+  GH_TOKEN: ${{ github.token }}
+  GH_REPO: ${{ github.repository }}
+  # Used only by the push trigger on the test branch (see the note at the top).
+  PUSH_TEST_SOURCES: "noaa_coops usgs_waterdata ndbc"
+  PUSH_TEST_START: "2026-12-13"
+  PUSH_TEST_END: "2026-12-19"
+
+jobs:
+  backfill:
+    runs-on: ubuntu-latest
+    timeout-minutes: 340
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - name: Install
+        run: python -m pip install -e '.[pdf]'
+
+      - name: Resolve the request
+        id: req
+        env:
+          IN_SOURCES: ${{ inputs.sources }}
+          IN_START: ${{ inputs.start }}
+          IN_END: ${{ inputs.end }}
+        run: |
+          set -euo pipefail
+          if [ "$GITHUB_EVENT_NAME" = "push" ]; then
+            IN_SOURCES="$PUSH_TEST_SOURCES"; IN_START="$PUSH_TEST_START"; IN_END="$PUSH_TEST_END"
+          fi
+          export IN_SOURCES IN_START IN_END
+          python - <<'PY' >> "$GITHUB_OUTPUT"
+          import os, sys
+          from datetime import date
+          from estuary_intelligence.ingest.sources import REGISTRY
+          raw = os.environ["IN_SOURCES"].replace(",", " ").split()
+          ids = sorted(REGISTRY) if raw == ["all"] else raw
+          bad = [s for s in ids if s not in REGISTRY]
+          if bad or not ids:
+              sys.exit(f"unknown source ids {bad}; known: {sorted(REGISTRY)}")
+          start, end = date.fromisoformat(os.environ["IN_START"]), date.fromisoformat(os.environ["IN_END"])
+          if end < start:
+              sys.exit("end precedes start")
+          print(f"sources={' '.join(ids)}")
+          print(f"start={start}")
+          print(f"end={end}")
+          PY
+
+      - name: Download the current store from the release, if there is one
+        id: prev
+        run: |
+          set -euo pipefail
+          mkdir -p prev
+          if names=$(gh release view "$TAG" --json assets --jq '.assets[].name' 2> prev/err.txt); then
+            echo "release_exists=true" >> "$GITHUB_OUTPUT"
+            printf '%s\n' "$names" > prev/assets.txt
+            echo "asset_count=$(grep -c . prev/assets.txt || true)" >> "$GITHUB_OUTPUT"
+            if grep -qx 'store-manifest.json' prev/assets.txt; then
+              gh release download "$TAG" --dir prev --pattern 'store-manifest*.json'
+              archive=$(python -c "import json; print(json.load(open('prev/store-manifest.json'))['archive']['name'])")
+              gh release download "$TAG" --dir prev --pattern "$archive"
+              echo "archive=$archive" >> "$GITHUB_OUTPUT"
+              echo "store_exists=true" >> "$GITHUB_OUTPUT"
+            elif grep -q '^cei-store\.sqlite' prev/assets.txt; then
+              echo "::error::The release has a store asset but no store-manifest.json. Refusing to continue: a fresh store must not replace an unverified one. See docs/DATA_STORE.md (recovery)."
+              exit 1
+            else
+              echo "store_exists=false" >> "$GITHUB_OUTPUT"
+            fi
+          elif grep -qi 'release not found' prev/err.txt; then
+            echo "release_exists=false" >> "$GITHUB_OUTPUT"
+            echo "store_exists=false" >> "$GITHUB_OUTPUT"
+            echo "asset_count=0" >> "$GITHUB_OUTPUT"
+          else
+            # Any other error (network, permissions) must stop the run: treating it as
+            # "no store yet" would publish a fresh store over the real one.
+            cat prev/err.txt
+            echo "::error::Could not read the $TAG release; stopping before anything is changed."
+            exit 1
+          fi
+
+      # If this step fails (checksum, integrity or row-count mismatch) the job stops here and
+      # nothing is uploaded. The rolling manifest is tried first, then dated ones, newest first,
+      # which covers an earlier run that replaced the store but died before the manifest.
+      - name: Restore and verify the store
+        if: steps.prev.outputs.store_exists == 'true'
+        env:
+          ARCHIVE: ${{ steps.prev.outputs.archive }}
+        run: |
+          set -euo pipefail
+          args=(--manifest prev/store-manifest.json)
+          for m in $(ls prev/store-manifest-*.json 2>/dev/null | sort -r); do args+=(--manifest "$m"); done
+          python scripts/store_release.py restore --archive "prev/$ARCHIVE" "${args[@]}" \
+            --store "$STORE" --write-manifest prev/used-manifest.json
+
+      - name: Backfill
+        id: backfill
+        env:
+          SOURCES: ${{ steps.req.outputs.sources }}
+          START: ${{ steps.req.outputs.start }}
+          END: ${{ steps.req.outputs.end }}
+        run: |
+          set -uo pipefail
+          failed=""
+          for sid in $SOURCES; do
+            echo "::group::$sid $START..$END"
+            if ! python -m estuary_intelligence.ingest --data-dir data backfill --source "$sid" --start "$START" --end "$END"; then
+              failed="$failed $sid"
+            fi
+            echo "::endgroup::"
+          done
+          echo "failed=${failed# }" >> "$GITHUB_OUTPUT"
+          if [ -n "$failed" ]; then echo "::warning::Backfill failed for:$failed (windows that completed are kept)"; fi
+
+      - name: Pack the store and this run's raw responses
+        id: pack
+        env:
+          SOURCES: ${{ steps.req.outputs.sources }}
+          START: ${{ steps.req.outputs.start }}
+          END: ${{ steps.req.outputs.end }}
+          FAILED: ${{ steps.backfill.outputs.failed }}
+          STORE_EXISTED: ${{ steps.prev.outputs.store_exists }}
+        run: |
+          set -euo pipefail
+          stamp=$(date -u +%Y%m%dT%H%M%SZ)
+          label="${stamp}-run${GITHUB_RUN_ID}"
+          python scripts/store_release.py pack-raw --raw-dir data/raw --out dist --label "$label"
+          note=$(python -c "import json,os; e=os.environ; print(json.dumps({'sources': e['SOURCES'].split(), 'start': e['START'], 'end': e['END'], 'failed_sources': e['FAILED'].split(), 'workflow_run_id': e['GITHUB_RUN_ID'], 'run_attempt': e['GITHUB_RUN_ATTEMPT'], 'event': e['GITHUB_EVENT_NAME'], 'ref': e['GITHUB_REF_NAME']}))")
+          args=(--store "$STORE" --out dist --raw-info dist/raw-info.json --run-note "$note")
+          if [ "$STORE_EXISTED" = "true" ]; then args+=(--previous-manifest prev/used-manifest.json); fi
+          python scripts/store_release.py pack "${args[@]}" | tee dist/summary.md
+          rm -f dist/raw-info.json
+          cp dist/store-manifest.json "dist/store-manifest-${label}.json"
+          echo "label=$label" >> "$GITHUB_OUTPUT"
+          {
+            echo "## Store backfill: $SOURCES, $START to $END"
+            echo
+            cat dist/summary.md
+            if [ -n "$FAILED" ]; then echo; echo "**Failed sources:** $FAILED"; fi
+          } >> "$GITHUB_STEP_SUMMARY"
+
+      - name: Publish to the release
+        env:
+          RELEASE_EXISTS: ${{ steps.prev.outputs.release_exists }}
+          STORE_EXISTED: ${{ steps.prev.outputs.store_exists }}
+          ASSET_COUNT: ${{ steps.prev.outputs.asset_count }}
+          LABEL: ${{ steps.pack.outputs.label }}
+        run: |
+          set -euo pipefail
+          # Last guard: a store that existed must have been restored and built on.
+          if [ "$STORE_EXISTED" = "true" ]; then
+            python -c "import json,sys; m=json.load(open('dist/store-manifest.json')); sys.exit(0 if m.get('previous') else 'manifest has no previous store; refusing to upload')"
+          fi
+          if [ "$RELEASE_EXISTS" != "true" ]; then
+            cat > dist/release-notes.md <<'EOF'
+          Rolling copy of the Columbia Estuary Intelligence ingestion store (SQLite, compressed).
+
+          Public agency observations as ingested by the pipelines in this repository. Row counts,
+          date ranges, checksums and the code commit are in `store-manifest.json`. This is not a
+          research result: values are as the agencies published them, many provisional, with no
+          analysis applied. It contains no satellite imagery.
+
+          How to restore and verify it: `docs/DATA_STORE.md`.
+          EOF
+            gh release create "$TAG" --prerelease --latest=false \
+              --title "Data store (rolling, public agency observations)" --notes-file dist/release-notes.md
+          fi
+          archive=$(python -c "import json; print(json.load(open('dist/store-manifest.json'))['archive']['name'])")
+          # Order matters. The dated manifest and raw archive go first; then the store; the
+          # rolling manifest last. If the run dies between the last two, the next restore
+          # still finds a dated manifest that matches the store.
+          first=("dist/store-manifest-${LABEL}.json")
+          for f in dist/raw-*.tar.*; do if [ -e "$f" ]; then first+=("$f"); fi; done
+          gh release upload "$TAG" "${first[@]}" --clobber
+          gh release upload "$TAG" "dist/$archive" --clobber
+          gh release upload "$TAG" dist/store-manifest.json --clobber
+          # Remove a store asset left over from a different compression, if any.
+          for old in $(gh release view "$TAG" --json assets --jq '.assets[].name' | grep '^cei-store\.sqlite' | grep -vx "$archive" || true); do
+            gh release delete-asset "$TAG" "$old" --yes
+          done
+          # Read back what the release now serves and compare with the manifest.
+          expected=$(python -c "import json; print(json.load(open('dist/store-manifest.json'))['archive']['bytes'])")
+          actual=$(gh release view "$TAG" --json assets --jq ".assets[] | select(.name==\"$archive\") | .size")
+          if [ "$expected" != "$actual" ]; then
+            echo "::error::Uploaded store is $actual bytes; manifest says $expected."
+            exit 1
+          fi
+          mkdir check && gh release download "$TAG" --dir check --pattern store-manifest.json
+          cmp check/store-manifest.json dist/store-manifest.json
+          count=$(gh release view "$TAG" --json assets --jq '.assets | length')
+          echo "Release now has $count assets."
+          if [ "$count" -gt 800 ]; then
+            echo "::warning::The $TAG release has $count assets (limit 1000). Move old raw archives and dated manifests to an archive release; see docs/DATA_STORE.md."
+          fi
+
+      - name: Fail if any source failed
+        if: steps.backfill.outputs.failed != ''
+        env:
+          FAILED: ${{ steps.backfill.outputs.failed }}
+        run: |
+          echo "::error::Backfill failed for: $FAILED. Completed windows were published; re-run the same window to fill the rest."
+          exit 1
