@@ -1,0 +1,2 @@
+# This capture branch only needs the WDFW Sport Catch Report pages and PDFs.
+wdfw_crc
