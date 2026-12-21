@@ -50,7 +50,7 @@ An entry's "Years" range comes from provider metadata when the provider exposes 
 | WDFW freshwater creel (Socrata) | `https://data.wa.gov/resource/dpqw-kc2b.json` (also `6y4e-8ftk`, `nbd2-vdmz`) | 2020-05 to 2026-12 | JSON API | daily | **VERIFIED**, but no lower Columbia or Buoy 10 rows |
 | WDFW catch record card estimates; Ocean Sampling Program Marine Area 1 | Annual PDFs (e.g. `wdfw.wa.gov/publications/02326`) | ~2-year lag | PDF | annual | **PIPELINE** `wdfw_crc` for the 2020 report (captured 2026-12-20; see findings below). Other years and the Ocean Sampling Program reports not yet checked |
 | Bathymetry: NCEI CUDEM 1/9 arc-second topobathy (~3 m) | Tile list from OCM index `coast.noaa.gov/htdata/raster2/elevation/NCEI_ninth_Topobathy_2014_8483/columbia_river/index.html`; sizes from S3 listing `noaa-nos-coastal-lidar-pds.s3.amazonaws.com/?list-type=2&prefix=dem/NCEI_ninth_Topobathy_2014_8483/columbia_river/`; bounds and datums (NAD83 / NAVD88 height, m) from NOAA's mosaic VRT `.../NCEI_ninth_Topobathy_2014_m8483_EPSG-4269.vrt` | 2024v1 | ~3 m; GeoTIFF, 17 tiles, 197–224 MB each (3.67 GB) | occasional | **PIPELINE/catalog** `bathymetry-catalog` → `bathymetry_assets` (kind `dem_tile`, metadata only). Tiles fetched on demand with `fetch-asset`. Metadata: no access restriction stated; no-warranty and "not to be used for navigation" constraints |
-| Bathymetry: USACE eHydro channel surveys | ArcGIS `services7.arcgis.com/n1YM8pTrFmm7L4hs/arcgis/rest/services/eHydro_Survey_Data/FeatureServer/0/query` (layer SurveyJob, maxRecordCount 2000), envelope filter + `resultOffset` paging; each survey links a ZIP (`sourcedatalocation`) | 1981-10-21 → 2026-11-24 (3,691 surveys in 46.0–46.4 N, 124.3–123.2 W; all CENWP, 48 channel areas) | per survey; JSON plus ZIP (XYZ, PDF, GDB…) | per survey, days after | **PIPELINE/catalog** `bathymetry-catalog` → `bathymetry_assets` (kind `survey`). Vertical datum not in the index; since 2026-12-20 `fetch-asset` reads it from the survey ZIP's FGDC XML (`<job>.XML` at the ZIP root) into `vertical_datum`/`vertical_units` (two CENWP surveys of 2026-11-24 checked: `SD (Columbia River Datum: CRD)`, `usSurveyFoot`, depths positive down; CRD offset above NAVD 88 stated per river mile in the abstract). Horizontal = source projection of the files. License not checked (USACE federal data) |
+| Bathymetry: USACE eHydro channel surveys | ArcGIS `services7.arcgis.com/n1YM8pTrFmm7L4hs/arcgis/rest/services/eHydro_Survey_Data/FeatureServer/0/query` (layer SurveyJob, maxRecordCount 2000), envelope filter + `resultOffset` paging; each survey links a ZIP (`sourcedatalocation`) | 1981-10-21 → 2026-11-24 (3,691 surveys in 46.0–46.4 N, 124.3–123.2 W; all CENWP, 48 channel areas) | per survey; JSON plus ZIP (XYZ, PDF, GDB…) | per survey, days after | **PIPELINE/catalog** `bathymetry-catalog` → `bathymetry_assets` (kind `survey`). Vertical datum not in the index; since 2026-12-20 `fetch-asset` reads it from the survey ZIP's FGDC XML (`<job>.XML` at the ZIP root) into `vertical_datum`/`vertical_units` (two CENWP surveys of 2026-11-24 checked: `SD (Columbia River Datum: CRD)`, `usSurveyFoot`, depths positive down; CRD offset above NAVD 88 stated per river mile in the abstract). Since 2026-12-21 `bathymetry-datum` reads the same XML by HTTP Range without the ZIP and stores the stated datum and NAVD 88 offsets as fields (`datum_name`, `datum_parse_status`, `datum_parsed_json`); see "Columbia River Datum and NAVD 88" below. Live on 2026-12-21: 235 of the 236 surveys dated 2026 read (CRD 142, MLLW 93; 206 `exact`, 29 `stated_with_issues`); the 3,455 older surveys not read yet. Survey soundings, not for navigation (the surveys' own purpose line says so). Horizontal = source projection of the files. License not checked (USACE federal data) |
 | Astoria 1/3 arc-second DEM | upwell ERDDAP info page responds, griddap returns 404; NCEI THREDDS timed out | 2012 | | | **PARTIAL** |
 | Tidal current predictions | CO-OPS `api.tidesandcurrents.noaa.gov/api/prod/datagetter` product `currents_predictions` (no key); 19 stations PCT1106–PCT1251 from mdapi `stations.json?type=currentpredictions` inside 45.9–46.5 N, 124.3–122.8 W (checked 2026-12-20) | predictions exist for past and future dates (2000 verified) | flood/ebb/slack events; JSON; 31 days per request | n/a (harmonic predictions) | **PIPELINE** `noaa_currents`. **Predictions, not measurements.** `Velocity_Major` cm/s → m/s, sign kept (+ flood, − ebb). CO-OPS answered a fast multi-year backfill with HTTP 403 on 2026-12-20, so requests are paced 2 s apart. Public domain |
 | Observed currents | No active CO-OPS current station or PORTS in the box. Survey stations cl2206 (2022–2024) and CLR2207 have pages only | | | | **NOT FOUND** as live data |
@@ -79,3 +79,48 @@ marine tables are calendar 2020). Every page has a text layer.
 Cells are placed by x position because pypdf's plain text drops blank cells: `pdf_words.page_words`
 reads each word's position from the text layer (no OCR) and each number is assigned to the header it
 is right-aligned under (±6 pt), or the parse raises.
+
+## Columbia River Datum and NAVD 88: what the surveys state and what it was checked against (2026-12-21)
+
+Each eHydro survey abstract states the sounding datum and how far that datum is above or below
+NAVD 88 at one to three Columbia River miles (wordings and counts in docs/DATA_DICTIONARY.md).
+The stored values are those statements only. The sources below were looked for as an independent
+check. Where they differ from the survey text, both numbers are given and neither is preferred.
+Survey depths are soundings on the survey date and are not navigation advice.
+
+| Source | Address | What it contains | Read? |
+|---|---|---|---|
+| USACE Portland District CRD profile (the definition: CRD relative to NAVD 88 at each river mile) | no public address found | NOAA's H11855 report says it defines CRD against OPUS-derived NAVD 88 "for each River Mile (RM) from RM 23 to RM 145 on the Columbia River and RM 0 to RM 26 on the Willamette River" and that Portland District, "the designated stewards of CRD", uses it for hydrographic surveys and dredging | **NOT FOUND.** Two web searches on 2026-12-21 found no USACE page or file holding the table. The per-survey abstracts are the only place the USACE values were seen. Nobody was contacted |
+| NOAA notice "Updates to Columbia River Datum (CRD) references at 5 PORTS stations" | `https://tidesandcurrents.noaa.gov/crd.html` (HTTP 404 on 2026-12-21; read from `https://web.archive.org/web/2024/https://tidesandcurrents.noaa.gov/crd.html`) | CRD history (1912 USACE study; first defined against NGVD 29, now NAVD 88); "used as NOAA chart datum above river mile 22"; USACE supplied updated offsets in 2014; station datum minus updated CRD at Skamokawa 9440569 (−0.018 m), Wauna 9439099 (−0.044 m), Longview, St. Helens, Vancouver. No river-mile table | yes (archived copy) |
+| NOAA CO-OPS published bench mark sheets | `https://tidesandcurrents.noaa.gov/benchmarks/9440569.html` (Skamokawa, published 2023-05-03), `.../9439099.html` (Wauna, published 2023-12-22) | tidal datums and NAVD 88 "referred to Columbia River Datum (CRD), in METERS"; text says CRD is "used as chart datum above river mile 23" | yes |
+| NOAA CO-OPS datums API | `https://api.tidesandcurrents.noaa.gov/mdapi/prod/webapi/stations/<id>/datums.json?units=english` for 9440581, 9439011, 9439040, 9440569, 9439099 | MLLW, NAVD88 and `CRD_OFFSET` on station datum, feet, tidal epoch 1983–2001 | yes |
+| NOAA survey H11855 descriptive report, section C (David Evans and Associates, March 2009) | `https://data.ngdc.noaa.gov/platforms/ocean/nos/coast/H10001-H12000/H11855/TIDES/H11855.tn.pdf` | describes the USACE profile; Table 7: "Revised CRD Value to 0.398m NAVD88 from CO-OPS 0.469m NAVD88" at Wauna 9439099; Table 6: 0.804 m (revised) and 0.764 m (CO-OPS) at Longview; notes known NGS level-line differences across the river and the use of GEOID 03 | yes (3 pages) |
+| NOAA Technical Memorandum NOS CS 22 (VDatum for north/central California, Oregon and western Washington) | `https://repository.library.noaa.gov/view/noaa/2526/noaa_2526_DS1.pdf` | a search result says it has a section on CRD ties to the ellipsoid | **not read** (HTTP 403 to the scripted request; too large for the page reader). Whether NOAA VDatum offers CRD as a datum was not verified |
+
+Comparison (survey text against NOAA). Gauges are matched to reaches by place name. The CO-OPS
+position of four of the five gauges lies inside the catalogued extent of the reach named; the
+Hammond gauge is about 0.3 km east of the Hammond Boat Basin survey extent. NOAA gives no river
+mile for a gauge, so no value was moved along the river:
+
+| Place | Survey abstracts state (reach, river mile) | NOAA value | Difference |
+|---|---|---|---|
+| Hammond | MLLW 0.09 ft below NAVD 88 at RM 8.6 (`CM_08_HMB`) | 9439011: MLLW 2.50 ft, NAVD88 2.56 ft on station datum, so MLLW 0.06 ft below | agree within 0.03 ft |
+| Cape Disappointment / Baker Bay | MLLW 0.22 ft below at RM 2.6 (`CM_01_BB1`); 0.23 ft below at RM 2.0 (`CL_00_MCR` and the other entrance reaches) | 9440581: MLLW 52.27 ft, NAVD88 52.73 ft, so MLLW 0.46 ft below | same direction, NOAA 0.23–0.24 ft further below |
+| Tongue Point (CO-OPS "Astoria") | MLLW 0.29 ft **below** at RM 17.5 (`CL_05_TNG`) | 9439040: MLLW 2.23 ft, NAVD88 2.02 ft, so MLLW 0.21 ft **above** | **disagree**: 0.50 ft apart and opposite direction |
+| Skamokawa | CRD 1.34 ft above at RM 32.9, 1.37 ft at RM 34.6, 1.40 ft at RM 36.6 (`CL_09_SKM`) | 9440569 bench mark sheet: NAVD88 = −0.380 m referred to CRD, so CRD 0.380 m (1.25 ft) above; the API agrees (NAVD88 −1.31 ft and `CRD_OFFSET` −0.06 ft on station datum) | NOAA 0.09–0.15 ft lower than each stated point |
+| Wauna | CRD 1.45 ft above at RM 40.3, 1.46 ft at RM 43.3 (`CL_11_WAN`) | 9439099: no NAVD 88 value published. H11855 (2009): revised CRD 0.398 m (1.31 ft) above NAVD 88, earlier CO-OPS value 0.469 m (1.54 ft) | survey text lies between the two 2009 figures, 0.08–0.15 ft from each |
+
+The comparison does not say which side is right. The H11855 report gives one reason the two
+families can differ: USACE ties CRD to OPUS-derived (GPS) NAVD 88 heights, and the abstracts name
+Geoid 09, while CO-OPS bench marks carry levelled NAVD 88 heights and tidal datums of the
+1983–2001 epoch computed from low-river months. The Tongue Point difference is larger than the
+others and is not explained by anything read here. Two provider statements look like slips and
+are stored as written and flagged, not corrected: "1.30 feet below at River Mile 32.2" between
+"above" values at river miles 28.9 and 32.9 (`*_08_BKW`), and "CRD is 0.82 above" with no unit
+(`*_06_MLN`).
+
+On the MLLW/CRD boundary: the survey abstracts put every reach with a stated river mile of 17.5
+or less on MLLW and every reach from river mile 23.3 up on CRD (one small-channel survey,
+`CM_14_CC1_20170210_CS`, says MLLW and then quotes a CRD offset). NOAA says CRD is chart datum
+"above river mile 22" (notice) or "above river mile 23" (bench mark sheets). The two are
+consistent; no survey text states the boundary itself.
