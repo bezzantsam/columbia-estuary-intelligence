@@ -3,6 +3,10 @@ against them. Every file goes to ``captures/<UTC date>/`` with a manifest entry 
 URL, final URL, HTTP status, SHA-256, bytes and retrieval time. Files are saved exactly as
 received. Only addresses already recorded in docs/SOURCE_INVENTORY.md, or linked from those
 pages, are fetched.
+
+``python scripts/ci_capture.py`` runs every job; ``python scripts/ci_capture.py odfw_ocean_salmon``
+(any of the names in ``JOBS``) runs only the named ones, so a new parser's files can be captured
+without asking every other provider again.
 """
 from __future__ import annotations
 
@@ -27,6 +31,12 @@ MAX_TOTAL = 120_000_000
 
 ODFW_COLUMBIA = "https://dfw.state.or.us/fish/OSCRP/CRM/sport_fishery_updates/columbia.asp"
 ODFW_HALIBUT = "https://dfw.state.or.us/MRP/finfish/halibut/estimates.asp"
+ODFW_OCEAN_SALMON = "https://dfw.state.or.us/MRP/salmon/catchindex.asp"
+# Weekly sport reports to save, if the index links them: first of the season, a week the index
+# links but the server did not have on 2026-12-21 (17), weeks with mixed cells such as "***3",
+# the week Astoria opens, the season peak, and the latest.
+ODFW_OCEAN_SALMON_WEEKS = (11, 17, 19, 25, 33, 37, 39, 44)
+_OCEAN_SPORT_PDF = re.compile(r"/Wk_(\d{1,2})_(\d{4})_Sport_Salmon_Estimates\.pdf$", re.I)
 WDFW_CRC = "https://wdfw.wa.gov/publications/02326"
 EHYDRO = ("https://services7.arcgis.com/n1YM8pTrFmm7L4hs/arcgis/rest/services/"
           "eHydro_Survey_Data/FeatureServer/0/query")
@@ -133,10 +143,33 @@ def capture_halibut_years(cap, index_html: bytes, pause: float = 1.0) -> dict[in
     return years
 
 
-def main() -> int:
-    day = datetime.now(timezone.utc).strftime("%Y-%m-%d")
-    cap = Capture(Path("captures") / day)
+def capture_odfw_ocean_salmon(cap, weeks=ODFW_OCEAN_SALMON_WEEKS, pause: float = 2.0) -> list:
+    """Save the ODFW ocean salmon catch index and a few of the weekly sport PDFs it links.
 
+    Every sport-report link found on the page is written to the links file; only ``weeks`` are
+    fetched, and only from the page's own links (a week the page does not link is not requested).
+    """
+    page = cap.get(ODFW_OCEAN_SALMON, "odfw_ocean_salmon_catchindex.html")
+    if not page:
+        return []
+    found: dict[tuple[int, int], dict] = {}
+    for url, text in pdf_links(page, ODFW_OCEAN_SALMON, "dfw.state.or.us"):
+        m = _OCEAN_SPORT_PDF.search(urlparse(url).path)
+        if m:
+            key = (int(m.group(2)), int(m.group(1)))
+            found.setdefault(key, {"year": key[0], "week": key[1], "url": url, "link_texts": []})
+            found[key]["link_texts"].append(text)
+    links = [found[k] for k in sorted(found)]
+    (cap.root / "odfw_ocean_salmon_sport_links.json").write_text(json.dumps(links, indent=2))
+    for rec in links:
+        if rec["week"] in weeks:
+            if pause:
+                time.sleep(pause)
+            cap.get(rec["url"], f"odfw_ocean_salmon_Wk_{rec['week']:02d}_{rec['year']}_Sport.pdf")
+    return links
+
+
+def capture_odfw_columbia(cap) -> None:
     page = cap.get(ODFW_COLUMBIA, "odfw_columbia_index.html")
     if page:
         links = pdf_links(page, ODFW_COLUMBIA, "dfw.state.or.us")
@@ -146,15 +179,21 @@ def main() -> int:
             if not name.lower().startswith("odfw_b10_"):   # B10 PDFs already have a pipeline
                 cap.get(url, name)
 
+
+def capture_odfw_halibut(cap) -> None:
     halibut = cap.get(ODFW_HALIBUT, "odfw_halibut_estimates.html")
     if halibut:
         capture_halibut_years(cap, halibut)
 
+
+def capture_wdfw_crc(cap) -> None:
     pub = cap.get(WDFW_CRC, "wdfw_publication_02326.html")
     if pub:
         for url, _ in pdf_links(pub, WDFW_CRC, "wdfw.wa.gov")[:3]:
             cap.get(url, "wdfw_" + safe(Path(urlparse(url).path).name))
 
+
+def capture_ehydro(cap) -> None:
     q = {"where": "1=1", "geometry": ",".join(map(str, ESTUARY)), "geometryType": "esriGeometryEnvelope",
          "inSR": "4326", "spatialRel": "esriSpatialRelIntersects", "outFields": "*",
          "orderByFields": "surveydatestart DESC", "resultRecordCount": "3",
@@ -176,6 +215,27 @@ def main() -> int:
                             out.write_bytes(zf.read(info))
                     (cap.root / ("ehydro_" + safe(str(a.get("surveyjobidpk"))) + "__zip_listing.json")).write_text(
                         json.dumps([[i.filename, i.file_size] for i in zf.infolist()], indent=2))
+
+
+JOBS = {
+    "odfw_columbia": capture_odfw_columbia,
+    "odfw_halibut": capture_odfw_halibut,
+    "odfw_ocean_salmon": capture_odfw_ocean_salmon,
+    "wdfw_crc": capture_wdfw_crc,
+    "ehydro": capture_ehydro,
+}
+
+
+def main(argv: list[str] | None = None) -> int:
+    names = list(sys.argv[1:] if argv is None else argv) or list(JOBS)
+    unknown = [n for n in names if n not in JOBS]
+    if unknown:
+        print(f"unknown capture job(s) {unknown}; choose from {sorted(JOBS)}", file=sys.stderr)
+        return 2
+    day = datetime.now(timezone.utc).strftime("%Y-%m-%d")
+    cap = Capture(Path("captures") / day)
+    for name in names:
+        JOBS[name](cap)
     cap.write_manifest()
     ok = sum(1 for m in cap.manifest if m.get("status") == 200)
     print(f"::notice title=Capture summary::{ok} of {len(cap.manifest)} requests returned 200; "

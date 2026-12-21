@@ -140,3 +140,25 @@ every table on them takes part in a check (port rows against subarea blocks and 
 
 The other 18 season pages of that capture are not committed; `CEI_HALIBUT_CAPTURES=<folder>`
 runs `test_every_captured_season_parses_and_uses_every_erratum` over all of them.
+
+**ODFW weekly ocean recreational salmon estimates** (`odfw_ocean_salmon` tests). Captured
+2026-12-21 on a GitHub runner by the "Capture provider files" workflow on branch
+`claude/capture-odfw-ocean-20261221` (commit `1fb9457`, manifest: URL, SHA-256, retrieval time).
+The `*_pypdf_text_*` files are `odfw_buoy10.extract_text` (pypdf 7.4.2) of the captured PDF,
+unedited; the `.pdf` is the captured file, byte for byte. Source URLs are
+`https://dfw.state.or.us/MRP/salmon/docs/Wk_NN_2026_Sport_Salmon_Estimates.pdf`.
+
+| file | bytes | week | PDF sha256 | retrieved (UTC) | what it covers |
+|---|---:|---|---|---|---|
+| `odfw_ocean_salmon_Wk_11_2026_pypdf_text_20261221.txt` | 1,404 | 11 (Mar 9–15) | `9f398b8d77206c82dfb9336c940cd2bbf39516c03cf4490318be6f257a68b94c` | 2026-12-21T17:06:11Z | first report of the season; Astoria closed in every cell |
+| `odfw_ocean_salmon_Wk_19_2026_pypdf_text_20261221.txt` | 1,478 | 19 (May 4–10) | `753829fad69c971efa7b55c24a62bb5974937f38fa6b60c5cd8b9aae1ef5d698` | 2026-12-21T17:06:15Z | cells `***3` and `***2` (a count beside a closure mark), counted in the printed Total |
+| `odfw_ocean_salmon_Wk_25_2026_pypdf_text_20261221.txt` | 1,414 | 25 (Jun 15–21) | `bdb052d01514064d91da35ff7d8f848e257b551023b7cb3b98f92d5fd70b7600` | 2026-12-21T17:06:17Z | first week with Astoria numbers |
+| `odfw_ocean_salmon_Wk_33_2026_20261221.pdf`, `odfw_ocean_salmon_Wk_33_2026_pypdf_text_20261221.txt` | 151,500; 1,662 | 33 (Aug 10–16) | `81ab07abb2dece7555624219d8ff7eb1e3dc7b4ba86eb1bed6231bf8e802b282` | 2026-12-21T17:06:19Z | largest Astoria week; hand-checked values |
+| `odfw_ocean_salmon_Wk_37_2026_pypdf_text_20261221.txt` | 1,709 | 37 (Sep 7–13) | `6a6a9bfcfc0d59b50d9aa3011abed06c63f25bc8f3b4e88d45f151c0b7ba5560` | 2026-12-21T17:06:21Z | cell `****3` |
+| `odfw_ocean_salmon_Wk_39_2026_pypdf_text_20261221.txt` | 1,671 | 39 (Sep 21–27) | `fe7074b76522cff090d8ff1d50c916b0cdea4148b994f8b429988af5f93fe3ed` | 2026-12-21T17:06:23Z | cell `**5` |
+| `odfw_ocean_salmon_Wk_44_2026_pypdf_text_20261221.txt` | 1,660 | 44 (Oct 26–Nov 1) | `3ec88d9020bbf2c9593ea28bda034466ffd34b43e4dfcf68214915ed9581fef8` | 2026-12-21T17:06:25Z | latest report |
+| `odfw_ocean_salmon_catchindex_excerpt_20261221.html` | 4,909 | — | page `643155d8b528d7c1a300d2aeb6f11f881c9783ee3e54666797e8e9614fa42f14` | 2026-12-21T17:06:08Z | https://dfw.state.or.us/MRP/salmon/catchindex.asp, lines 1–8 and 436–476 copied whole, each range after an added `<!-- excerpt: … -->` comment: all 35 weekly sport links (34 weeks, the newest linked twice) and the first troll link |
+
+Week 17 was also requested by that capture (it is linked on the index) and answered HTTP 404, so
+there is no fixture for it; the test for that case uses a 404 written in the test.
+
