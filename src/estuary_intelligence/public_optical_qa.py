@@ -32,6 +32,8 @@ from .provenance import file_sha256
 
 
 SECRET_QUERY_KEYS = {"sig", "signature", "token", "x-amz-signature", "x-amz-credential", "x-amz-security-token"}
+SECRET_PARAMETER = re.compile(r"(?i)((?:^|[?&;\s'\"])(?:" + "|".join(re.escape(k) for k in sorted(SECRET_QUERY_KEYS))
+                              + r")(?:=|%3D))[^&\s'\"<>]+")
 
 OCCURRENCE = (
     "https://s3.waw4-1.cloudferro.com/swift/v1/global-surface-water/"
@@ -219,7 +221,9 @@ def redact_signed_text(text, url):
             secrets |= {form for form in forms if form}
     for secret in sorted(secrets, key=len, reverse=True):
         text = text.replace(secret, "[redacted]")
-    return text
+    # Whatever the URL in hand says, a signature-like parameter anywhere in the text (from a
+    # redirect, another case of percent-encoding, or a truncated echo) loses its value.
+    return SECRET_PARAMETER.sub(lambda m: m.group(1) + "[redacted]", text)
 
 
 def fetch_raster(url, bounds, record, padding=0):

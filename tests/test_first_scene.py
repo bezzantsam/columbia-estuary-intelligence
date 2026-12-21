@@ -233,3 +233,12 @@ def test_failed_activation_is_reported(tmp_path):
     with pytest.raises(FirstSceneError, match="activation of ortho_udm2 failed"):
         download_asset(KEY, "SYNTHETIC_20260701_B", "ortho_udm2", tmp_path / "x.tif",
                        session=Failing(START), poll_seconds=0)
+
+
+def test_naive_expiry_date_is_read_as_utc_and_counts_as_expired():
+    class Naive:
+        def get(self, *a, **k):
+            return SyntheticResponse([{"plan": {"name": "p"}, "state": "active", "active_to": "2020-01-01",
+                                             "quota_sqkm": 100, "quota_used": 1}], 200)
+    account = first_scene.check_account("k", session=Naive())
+    assert account["subscriptions"][0]["expired"] is True and account["verified"] is False

@@ -27,9 +27,13 @@ BANDS = {"red": "B04.tif", "green": "B03.tif", "nir": "B08.tif", "scl": "SCL.tif
 ASSET_HOST = "e84-earth-search-sentinel-data.s3.us-west-2.amazonaws.com"
 ID_PATTERN = re.compile(r"(S2[A-Z])_T(\d\d[A-Z]{3})_(\d{8}T\d{6})_L2A")
 TARGET_COUNT = 2
-# public_optical_qa.py as committed in 0b14068 (2026-12-06), the version archived baselines were made with.
-# The only change since is error-text redaction in fetch_raster; window reads, masks and decisions are identical.
-EQUIVALENT_QA_MODULE_SHA256 = {"f020a6195d549c26aa27c644a9035699cde9c4229f1fb39baf9c419d7b573f95"}
+# Archived baselines were made with public_optical_qa.py as committed in 0b14068 (2026-12-06).
+# The module was later changed only in how fetch_raster redacts error text; window reads, masks and
+# decisions are identical. The old hash is accepted only while the module is exactly that reviewed
+# successor, so any later change to the module makes old baselines fail again.
+EQUIVALENT_QA_MODULE_SHA256 = {
+    "f020a6195d549c26aa27c644a9035699cde9c4229f1fb39baf9c419d7b573f95": "0a54fb3a6546d6a8892a64d3177032dc6e207f9fd1894ba2bbd86b00aa68cd2c",
+}
 
 
 def item_url(scene_id):
@@ -151,7 +155,8 @@ def baseline_inputs(aoi_path, baseline):
         raise ValueError("AOI differs from the network-enabled Mac baseline")
     if (optical["minimum_usable_fraction"], optical["minimum_usable_km2"]) != (qa.MIN_WATER_FRACTION, qa.MIN_WATER_KM2):
         raise ValueError("QA gate differs from the Mac baseline")
-    if source["module_sha256"] not in EQUIVALENT_QA_MODULE_SHA256 | {file_sha256(qa.__file__)}:
+    current = file_sha256(qa.__file__)
+    if source["module_sha256"] != current and EQUIVALENT_QA_MODULE_SHA256.get(source["module_sha256"]) != current:
         raise ValueError("Optical QA module differs from the Mac baseline implementation")
     water = source["water_reference"]
     if water["status"] != "window_read" or water["catalog_url"] != qa.OCCURRENCE:
