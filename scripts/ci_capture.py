@@ -37,7 +37,22 @@ ODFW_OCEAN_SALMON = "https://dfw.state.or.us/MRP/salmon/catchindex.asp"
 # the week Astoria opens, the season peak, and the latest.
 ODFW_OCEAN_SALMON_WEEKS = (11, 17, 19, 25, 33, 37, 39, 44)
 _OCEAN_SPORT_PDF = re.compile(r"/Wk_(\d{1,2})_(\d{4})_Sport_Salmon_Estimates\.pdf$", re.I)
-WDFW_CRC = "https://wdfw.wa.gov/publications/02326"
+# WDFW Washington State Sport Catch Report: report year -> publication page. Each id was found
+# with the site's own publication search and its page title read on 2026-12-21
+# (docs/SOURCE_INVENTORY.md); none is built from a pattern.
+WDFW_CRC_PUBLICATIONS = {
+    2013: "https://wdfw.wa.gov/publications/01790",
+    2014: "https://wdfw.wa.gov/publications/01835",
+    2015: "https://wdfw.wa.gov/publications/01886",
+    2016: "https://wdfw.wa.gov/publications/02002",
+    2017: "https://wdfw.wa.gov/publications/02108",
+    2018: "https://wdfw.wa.gov/publications/02158",
+    2019: "https://wdfw.wa.gov/publications/02257",
+    2020: "https://wdfw.wa.gov/publications/02326",
+    2021: "https://wdfw.wa.gov/publications/02469",
+}
+WDFW_CRC_PDF_YEARS = (2018, 2019, 2020, 2021)   # the years the wdfw_crc parser reads; pages only for the rest
+WDFW_CRC_MAX_FILE = 20_000_000                  # the 2018 report is 15,017,710 bytes, just over MAX_FILE
 EHYDRO = ("https://services7.arcgis.com/n1YM8pTrFmm7L4hs/arcgis/rest/services/"
           "eHydro_Survey_Data/FeatureServer/0/query")
 ESTUARY = (-124.3, 46.0, -123.2, 46.4)
@@ -94,7 +109,7 @@ class Capture:
         self.session.headers["User-Agent"] = UA
 
     def get(self, url: str, name: str, params: dict | None = None, keep: bool = True,
-            keep_status: tuple[int, ...] = (200,)) -> bytes | None:
+            keep_status: tuple[int, ...] = (200,), max_file: int = MAX_FILE) -> bytes | None:
         rec = {"name": name, "url": url, "params": params,
                "retrieved_at_utc": datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")}
         try:
@@ -107,7 +122,7 @@ class Capture:
             rec.update(status=None, error=f"{type(exc).__name__}: {exc}"[:400])
             self.manifest.append(rec)
             return None
-        if keep and r.status_code in keep_status and len(body) <= MAX_FILE and self.total + len(body) <= MAX_TOTAL:
+        if keep and r.status_code in keep_status and len(body) <= max_file and self.total + len(body) <= MAX_TOTAL:
             (self.root / name).write_bytes(body)
             self.total += len(body)
             rec["saved"] = name
@@ -208,11 +223,41 @@ def capture_odfw_halibut(cap) -> None:
         capture_halibut_years(cap, halibut)
 
 
-def capture_wdfw_crc(cap) -> None:
-    pub = cap.get(WDFW_CRC, "wdfw_publication_02326.html")
-    if pub:
-        for url, _ in pdf_links(pub, WDFW_CRC, "wdfw.wa.gov")[:3]:
-            cap.get(url, "wdfw_" + safe(Path(urlparse(url).path).name))
+def capture_wdfw_crc(cap, pause: float = 3.0) -> dict[int, str]:
+    """Save each listed Sport Catch Report publication page and, for ``WDFW_CRC_PDF_YEARS``,
+    the one report PDF that page links under its own files folder.
+
+    A page whose text does not state "<year> Washington State Sport Catch Report", or that does
+    not link exactly one such PDF, gets no PDF request; the reason is written to the links file.
+    """
+    found: dict[int, str] = {}
+    notes: dict[str, str] = {}
+    first = True
+    for year, page_url in sorted(WDFW_CRC_PUBLICATIONS.items(), reverse=True):
+        if not first and pause:
+            time.sleep(pause)
+        first = False
+        pub = page_url.rsplit("/", 1)[-1]
+        page = cap.get(page_url, f"wdfw_publication_{pub}.html")
+        if not page:
+            notes[str(year)] = "publication page not fetched"
+            continue
+        text = " ".join(re.sub(r"<[^>]+>", " ", page.decode("utf-8", errors="replace")).split())
+        if f"{year} Washington State Sport Catch Report" not in text:
+            notes[str(year)] = "page does not state this report year"
+            continue
+        pdfs = sorted({u for u, _ in pdf_links(page, page_url, "wdfw.wa.gov") if f"/publications/{pub}/" in u})
+        if len(pdfs) != 1:
+            notes[str(year)] = f"expected one report PDF link, found {len(pdfs)}"
+            continue
+        found[year] = pdfs[0]
+        if year in WDFW_CRC_PDF_YEARS:
+            if pause:
+                time.sleep(pause)
+            cap.get(pdfs[0], "wdfw_" + safe(Path(urlparse(pdfs[0]).path).name), max_file=WDFW_CRC_MAX_FILE)
+    (cap.root / "wdfw_crc_report_links.json").write_text(
+        json.dumps({"pdf_by_year": found, "not_used": notes}, indent=2))
+    return found
 
 
 def capture_ehydro(cap) -> None:
