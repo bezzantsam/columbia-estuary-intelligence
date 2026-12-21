@@ -480,6 +480,8 @@ NULL on every row is dropped, because it means the buoy has no such sensor (e.g.
 | sampled_{chinook,coho,steelhead,total}_kept | count | daily_sample_count | odfw_buoy10 (2024) | kept fish counted in the ODFW sample |
 | reported_{chinook,coho,steelhead}_released | count | daily_sample_count | odfw_buoy10 (2024) | released fish reported by sampled anglers |
 
+No new variables were added for older Buoy 10 years: ODFW publishes no daily Buoy 10 summary before 2023 (2008–2022 are the season totals of `odfw_lcr_summary`; the 2008 Buoy 10 sport report is an image-only scan and is not stored). For 2023, 2025 and 2026 the parser also requires daily grand total + the printed "Clatsop Spit" shore line = the printed "Combined Grand Total" (trips, retained, released); the Clatsop Spit and Combined lines themselves are still not stored.
+
 ODFW per-angler rate columns are derived (retained ÷ trips/anglers) and not stored. Weekly
 `Total` and season `Grand Total` rows are not stored; the parser checks every stored count column
 sums exactly to them (estimated boats: within 0.5 per day) and raises otherwise. The season-only
