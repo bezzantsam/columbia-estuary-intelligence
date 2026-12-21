@@ -4,9 +4,9 @@ URL, final URL, HTTP status, SHA-256, bytes and retrieval time. Files are saved 
 received. Only addresses already recorded in docs/SOURCE_INVENTORY.md, or linked from those
 pages, are fetched.
 
-``python scripts/ci_capture.py`` runs every job; ``python scripts/ci_capture.py ehydro_datum``
+``python scripts/ci_capture.py`` runs every job; ``python scripts/ci_capture.py odfw_ocean_salmon estuary_salinity``
 (any of the names in ``JOBS``) runs only the named ones, so a new parser's files can be captured
-without fetching everything else again.
+without asking every other provider again.
 """
 from __future__ import annotations
 
@@ -31,10 +31,52 @@ MAX_TOTAL = 120_000_000
 
 ODFW_COLUMBIA = "https://dfw.state.or.us/fish/OSCRP/CRM/sport_fishery_updates/columbia.asp"
 ODFW_HALIBUT = "https://dfw.state.or.us/MRP/finfish/halibut/estimates.asp"
-WDFW_CRC = "https://wdfw.wa.gov/publications/02326"
+ODFW_OCEAN_SALMON = "https://dfw.state.or.us/MRP/salmon/catchindex.asp"
+# Weekly sport reports to save, if the index links them: first of the season, a week the index
+# links but the server did not have on 2026-12-21 (17), weeks with mixed cells such as "***3",
+# the week Astoria opens, the season peak, and the latest.
+ODFW_OCEAN_SALMON_WEEKS = (11, 17, 19, 25, 33, 37, 39, 44)
+_OCEAN_SPORT_PDF = re.compile(r"/Wk_(\d{1,2})_(\d{4})_Sport_Salmon_Estimates\.pdf$", re.I)
+# WDFW Washington State Sport Catch Report: report year -> publication page. Each id was found
+# with the site's own publication search and its page title read on 2026-12-21
+# (docs/SOURCE_INVENTORY.md); none is built from a pattern.
+WDFW_CRC_PUBLICATIONS = {
+    2013: "https://wdfw.wa.gov/publications/01790",
+    2014: "https://wdfw.wa.gov/publications/01835",
+    2015: "https://wdfw.wa.gov/publications/01886",
+    2016: "https://wdfw.wa.gov/publications/02002",
+    2017: "https://wdfw.wa.gov/publications/02108",
+    2018: "https://wdfw.wa.gov/publications/02158",
+    2019: "https://wdfw.wa.gov/publications/02257",
+    2020: "https://wdfw.wa.gov/publications/02326",
+    2021: "https://wdfw.wa.gov/publications/02469",
+}
+WDFW_CRC_PDF_YEARS = (2018, 2019, 2020, 2021)   # the years the wdfw_crc parser reads; pages only for the rest
+WDFW_CRC_MAX_FILE = 20_000_000                  # the 2018 report is 15,017,710 bytes, just over MAX_FILE
 EHYDRO = ("https://services7.arcgis.com/n1YM8pTrFmm7L4hs/arcgis/rest/services/"
           "eHydro_Survey_Data/FeatureServer/0/query")
 ESTUARY = (-124.3, 46.0, -123.2, 46.4)
+
+# Estuary salinity / dissolved oxygen survey (docs/SOURCE_INVENTORY.md, checked 2026-12-21).
+CMOP_ERDDAP = "https://critfcweb.ohsu.edu/erddap"
+NANOOS_ERDDAP = "https://erddap.nanoos.org/erddap"
+SALINITY_BOX = (-124.4, 46.0, -123.2, 46.4)      # west, south, east, north
+_ALL_DATASETS = ("/tabledap/allDatasets.csv?datasetID%2Ctitle%2Cinstitution%2CminLongitude%2CmaxLongitude"
+                 "%2CminLatitude%2CmaxLatitude%2CminTime%2CmaxTime")
+_CT_COLS = "time,latitude,longitude,depth2,temperature,temperature_qc,salinity,salinity_qc"
+_OX_COLS = "time,latitude,longitude,depth2,oxygen,oxygen_qc,oxygensat,oxygensat_qc"
+# (file name, dataset id, columns, first UTC day, day after): the same one-day requests the
+# cmop_saturn pipeline makes. The December day for the 6.2 m sensor is expected to come back as
+# ERDDAP's HTTP 404 "no matching results" (its record stops 2026-11-03).
+CMOP_DAYS = (
+    ("cmop_saturn04_620_A_CT_20261103.csv", "saturn04_620_A_CT", _CT_COLS, "2026-11-03", "2026-11-04"),
+    ("cmop_saturn04_620_A_Oxygen_20261027.csv", "saturn04_620_A_Oxygen", _OX_COLS, "2026-10-27", "2026-10-28"),
+    ("cmop_saturn04_620_A_CT_20261201_nodata.txt", "saturn04_620_A_CT", _CT_COLS, "2026-12-01", "2026-12-02"),
+    ("cmop_saturn04_30_B_CT_20261219.csv", "saturn04_30_B_CT", _CT_COLS, "2026-12-19", "2026-12-20"),
+    ("cmop_saturn04_30_F_Oxygen_20261219.csv", "saturn04_30_F_Oxygen", _OX_COLS, "2026-12-19", "2026-12-20"),
+)
+COOPS = "https://api.tidesandcurrents.noaa.gov/api/prod/datagetter"
+USGS_SERIES = "https://api.waterdata.usgs.gov/ogcapi/v1/collections/time-series-metadata/items"
 
 
 class Links(HTMLParser):
@@ -66,7 +108,8 @@ class Capture:
         self.session = requests.Session()
         self.session.headers["User-Agent"] = UA
 
-    def get(self, url: str, name: str, params: dict | None = None, keep: bool = True) -> bytes | None:
+    def get(self, url: str, name: str, params: dict | None = None, keep: bool = True,
+            keep_status: tuple[int, ...] = (200,), max_file: int = MAX_FILE) -> bytes | None:
         rec = {"name": name, "url": url, "params": params,
                "retrieved_at_utc": datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")}
         try:
@@ -79,7 +122,7 @@ class Capture:
             rec.update(status=None, error=f"{type(exc).__name__}: {exc}"[:400])
             self.manifest.append(rec)
             return None
-        if keep and r.status_code == 200 and len(body) <= MAX_FILE and self.total + len(body) <= MAX_TOTAL:
+        if keep and r.status_code in keep_status and len(body) <= max_file and self.total + len(body) <= MAX_TOTAL:
             (self.root / name).write_bytes(body)
             self.total += len(body)
             rec["saved"] = name
@@ -135,6 +178,142 @@ def capture_halibut_years(cap, index_html: bytes, pause: float = 1.0) -> dict[in
             time.sleep(pause)
         cap.get(url, f"odfw_halcatch_{year}{Path(urlparse(url).path).suffix.lower()}")
     return years
+
+
+def capture_odfw_ocean_salmon(cap, weeks=ODFW_OCEAN_SALMON_WEEKS, pause: float = 2.0) -> list:
+    """Save the ODFW ocean salmon catch index and a few of the weekly sport PDFs it links.
+
+    Every sport-report link found on the page is written to the links file; only ``weeks`` are
+    fetched, and only from the page's own links (a week the page does not link is not requested).
+    """
+    page = cap.get(ODFW_OCEAN_SALMON, "odfw_ocean_salmon_catchindex.html")
+    if not page:
+        return []
+    found: dict[tuple[int, int], dict] = {}
+    for url, text in pdf_links(page, ODFW_OCEAN_SALMON, "dfw.state.or.us"):
+        m = _OCEAN_SPORT_PDF.search(urlparse(url).path)
+        if m:
+            key = (int(m.group(2)), int(m.group(1)))
+            found.setdefault(key, {"year": key[0], "week": key[1], "url": url, "link_texts": []})
+            found[key]["link_texts"].append(text)
+    links = [found[k] for k in sorted(found)]
+    (cap.root / "odfw_ocean_salmon_sport_links.json").write_text(json.dumps(links, indent=2))
+    for rec in links:
+        if rec["week"] in weeks:
+            if pause:
+                time.sleep(pause)
+            cap.get(rec["url"], f"odfw_ocean_salmon_Wk_{rec['week']:02d}_{rec['year']}_Sport.pdf")
+    return links
+
+
+def capture_odfw_columbia(cap) -> None:
+    page = cap.get(ODFW_COLUMBIA, "odfw_columbia_index.html")
+    if page:
+        links = pdf_links(page, ODFW_COLUMBIA, "dfw.state.or.us")
+        (cap.root / "odfw_columbia_pdf_links.json").write_text(json.dumps(links, indent=2))
+        for url, _ in links:
+            name = "odfw_" + safe(Path(urlparse(url).path).name)
+            if not name.lower().startswith("odfw_b10_"):   # B10 PDFs already have a pipeline
+                cap.get(url, name)
+
+
+def capture_odfw_halibut(cap) -> None:
+    halibut = cap.get(ODFW_HALIBUT, "odfw_halibut_estimates.html")
+    if halibut:
+        capture_halibut_years(cap, halibut)
+
+
+def capture_wdfw_crc(cap, pause: float = 3.0) -> dict[int, str]:
+    """Save each listed Sport Catch Report publication page and, for ``WDFW_CRC_PDF_YEARS``,
+    the one report PDF that page links under its own files folder.
+
+    A page whose text does not state "<year> Washington State Sport Catch Report", or that does
+    not link exactly one such PDF, gets no PDF request; the reason is written to the links file.
+    """
+    found: dict[int, str] = {}
+    notes: dict[str, str] = {}
+    first = True
+    for year, page_url in sorted(WDFW_CRC_PUBLICATIONS.items(), reverse=True):
+        if not first and pause:
+            time.sleep(pause)
+        first = False
+        pub = page_url.rsplit("/", 1)[-1]
+        page = cap.get(page_url, f"wdfw_publication_{pub}.html")
+        if not page:
+            notes[str(year)] = "publication page not fetched"
+            continue
+        text = " ".join(re.sub(r"<[^>]+>", " ", page.decode("utf-8", errors="replace")).split())
+        if f"{year} Washington State Sport Catch Report" not in text:
+            notes[str(year)] = "page does not state this report year"
+            continue
+        pdfs = sorted({u for u, _ in pdf_links(page, page_url, "wdfw.wa.gov") if f"/publications/{pub}/" in u})
+        if len(pdfs) != 1:
+            notes[str(year)] = f"expected one report PDF link, found {len(pdfs)}"
+            continue
+        found[year] = pdfs[0]
+        if year in WDFW_CRC_PDF_YEARS:
+            if pause:
+                time.sleep(pause)
+            cap.get(pdfs[0], "wdfw_" + safe(Path(urlparse(pdfs[0]).path).name), max_file=WDFW_CRC_MAX_FILE)
+    (cap.root / "wdfw_crc_report_links.json").write_text(
+        json.dumps({"pdf_by_year": found, "not_used": notes}, indent=2))
+    return found
+
+
+def capture_ehydro(cap) -> None:
+    q = {"where": "1=1", "geometry": ",".join(map(str, ESTUARY)), "geometryType": "esriGeometryEnvelope",
+         "inSR": "4326", "spatialRel": "esriSpatialRelIntersects", "outFields": "*",
+         "orderByFields": "surveydatestart DESC", "resultRecordCount": "3",
+         "returnGeometry": "false", "f": "json"}
+    body = cap.get(EHYDRO, "ehydro_newest3.json", params=q)
+    if body:
+        for feat in json.loads(body).get("features", [])[:2]:
+            a = feat.get("attributes", {})
+            url = a.get("sourcedatalocation")
+            if not url:
+                continue
+            z = cap.get(url, "ehydro_" + safe(str(a.get("surveyjobidpk", "survey"))) + ".zip", keep=False)
+            if z:
+                with zipfile.ZipFile(io.BytesIO(z)) as zf:
+                    for info in zf.infolist():
+                        if info.filename.lower().endswith(".xml") and info.file_size < 2_000_000:
+                            out = cap.root / ("ehydro_" + safe(str(a.get("surveyjobidpk"))) + "__"
+                                              + safe(Path(info.filename).name))
+                            out.write_bytes(zf.read(info))
+                    (cap.root / ("ehydro_" + safe(str(a.get("surveyjobidpk"))) + "__zip_listing.json")).write_text(
+                        json.dumps([[i.filename, i.file_size] for i in zf.infolist()], indent=2))
+
+
+def capture_estuary_salinity(cap, pause: float = 2.0) -> None:
+    """Save the small responses behind the 2026-12-21 estuary salinity / dissolved-oxygen survey.
+
+    Dataset listings of the two ERDDAP servers, one day each of the SATURN-04
+    series (including one real "no matching results" answer, kept although it is HTTP 404), one
+    CO-OPS "no data" answer for salinity at Astoria, and the USGS series lists for specific
+    conductance and dissolved oxygen inside the estuary box.
+    """
+    def nap():
+        if pause:
+            time.sleep(pause)
+
+    cap.get(CMOP_ERDDAP + _ALL_DATASETS, "cmop_erddap_allDatasets.csv")
+    nap()
+    cap.get(NANOOS_ERDDAP + _ALL_DATASETS, "nanoos_erddap_allDatasets.csv")
+    # The ERDDAP info/<id>/index.csv pages for these datasets are 11-20 MB; they are not fetched.
+    for name, ds, cols, first, after in CMOP_DAYS:
+        nap()
+        cap.get(f"{CMOP_ERDDAP}/tabledap/{ds}.csv?{cols}&time%3E={first}T00:00:00Z&time%3C{after}T00:00:00Z",
+                name, keep_status=(200, 404))
+    nap()
+    cap.get(COOPS, "coops_salinity_9439040_20261201_20261220.json",
+            params={"station": "9439040", "product": "salinity", "begin_date": "20261201",
+                    "end_date": "20261220", "time_zone": "gmt", "units": "metric", "format": "json",
+                    "application": "ColumbiaEstuaryIntelligence"})
+    for code in ("00095", "00300"):
+        time.sleep(max(pause, 5.0))      # keyless USGS callers are rate limited
+        cap.get(USGS_SERIES, f"usgs_series_in_estuary_box_{code}.json",
+                params={"bbox": ",".join(map(str, SALINITY_BOX)), "parameter_code": code,
+                        "f": "json", "limit": "500"})
 
 
 # Surveys whose metadata XML is captured for the vertical-datum parser. Picked on 2026-12-21 after
@@ -238,60 +417,14 @@ def capture_ehydro_datum(cap, jobs=EHYDRO_DATUM_JOBS, pause: float = 2.0) -> Non
         cap.manifest.append(rec)
 
 
-def capture_odfw_columbia(cap) -> None:
-    page = cap.get(ODFW_COLUMBIA, "odfw_columbia_index.html")
-    if page:
-        links = pdf_links(page, ODFW_COLUMBIA, "dfw.state.or.us")
-        (cap.root / "odfw_columbia_pdf_links.json").write_text(json.dumps(links, indent=2))
-        for url, _ in links:
-            name = "odfw_" + safe(Path(urlparse(url).path).name)
-            if not name.lower().startswith("odfw_b10_"):   # B10 PDFs already have a pipeline
-                cap.get(url, name)
-
-
-def capture_odfw_halibut(cap) -> None:
-    halibut = cap.get(ODFW_HALIBUT, "odfw_halibut_estimates.html")
-    if halibut:
-        capture_halibut_years(cap, halibut)
-
-
-def capture_wdfw_crc(cap) -> None:
-    pub = cap.get(WDFW_CRC, "wdfw_publication_02326.html")
-    if pub:
-        for url, _ in pdf_links(pub, WDFW_CRC, "wdfw.wa.gov")[:3]:
-            cap.get(url, "wdfw_" + safe(Path(urlparse(url).path).name))
-
-
-def capture_ehydro(cap) -> None:
-    q = {"where": "1=1", "geometry": ",".join(map(str, ESTUARY)), "geometryType": "esriGeometryEnvelope",
-         "inSR": "4326", "spatialRel": "esriSpatialRelIntersects", "outFields": "*",
-         "orderByFields": "surveydatestart DESC", "resultRecordCount": "3",
-         "returnGeometry": "false", "f": "json"}
-    body = cap.get(EHYDRO, "ehydro_newest3.json", params=q)
-    if body:
-        for feat in json.loads(body).get("features", [])[:2]:
-            a = feat.get("attributes", {})
-            url = a.get("sourcedatalocation")
-            if not url:
-                continue
-            z = cap.get(url, "ehydro_" + safe(str(a.get("surveyjobidpk", "survey"))) + ".zip", keep=False)
-            if z:
-                with zipfile.ZipFile(io.BytesIO(z)) as zf:
-                    for info in zf.infolist():
-                        if info.filename.lower().endswith(".xml") and info.file_size < 2_000_000:
-                            out = cap.root / ("ehydro_" + safe(str(a.get("surveyjobidpk"))) + "__"
-                                              + safe(Path(info.filename).name))
-                            out.write_bytes(zf.read(info))
-                    (cap.root / ("ehydro_" + safe(str(a.get("surveyjobidpk"))) + "__zip_listing.json")).write_text(
-                        json.dumps([[i.filename, i.file_size] for i in zf.infolist()], indent=2))
-
-
 JOBS = {
     "odfw_columbia": capture_odfw_columbia,
     "odfw_halibut": capture_odfw_halibut,
+    "odfw_ocean_salmon": capture_odfw_ocean_salmon,
     "wdfw_crc": capture_wdfw_crc,
     "ehydro": capture_ehydro,
     "ehydro_datum": capture_ehydro_datum,
+    "estuary_salinity": capture_estuary_salinity,
 }
 
 

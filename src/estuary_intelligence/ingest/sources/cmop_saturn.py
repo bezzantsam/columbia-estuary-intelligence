@@ -8,8 +8,13 @@ Each ERDDAP dataset is one instrument at one station and nominal depth, e.g.
 Verified 2026-12-19 from each dataset's ``/info/<id>/index.csv`` and live tabledap CSV:
 
 * Columns used: ``time`` (UTC), ``latitude``/``longitude`` (nominal station
-  position, degrees, EPSG:4326), ``depth2`` (nominal depth below the water
-  surface, **cm**; stored as ``depth_m`` = depth2 / 100).
+  position, degrees, EPSG:4326), ``depth2`` (nominal depth, **cm**, positive down;
+  stored as ``depth_m`` = depth2 / 100). The reference differs by mounting (``depth2``
+  ``comment`` attribute, read 2026-12-21): the floating sensors (saturn04 30 cm, saturn02,
+  saturn07, saturn09) say "measured relative to the water surface"; the fixed ones
+  (saturn03 240/1300 cm, saturn04 620 cm) say "nominal depth ... relative to mean sea
+  level", tied by the provider to NGVD29 through Tongue Point. So a fixed sensor's
+  distance below the actual surface changes with the tide.
 * CT datasets: ``temperature`` (degree_C), ``salinity`` (practical salinity,
   units "1"; stored as PSU, numerically identical).
 * Oxygen datasets: ``oxygen`` (concentration, **ml/l**; stored as mg/L using
@@ -28,7 +33,9 @@ Verified 2026-12-19 from each dataset's ``/info/<id>/index.csv`` and live tabled
   quality assurance or quality control".
 
 Time coverage seen 2026-12-19 (``time_coverage_start`` / ``_end``): saturn04 live to
-present (CT 2020-10-01-, Oxygen 2009-09-24-); saturn03 2016/2020 to 2025-11-14;
+present (CT 2020-10-01-, Oxygen 2009-09-24-; on 2026-12-21 the newest 30 cm rows were
+2026-12-19T23:56Z); the saturn04 6.2 m pair, added 2026-12-21, runs CT 2023-09-01 to
+2026-11-03 and Oxygen 2023-06-30 to 2026-10-27 (not reporting in December 2026); saturn03 2016/2020 to 2025-11-14;
 saturn02 2016/2017 to 2025-10-23; saturn07 2022-01-01 to 2025-11; saturn09
 2020-12-10 to 2023-12-05. Coverage starts are used only to skip windows that
 precede a dataset entirely; ends are not assumed (stations may return).
@@ -60,6 +67,8 @@ STATIONS = {
 DATASETS = {
     "saturn04_30_B_CT": ("saturn04", "CT", date(2020, 10, 1)),
     "saturn04_30_F_Oxygen": ("saturn04", "Oxygen", date(2009, 9, 24)),
+    "saturn04_620_A_CT": ("saturn04", "CT", date(2023, 9, 1)),         # added 2026-12-21
+    "saturn04_620_A_Oxygen": ("saturn04", "Oxygen", date(2023, 6, 30)),  # added 2026-12-21
     "saturn03_240_A_CT": ("saturn03", "CT", date(2020, 10, 1)),
     "saturn03_240_A_Oxygen": ("saturn03", "Oxygen", date(2016, 1, 1)),
     "saturn03_1300_R_CT": ("saturn03", "CT", date(2020, 10, 1)),

@@ -4,21 +4,21 @@
 
 14 registered pipelines plus a bathymetry catalog, one SQLite store (schema 1.2, with
 migrations), a raw archive, `docs/SOURCE_INVENTORY.md` and `docs/DATA_DICTIONARY.md`.
-Offline suite: 273 passed, 1 skipped (opt-in check over all captured halibut pages), 1 expected
-failure in the satellite QA code.
+Offline suite on 2026-12-21: 370 passed, 1 skipped (opt-in check over all captured halibut pages),
+no expected failures (the signed-URL redaction gap in the satellite QA code was fixed).
 
 **Live confirmation.** `.github/workflows/live-ingest.yml` runs on every push to
 `claude/ingestion-verify-20261220` (or by hand). It runs `check --source all`, backfills a short
 real window per source on a GitHub-hosted runner, uploads the store and raw responses as
 14-day artifacts (nothing is committed) and posts a per-source summary as a workflow notice.
-The run on 2026-12-20 (commit e140364) returned real rows from all 14 sources and the
+The run on 2026-12-20 (run 50660401163, commit 5959f6c) returned real rows from all 14 sources and the
 bathymetry catalog (3,691 USACE surveys, 17 NOAA tiles):
 
 | source | window | rows |
 |---|---|---:|
 | noaa_coops | 2026-12-13..19 | 11,760 |
 | noaa_currents | 2026-12-13..19 | 1,003 |
-| usgs_waterdata | 2026-12-13..19 | 9,079 |
+| usgs_waterdata | 2026-12-13..19 | 9,080 |
 | ndbc | 2026-12-13..19 | 12,018 |
 | cmop_saturn | 2026-12-13..19 | 4,766 |
 | ncei_ghcnd | 2026-11-24..30 | 42 |
@@ -36,9 +36,10 @@ bathymetry catalog (3,691 USACE surveys, 17 NOAA tiles):
 
 ## Ranked next steps
 
-1. **Longer backfills into a durable store.** Runner artifacts last 14 days. Decide where the
-   store lives (for example a private release asset or a free database tier) before backfilling
-   decades; nothing paid is set up.
+1. **Longer backfills into the durable store.** The store now has a home: release assets under
+   the rolling pre-release tag `data-store`, written by `.github/workflows/store-backfill.yml`
+   (see `docs/DATA_STORE.md`; proven on 2026-12-21 with two one-week runs). What remains is to
+   run the long windows, a year or so per run for the high-rate sources.
 2. **ODFW weekly ocean sport salmon PDFs**: find the index page that links them (not yet
    located), capture, parse. Largest remaining gap in ODFW recreational catch.
 3. **WDFW Sport Catch Report, more years and Table 4** (annual salmon by area, 1971–2020). Each

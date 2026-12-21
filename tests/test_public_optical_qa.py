@@ -351,3 +351,16 @@ def test_landsat_mirror_signs_only_exact_product_assets_on_the_expected_host(mon
     item["id"] = "LC08_L2SP_048028_20260705_20260716_02_T2"
     with pytest.raises(ValueError, match="exact Collection 2 product ID"):
         qa.landsat_mirror(product + "_SR", ["red"], [])
+
+
+@pytest.mark.parametrize("message", [
+    "HTTP 403 after redirect to https://synthetic.blob.core.windows.net/x.TIF?sv=2024&sig=OTHERSECRETVALUE",
+    "HTTP 403; query sig=abc%2bdef%3d (lower-case escapes)",
+    "HTTP 403; truncated echo ...&sig=abc%2Bde",
+    "AccessDenied: X-Amz-Signature=deadbeefcafe in request",
+])
+def test_signature_parameters_are_redacted_whatever_their_encoding(message):
+    saved = qa.redact_signed_text(message, SIGNED)
+    for secret in ("OTHERSECRETVALUE", "abc%2bdef%3d", "abc%2Bde", "deadbeefcafe"):
+        assert secret not in saved
+    assert "[redacted]" in saved
