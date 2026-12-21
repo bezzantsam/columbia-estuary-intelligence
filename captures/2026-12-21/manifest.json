@@ -1,0 +1,110 @@
+[
+  {
+    "name": "odfw_ocean_salmon_catchindex.html",
+    "url": "https://dfw.state.or.us/MRP/salmon/catchindex.asp",
+    "params": null,
+    "retrieved_at_utc": "2026-12-21T17:06:08Z",
+    "status": 200,
+    "final_url": "https://dfw.state.or.us/MRP/salmon/catchindex.asp",
+    "bytes": 54842,
+    "content_type": "text/html",
+    "sha256": "643155d8b528d7c1a300d2aeb6f11f881c9783ee3e54666797e8e9614fa42f14",
+    "saved": "odfw_ocean_salmon_catchindex.html"
+  },
+  {
+    "name": "odfw_ocean_salmon_Wk_11_2026_Sport.pdf",
+    "url": "https://dfw.state.or.us/MRP/salmon/docs/Wk_11_2026_Sport_Salmon_Estimates.pdf",
+    "params": null,
+    "retrieved_at_utc": "2026-12-21T17:06:11Z",
+    "status": 200,
+    "final_url": "https://dfw.state.or.us/MRP/salmon/docs/Wk_11_2026_Sport_Salmon_Estimates.pdf",
+    "bytes": 170304,
+    "content_type": "application/pdf",
+    "sha256": "9f398b8d77206c82dfb9336c940cd2bbf39516c03cf4490318be6f257a68b94c",
+    "saved": "odfw_ocean_salmon_Wk_11_2026_Sport.pdf"
+  },
+  {
+    "name": "odfw_ocean_salmon_Wk_17_2026_Sport.pdf",
+    "url": "https://dfw.state.or.us/MRP/salmon/docs/Wk_17_2026_Sport_Salmon_Estimates.pdf",
+    "params": null,
+    "retrieved_at_utc": "2026-12-21T17:06:13Z",
+    "status": 404,
+    "final_url": "https://dfw.state.or.us/MRP/salmon/docs/Wk_17_2026_Sport_Salmon_Estimates.pdf",
+    "bytes": 103,
+    "content_type": "text/html",
+    "sha256": "90b2d35cd5e08370ed20db81197dd9da1a4dbb421f71293fd5733ea49eb7b3e1",
+    "saved": null
+  },
+  {
+    "name": "odfw_ocean_salmon_Wk_19_2026_Sport.pdf",
+    "url": "https://dfw.state.or.us/MRP/salmon/docs/Wk_19_2026_Sport_Salmon_Estimates.pdf",
+    "params": null,
+    "retrieved_at_utc": "2026-12-21T17:06:15Z",
+    "status": 200,
+    "final_url": "https://dfw.state.or.us/MRP/salmon/docs/Wk_19_2026_Sport_Salmon_Estimates.pdf",
+    "bytes": 164861,
+    "content_type": "application/pdf",
+    "sha256": "753829fad69c971efa7b55c24a62bb5974937f38fa6b60c5cd8b9aae1ef5d698",
+    "saved": "odfw_ocean_salmon_Wk_19_2026_Sport.pdf"
+  },
+  {
+    "name": "odfw_ocean_salmon_Wk_25_2026_Sport.pdf",
+    "url": "https://dfw.state.or.us/MRP/salmon/docs/Wk_25_2026_Sport_Salmon_Estimates.pdf",
+    "params": null,
+    "retrieved_at_utc": "2026-12-21T17:06:17Z",
+    "status": 200,
+    "final_url": "https://dfw.state.or.us/MRP/salmon/docs/Wk_25_2026_Sport_Salmon_Estimates.pdf",
+    "bytes": 151516,
+    "content_type": "application/pdf",
+    "sha256": "bdb052d01514064d91da35ff7d8f848e257b551023b7cb3b98f92d5fd70b7600",
+    "saved": "odfw_ocean_salmon_Wk_25_2026_Sport.pdf"
+  },
+  {
+    "name": "odfw_ocean_salmon_Wk_33_2026_Sport.pdf",
+    "url": "https://dfw.state.or.us/MRP/salmon/docs/Wk_33_2026_Sport_Salmon_Estimates.pdf",
+    "params": null,
+    "retrieved_at_utc": "2026-12-21T17:06:19Z",
+    "status": 200,
+    "final_url": "https://dfw.state.or.us/MRP/salmon/docs/Wk_33_2026_Sport_Salmon_Estimates.pdf",
+    "bytes": 151500,
+    "content_type": "application/pdf",
+    "sha256": "81ab07abb2dece7555624219d8ff7eb1e3dc7b4ba86eb1bed6231bf8e802b282",
+    "saved": "odfw_ocean_salmon_Wk_33_2026_Sport.pdf"
+  },
+  {
+    "name": "odfw_ocean_salmon_Wk_37_2026_Sport.pdf",
+    "url": "https://dfw.state.or.us/MRP/salmon/docs/Wk_37_2026_Sport_Salmon_Estimates.pdf",
+    "params": null,
+    "retrieved_at_utc": "2026-12-21T17:06:21Z",
+    "status": 200,
+    "final_url": "https://dfw.state.or.us/MRP/salmon/docs/Wk_37_2026_Sport_Salmon_Estimates.pdf",
+    "bytes": 151740,
+    "content_type": "application/pdf",
+    "sha256": "6a6a9bfcfc0d59b50d9aa3011abed06c63f25bc8f3b4e88d45f151c0b7ba5560",
+    "saved": "odfw_ocean_salmon_Wk_37_2026_Sport.pdf"
+  },
+  {
+    "name": "odfw_ocean_salmon_Wk_39_2026_Sport.pdf",
+    "url": "https://dfw.state.or.us/MRP/salmon/docs/Wk_39_2026_Sport_Salmon_Estimates.pdf",
+    "params": null,
+    "retrieved_at_utc": "2026-12-21T17:06:23Z",
+    "status": 200,
+    "final_url": "https://dfw.state.or.us/MRP/salmon/docs/Wk_39_2026_Sport_Salmon_Estimates.pdf",
+    "bytes": 151616,
+    "content_type": "application/pdf",
+    "sha256": "fe7074b76522cff090d8ff1d50c916b0cdea4148b994f8b429988af5f93fe3ed",
+    "saved": "odfw_ocean_salmon_Wk_39_2026_Sport.pdf"
+  },
+  {
+    "name": "odfw_ocean_salmon_Wk_44_2026_Sport.pdf",
+    "url": "https://dfw.state.or.us/MRP/salmon/docs/Wk_44_2026_Sport_Salmon_Estimates.pdf",
+    "params": null,
+    "retrieved_at_utc": "2026-12-21T17:06:25Z",
+    "status": 200,
+    "final_url": "https://dfw.state.or.us/MRP/salmon/docs/Wk_44_2026_Sport_Salmon_Estimates.pdf",
+    "bytes": 151566,
+    "content_type": "application/pdf",
+    "sha256": "3ec88d9020bbf2c9593ea28bda034466ffd34b43e4dfcf68214915ed9581fef8",
+    "saved": "odfw_ocean_salmon_Wk_44_2026_Sport.pdf"
+  }
+]
