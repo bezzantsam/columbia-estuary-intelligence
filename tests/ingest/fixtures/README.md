@@ -112,6 +112,8 @@ The synthetic files used by the satellite-side tests live in `tests/fixtures/` a
 | `ehydro_surveyjob_page1_20261220.json` | 8,354 | 2026-12-20 095b056 |
 | `erddap_oisst_20261101.csv` | 355 | 2026-12-19 9545f18 |
 | `erddap_oisst_info_excerpt.csv` | 188 | 2026-12-19 9545f18 |
+| `erddap_oisst_nrt_20261101.csv` | 355 | 2026-12-21 (preliminary dataset `ncdcOisst21NrtAgg_LonPM180`, same six cells) |
+| `erddap_oisst_nrt_info_excerpt.csv` | 188 | 2026-12-21 (`time_coverage_*` rows of the preliminary dataset info) |
 | `ncei_ghcnd_USW00094224_20261101.json` | 767 | 2026-12-19 9545f18 |
 | `ndbc_annual_46029_1995_excerpt.txt` | 316 | 2026-12-19 9545f18 |
 | `ndbc_monthly_46029_nov2026_excerpt.txt` | 534 | 2026-12-19 9545f18 |
