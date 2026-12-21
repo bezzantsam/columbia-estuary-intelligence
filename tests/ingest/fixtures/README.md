@@ -241,3 +241,22 @@ unedited; the `.pdf` is the captured file, byte for byte. Source URLs are
 Week 17 was also requested by that capture (it is linked on the index) and answered HTTP 404, so
 there is no fixture for it; the test for that case uses a 404 written in the test.
 
+
+**CMOP turbidity, chlorophyll fluorometer and extra-depth CT/oxygen (captured 2026-12-21).** Real
+responses from `https://critfcweb.ohsu.edu/erddap/tabledap/<dataset>.csv?` with the columns and
+one-day window `cmop_saturn.plan` builds, fetched with curl on 2026-12-21. The `*_20250701.csv`
+turbidity/fluorometer files keep the first 5 data rows of the day (header and unit rows intact,
+no value edited); the two `20250915` files and the 404 file are the whole response. The 404 text
+is the provider's answer for a dataset with no rows that day (saturn04_620_A_Turbidity starts
+2023-09-01 but had none on 2025-07-01).
+
+| file | dataset | day | HTTP |
+|---|---|---|---:|
+| `cmop_saturn04_30_F_Turbidity_20250701.csv` | saturn04_30_F_Turbidity | 2025-07-01 | 200 |
+| `cmop_saturn03_820_A_Turbidity_20250701.csv` | saturn03_820_A_Turbidity | 2025-07-01 | 200 |
+| `cmop_saturn07_100_F_Turbidity_20250701.csv` | saturn07_100_F_Turbidity | 2025-07-01 | 200 |
+| `cmop_saturn04_30_F_Fluorometer_20250701.csv` | saturn04_30_F_Fluorometer | 2025-07-01 | 200 |
+| `cmop_saturn03_820_A_Fluorometer_20250701.csv` | saturn03_820_A_Fluorometer | 2025-07-01 | 200 |
+| `cmop_saturn02_600_P_CT_20250915.csv` | saturn02_600_P_CT | 2025-09-15 | 200 |
+| `cmop_saturn02_3500_P_Oxygen_20250915.csv` | saturn02_3500_P_Oxygen | 2025-09-15 | 200 |
+| `cmop_nodata_404_saturn04_620_A_Turbidity_20250701.txt` | saturn04_620_A_Turbidity | 2025-07-01 | 404 |

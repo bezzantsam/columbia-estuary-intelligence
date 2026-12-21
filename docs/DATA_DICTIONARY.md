@@ -374,6 +374,7 @@ provider's text. Unknown unit combinations raise an error (no mixed units are st
 | water_temperature, sea_surface_temperature | degC | wind_direction, wave_direction_mean | deg_true |
 | air_temperature, air_temperature_max/min, dewpoint_temperature | degC | air_pressure | hPa |
 | discharge, discharge_tidally_filtered | m3/s | turbidity | FNU |
+| turbidity_ntu (CMOP) | NTU | chlorophyll_fluorescence (CMOP) | ug/L |
 | wave_height_significant | m | wave_period_dominant, wave_period_average | s |
 | precipitation | mm | salinity | PSU |
 | dissolved_oxygen | mg/L | dissolved_oxygen_saturation | % |
@@ -394,7 +395,7 @@ Conversions applied: `ft^3/s`/`ft3/s` → m3/s × 0.028316846592 (exact, from 1 
 `lb` → kg × 0.45359237 (exact, international avoirdupois pound; ODFW halibut pounds net weight).
 Aliases treated as identical: `deg C`/`C`→degC, `mb`→hPa, `sec`→s, `degT`→deg_true. CMOP ERDDAP
 units are mapped before conversion: `degree_C`→degC, `1`→PSU (practical salinity, numerically
-identical), `ml/l`→ml/L, `percent`→%; `original_unit` keeps the ERDDAP text.
+identical), `ml/l`→ml/L, `percent`→%; the turbidity column's `1` is NTU (per the column comment) and the chlorophyll column's `microg/l`→ug/L; the conversion unit is set per column, so `1` is never guessed; `original_unit` keeps the ERDDAP text.
 
 ### 2.4 Nulls
 
@@ -463,6 +464,8 @@ NULL on every row is dropped, because it means the buoy has no such sensor (e.g.
 | salinity | PSU | instantaneous | cmop_saturn (CT `salinity`) | practical salinity |
 | dissolved_oxygen | mg/L | instantaneous | cmop_saturn (Oxygen `oxygen`) | from ml/L × 1.42905; `original_value` keeps ml/l |
 | dissolved_oxygen_saturation | % | instantaneous | cmop_saturn (Oxygen `oxygensat`) | percent saturation |
+| turbidity_ntu | NTU | instantaneous | cmop_saturn (Turbidity `turbidity`) | optical sensor, "Nephelometric Turbidity Units"; kept separate from USGS `turbidity` (FNU) because the two scales are not interchangeable; plausible range −1 to 4000 (clean-water baseline reads about −0.2) |
+| chlorophyll_fluorescence | ug/L | instantaneous | cmop_saturn (Fluorometer `chlorophyll`) | in-situ fluorometer estimate ("Chlorophyll fluorescence", `microg/l`), not a laboratory chlorophyll-a; plausible range 0 to 1000 |
 | boats_sampled | count | daily_count | wdfw_creel | boats interviewed by WDFW samplers that day — a sample count, not a fishery-wide estimate |
 | anglers_sampled | count | daily_count | wdfw_creel | anglers interviewed |
 | chinook_kept | count | daily_count | wdfw_creel | Chinook kept by sampled anglers; released fish not reported |
@@ -572,20 +575,20 @@ unmapped ids are stored as the raw id text.
 
 Cadence: weekly in season (Area 1 ocean Jun–Sep/Oct, Buoy 10 Aug–Oct, as printed each year) and monthly over the April–March license year; one row per year and column in the annual table (1971–2020); one report a year, published ~2 years later (2020 report: July 2022; 2021 report: July 2023). Rows per report at 2026-12-21 (live): 2018 577, 2019 578, 2020 458 + 1,050 annual, 2021 452.
 
-`cmop_saturn` (ERDDAP `https://critfcweb.ohsu.edu/erddap`); dataset = ERDDAP id `<station>_<depth cm>_<sensor>_<CT|Oxygen>`. CT → water_temperature, salinity; Oxygen → dissolved_oxygen, dissolved_oxygen_saturation. Cadence as delivered (CT ~2 min, some 15 s; oxygen ~5–30 min); windows before the listed start are skipped.
+`cmop_saturn` (ERDDAP `https://critfcweb.ohsu.edu/erddap`); dataset = ERDDAP id `<station>_<depth cm>_<sensor letter>_<CT|Oxygen|Turbidity|Fluorometer>`. CT → water_temperature, salinity; Oxygen → dissolved_oxygen, dissolved_oxygen_saturation; Turbidity → turbidity_ntu; Fluorometer → chlorophyll_fluorescence. Each depth is its own dataset id and its own `depth_m`, so depths never mix. Cadence as delivered (CT ~2 min, some 15 s; oxygen ~5–30 min); windows before the listed start are skipped.
 
 | station_id | name (nominal lat, lon) | datasets (start) |
 |---|---|---|
-| saturn02 | Offshore Buoy (SATURN-02) (46.17345, −124.12717) | saturn02_100_P_CT (2016-05-27), saturn02_100_P_Oxygen (2017-05-30) |
-| saturn03 | Saturn Estuary Station 03 (46.19973, −123.94001) | saturn03_240_A_CT, saturn03_1300_R_CT (2020-10-01); saturn03_240_A_Oxygen, saturn03_1300_R_Oxygen (2016-01-01) |
-| saturn04 | Mott Basin (SATURN-04) (46.20361, −123.75857) | saturn04_30_B_CT (2020-10-01), saturn04_30_F_Oxygen (2009-09-24); saturn04_620_A_CT (2023-09-01), saturn04_620_A_Oxygen (2023-06-30) |
-| saturn07 | SATURN-07 (46.286, −124.01513) | saturn07_100_F_CT, saturn07_100_F_Oxygen (2022-01-01) |
+| saturn02 | Offshore Buoy (SATURN-02) (46.17345, −124.12717) | `_P_CT` at 100, 600, 1100, 1600, 2100, 3500 cm (2016-05-27); `_P_Oxygen` at the same six depths (2017-05-30); data run to 2025-10-23 and start each year around August (nothing 2025-05 or 2025-06) |
+| saturn03 | Saturn Estuary Station 03 (46.19973, −123.94001) | saturn03_240_A_CT, saturn03_820_A_CT, saturn03_1300_R_CT (2020-10-01); saturn03_240_A_Oxygen, saturn03_820_A_Oxygen, saturn03_1300_R_Oxygen (2016-01-01); saturn03_{240_A,820_A,1300_R}_Turbidity (2010-07-07) and `_Fluorometer` (2020-10-01) |
+| saturn04 | Mott Basin (SATURN-04) (46.20361, −123.75857) | saturn04_30_B_CT (2020-10-01), saturn04_30_F_Oxygen (2009-09-24); saturn04_620_A_CT (2023-09-01), saturn04_620_A_Oxygen (2023-06-30); saturn04_30_F_Turbidity (2020-10-01), saturn04_30_F_Fluorometer (2009-09-24); saturn04_620_A_Turbidity (2023-09-01), saturn04_620_A_Fluorometer (2023-06-30) |
+| saturn07 | SATURN-07 (46.286, −124.01513) | saturn07_100_F_CT, saturn07_100_F_Oxygen, saturn07_100_F_Turbidity (2022-01-01); saturn07_100_F_Fluorometer (2021-10-01) |
 | saturn09 | SATURN-09 (46.1765, −123.86927) | saturn09_50_F_CT, saturn09_50_F_Oxygen (2020-12-10) |
 
 `depth_m` reference (each dataset's ERDDAP `depth2` `comment`, read 2026-12-21). Floating sensors —
-saturn04 30 cm, saturn02 100 cm, saturn07 100 cm, saturn09 50 cm — state "The depth was measured
+saturn04 30 cm, saturn02 100–3500 cm, saturn07 100 cm, saturn09 50 cm — state "The depth was measured
 relative to the water surface", so they stay at that depth as the tide moves. Fixed sensors —
-saturn03 240 and 1300 cm, saturn04 620 cm — state "The nominal depth was measured relative to mean
+saturn03 240, 820 and 1300 cm, saturn04 620 cm — state "The nominal depth was measured relative to mean
 sea level", referenced by the provider to NGVD29 through the Tongue Point low-water datum; their
 distance below the actual surface changes with the tide. `vertical_datum` stays NULL for all CMOP
 rows; the reference is this note, not a column.
