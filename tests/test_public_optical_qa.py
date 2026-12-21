@@ -313,11 +313,16 @@ def test_failed_signed_read_keeps_the_verbatim_query_out_of_the_record(monkeypat
     assert "https://synthetic.blob.core.windows.net/c/p/LC08_B4.TIF" in saved
 
 
-@pytest.mark.xfail(strict=True, reason="Known limit: a percent-decoded signature in a GDAL message is not redacted. "
-                   "The module bytes are pinned by archived replay manifests, so the fix is deferred.")
 def test_failed_signed_read_redacts_a_percent_decoded_signature(monkeypatch):
     saved = _window_failure(monkeypatch, "HTTP 403; server said signature abc+def= did not match")
     assert "abc+def=" not in saved
+    assert "did not match" in saved
+
+
+def test_redaction_leaves_short_non_secret_values_and_unsigned_urls_alone():
+    assert qa.redact_signed_text("HTTP 403 in 2024 for sv", SIGNED) == "HTTP 403 in 2024 for sv"
+    plain = "https://synthetic.example/c/LC08_B4.TIF"
+    assert qa.redact_signed_text(f"HTTP 404 for {plain}", plain) == f"HTTP 404 for {plain}"
 
 
 def test_landsat_mirror_signs_only_exact_product_assets_on_the_expected_host(monkeypatch):

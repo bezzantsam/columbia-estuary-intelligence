@@ -15,7 +15,7 @@ import socket
 import ssl
 import time
 from urllib.error import HTTPError, URLError
-from urllib.parse import urlsplit
+from urllib.parse import unquote, unquote_plus, urlsplit
 from urllib.request import Request, urlopen
 
 import certifi
@@ -30,6 +30,8 @@ from rasterio.windows import Window, from_bounds
 
 from .provenance import file_sha256
 
+
+SECRET_QUERY_KEYS = {"sig", "signature", "token", "x-amz-signature", "x-amz-credential", "x-amz-security-token"}
 
 OCCURRENCE = (
     "https://s3.waw4-1.cloudferro.com/swift/v1/global-surface-water/"
@@ -202,6 +204,24 @@ def read_window(url, bounds_wgs84, padding=0):
     return data, mask, meta
 
 
+def redact_signed_text(text, url):
+    """Remove a signed URL's query, and each query value in raw or percent-decoded form, from text."""
+    query = urlsplit(url).query
+    text = text.replace(url, public_url(url))
+    if not query:
+        return text
+    text = text.replace(query, "[redacted]")
+    secrets = set()
+    for pair in query.split("&"):
+        key, _, value = pair.partition("=")
+        forms = {value, unquote(value), unquote_plus(value)}
+        if key.lower() in SECRET_QUERY_KEYS or len(value) >= 16:
+            secrets |= {form for form in forms if form}
+    for secret in sorted(secrets, key=len, reverse=True):
+        text = text.replace(secret, "[redacted]")
+    return text
+
+
 def fetch_raster(url, bounds, record, padding=0):
     record.setdefault("attempts", [])
     if not range_probe(url, record["attempts"]):
@@ -211,10 +231,7 @@ def fetch_raster(url, bounds, record, padding=0):
             data, mask, meta = read_window(url, bounds, padding)
         except READ_ERRORS as error:
             # GDAL can echo a signed URL in its error text.
-            query = urlsplit(url).query
-            detail = str(error).replace(url, public_url(url))
-            if query:
-                detail = detail.replace(query, "[redacted]")
+            detail = redact_signed_text(str(error), url)
             record["attempts"].append({"endpoint": public_url(url), "stage": "window",
                                        "attempt": attempt, "error": type(error).__name__, "detail": detail})
             if isinstance(error, ValueError):
