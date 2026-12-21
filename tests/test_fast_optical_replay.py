@@ -149,7 +149,7 @@ def test_optical_item_accepts_only_unsigned_public_bucket_assets():
             replay.optical_item(changed)
 
 
-def test_baseline_must_match_aoi_gate_and_optical_module_bytes(tmp_path):
+def test_baseline_must_match_aoi_gate_and_optical_module_bytes(tmp_path, monkeypatch):
     aoi = tmp_path / "aoi.geojson"
     aoi.write_text(json.dumps({"features": []}))
     water = {"status": "window_read", "catalog_url": replay.qa.OCCURRENCE}
@@ -168,8 +168,15 @@ def test_baseline_must_match_aoi_gate_and_optical_module_bytes(tmp_path):
     _, saved_water, accepted, landsat = load()
     assert saved_water == water and accepted == [{"decision": "accept"}]
     assert landsat == [{"collection": "landsat-c2l2-sr"}]
-    for earlier in replay.EQUIVALENT_QA_MODULE_SHA256:
+    for earlier, successor in replay.EQUIVALENT_QA_MODULE_SHA256.items():
+        assert successor == replay.file_sha256(replay.qa.__file__)
         assert load(manifest=dict(manifest, module_sha256=earlier))[2] == [{"decision": "accept"}]
+        # The old hash is accepted only alongside its reviewed successor, never after a later edit.
+        monkeypatch.setattr(replay, "file_sha256", lambda path, real=replay.file_sha256:
+                            "1" * 64 if str(path) == str(replay.qa.__file__) else real(path))
+        with pytest.raises(ValueError, match="Optical QA module differs"):
+            load(manifest=dict(manifest, module_sha256=earlier))
+        monkeypatch.undo()
     for changed, reason in [
         (dict(manifest, module_sha256="0" * 64), "Optical QA module differs"),
         (dict(manifest, inputs_sha256={aoi.name: "0" * 64}), "AOI differs"),

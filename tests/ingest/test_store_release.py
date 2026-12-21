@@ -1,0 +1,240 @@
+"""Offline tests for scripts/store_release.py: pack, restore and the raw-response archive.
+
+The store is built through the project's own Store class with a few made-up rows; they are
+test fixtures only and never leave the temp directory.
+"""
+from __future__ import annotations
+
+import importlib.util
+import json
+from pathlib import Path
+import shutil
+import sqlite3
+import tarfile
+
+import pytest
+
+from estuary_intelligence.ingest.core import INSTANT, SCHEMA_VERSION, Observation, Station, Store
+
+_PATH = Path(__file__).resolve().parents[2] / "scripts" / "store_release.py"
+_spec = importlib.util.spec_from_file_location("store_release", _PATH)
+sr = importlib.util.module_from_spec(_spec)
+_spec.loader.exec_module(sr)
+
+
+def _obs(source: str, station: str, ts: str, value: float) -> Observation:
+    return Observation(source_id=source, dataset="test", station_id=station, timestamp_utc=ts,
+                       time_basis=INSTANT, variable="water_level", aggregation="instant",
+                       value=value, unit="m", original_value=str(value), original_unit="m")
+
+
+def _build(path: Path, rows: list[Observation]) -> None:
+    store = Store(path)
+    store.upsert_observations(rows, "run-test")
+    store.upsert_stations([Station("noaa_coops", "9439040", "Astoria", 46.2, -123.77)])
+    store.commit()
+    store.close()
+
+
+ROWS = [
+    _obs("noaa_coops", "9439040", "2026-12-01T00:00:00Z", 1.0),
+    _obs("noaa_coops", "9439040", "2026-12-01T00:06:00Z", 1.1),
+    _obs("noaa_coops", "9440910", "2026-12-03T00:00:00Z", 0.9),
+    _obs("usgs_waterdata", "14246900", "2026-11-28T12:00:00Z", 5.5),
+]
+
+
+@pytest.fixture
+def packed(tmp_path):
+    store = tmp_path / "src" / "cei.sqlite"
+    _build(store, ROWS)
+    manifest = sr.pack(store, tmp_path / "dist", compression="gzip")
+    return store, tmp_path / "dist", manifest
+
+
+def test_manifest_counts_and_checksums(packed):
+    store, dist, manifest = packed
+    assert json.loads((dist / "store-manifest.json").read_text()) == manifest
+    assert manifest["schema_version"] == SCHEMA_VERSION
+    assert manifest["observation_rows"] == 4
+    assert manifest["sources"]["noaa_coops"] == {
+        "rows": 3, "stations": 2, "variables": 1,
+        "first_utc": "2026-12-01T00:00:00Z", "last_utc": "2026-12-03T00:00:00Z"}
+    assert manifest["sources"]["usgs_waterdata"]["rows"] == 1
+    assert manifest["tables"]["observations"] == {
+        "rows": 4, "time_column": "timestamp_utc",
+        "first": "2026-11-28T12:00:00Z", "last": "2026-12-03T00:00:00Z"}
+    assert manifest["tables"]["stations"]["rows"] == 1
+    assert manifest["tables"]["schema_info"]["rows"] == 1
+    archive = dist / manifest["archive"]["name"]
+    assert manifest["archive"] == {"name": "cei-store.sqlite.gz", "compression": "gzip",
+                                   "bytes": archive.stat().st_size, "sha256": sr.sha256_file(archive)}
+    assert len(manifest["store"]["sha256"]) == 64 and manifest["store"]["bytes"] > 0
+    assert manifest["built_at_utc"].endswith("Z")
+    assert not list(dist.glob("*.snapshot"))          # the working copy is removed
+    assert sorted(p.name for p in dist.iterdir()) == ["cei-store.sqlite.gz", "store-manifest.json"]
+
+
+def test_round_trip(packed, tmp_path):
+    _, dist, manifest = packed
+    target = tmp_path / "restored" / "processed" / "cei.sqlite"
+    used = sr.restore(dist / manifest["archive"]["name"], dist / "store-manifest.json", target)
+    assert used["store"]["sha256"] == sr.sha256_file(target) == manifest["store"]["sha256"]
+    db = sqlite3.connect(target)
+    got = db.execute("SELECT source_id, station_id, timestamp_utc, value FROM observations "
+                     "ORDER BY source_id, station_id, timestamp_utc").fetchall()
+    db.close()
+    assert got == sorted((r.source_id, r.station_id, r.timestamp_utc, r.value) for r in ROWS)
+    # The restored file opens through the project's Store and accepts more rows.
+    store = Store(target)
+    assert store.schema_version == SCHEMA_VERSION
+    store.upsert_observations([_obs("ndbc", "46029", "2026-12-05T00:00:00Z", 2.0)], "run-2")
+    store.commit()
+    store.close()
+    second = sr.pack(target, tmp_path / "dist2", compression="gzip",
+                     previous_manifest=dist / "store-manifest.json")
+    assert second["observation_rows"] == 5
+    assert second["previous"]["archive_sha256"] == manifest["archive"]["sha256"]
+    assert second["previous"]["observation_rows"] == 4
+
+
+def test_checksum_mismatch_refused(packed, tmp_path):
+    _, dist, manifest = packed
+    archive = dist / manifest["archive"]["name"]
+    data = bytearray(archive.read_bytes())
+    data[len(data) // 2] ^= 0xFF
+    archive.write_bytes(bytes(data))
+    target = tmp_path / "restored" / "cei.sqlite"
+    with pytest.raises(sr.StoreReleaseError, match="checksum mismatch"):
+        sr.restore(archive, dist / "store-manifest.json", target)
+    assert not target.exists()
+    assert not list(target.parent.glob("*.restoring"))
+
+
+def test_tampered_manifest_store_checksum_refused(packed, tmp_path):
+    _, dist, manifest = packed
+    bad = dict(manifest, store=dict(manifest["store"], sha256="0" * 64))
+    (dist / "bad.json").write_text(json.dumps(bad))
+    target = tmp_path / "restored" / "cei.sqlite"
+    with pytest.raises(sr.StoreReleaseError, match="after decompression"):
+        sr.restore(dist / manifest["archive"]["name"], dist / "bad.json", target)
+    assert not target.exists()
+    assert not list(target.parent.glob("*.restoring"))
+
+
+def test_overwrite_refused_unless_forced(packed, tmp_path):
+    _, dist, manifest = packed
+    target = tmp_path / "restored" / "cei.sqlite"
+    target.parent.mkdir()
+    target.write_bytes(b"something already here")
+    archive = dist / manifest["archive"]["name"]
+    with pytest.raises(sr.StoreReleaseError, match="refusing to overwrite"):
+        sr.restore(archive, dist / "store-manifest.json", target)
+    assert target.read_bytes() == b"something already here"
+    sr.restore(archive, dist / "store-manifest.json", target, force=True)
+    assert sr.sha256_file(target) == manifest["store"]["sha256"]
+
+
+def test_failed_forced_restore_keeps_existing_store(packed, tmp_path):
+    _, dist, manifest = packed
+    target = tmp_path / "restored" / "cei.sqlite"
+    target.parent.mkdir()
+    target.write_bytes(b"keep me")
+    archive = dist / manifest["archive"]["name"]
+    archive.write_bytes(archive.read_bytes()[:-20])
+    with pytest.raises(sr.StoreReleaseError):
+        sr.restore(archive, dist / "store-manifest.json", target, force=True)
+    assert target.read_bytes() == b"keep me"
+
+
+def test_fallback_manifest_is_used_when_rolling_one_is_stale(packed, tmp_path):
+    store, dist, manifest = packed
+    stale = dict(manifest, archive=dict(manifest["archive"], sha256="f" * 64))
+    (tmp_path / "stale.json").write_text(json.dumps(stale))
+    target = tmp_path / "restored" / "cei.sqlite"
+    used = sr.restore(dist / manifest["archive"]["name"],
+                      [tmp_path / "stale.json", dist / "store-manifest.json"], target)
+    assert used["_manifest_file"].endswith("store-manifest.json")
+    assert target.exists()
+
+
+def test_pack_refuses_corrupt_store_and_missing_store(tmp_path):
+    with pytest.raises(sr.StoreReleaseError, match="no store"):
+        sr.pack(tmp_path / "missing.sqlite", tmp_path / "dist")
+    junk = tmp_path / "junk.sqlite"
+    junk.write_bytes(b"this is not a database" * 100)
+    with pytest.raises(sr.StoreReleaseError):
+        sr.pack(junk, tmp_path / "dist", compression="gzip")
+    assert not (tmp_path / "dist" / "store-manifest.json").exists()
+
+
+def test_pack_refuses_a_store_that_lost_rows(packed, tmp_path):
+    _, dist, _ = packed
+    smaller = tmp_path / "smaller" / "cei.sqlite"
+    _build(smaller, ROWS[:2])
+    with pytest.raises(sr.StoreReleaseError, match="row counts fell"):
+        sr.pack(smaller, tmp_path / "dist2", compression="gzip",
+                previous_manifest=dist / "store-manifest.json")
+    assert not (tmp_path / "dist2" / "store-manifest.json").exists()
+    assert not list((tmp_path / "dist2").glob("cei-store*"))
+    ok = sr.pack(smaller, tmp_path / "dist2", compression="gzip",
+                 previous_manifest=dist / "store-manifest.json", allow_shrink=True)
+    assert ok["observation_rows"] == 2
+
+
+@pytest.mark.skipif(shutil.which("zstd") is None, reason="zstd command not installed")
+def test_zstd_round_trip(tmp_path):
+    store = tmp_path / "cei.sqlite"
+    _build(store, ROWS)
+    manifest = sr.pack(store, tmp_path / "dist", compression="zstd")
+    assert manifest["archive"]["name"] == "cei-store.sqlite.zst"
+    target = tmp_path / "out" / "cei.sqlite"
+    sr.restore(tmp_path / "dist" / "cei-store.sqlite.zst", tmp_path / "dist" / "store-manifest.json", target)
+    assert sr.sha256_file(target) == manifest["store"]["sha256"]
+
+
+def test_cli_exit_codes(packed, tmp_path, capsys):
+    _, dist, manifest = packed
+    target = tmp_path / "cli" / "cei.sqlite"
+    args = ["restore", "--archive", str(dist / manifest["archive"]["name"]),
+            "--manifest", str(dist / "store-manifest.json"), "--store", str(target),
+            "--write-manifest", str(tmp_path / "used.json")]
+    assert sr.main(args) == 0
+    assert json.loads((tmp_path / "used.json").read_text()) == manifest
+    assert sr.main(args) == 1                       # second time: store exists
+    assert "refusing to overwrite" in capsys.readouterr().err
+    assert sr.main(["pack", "--store", str(target), "--out", str(tmp_path / "d3"),
+                    "--compression", "gzip", "--run-note", '{"sources": "x"}']) == 0
+    assert json.loads((tmp_path / "d3" / "store-manifest.json").read_text())["run"] == {"sources": "x"}
+
+
+def test_pack_raw_takes_only_source_folders(tmp_path):
+    raw = tmp_path / "raw"
+    good = raw / "noaa_coops" / "water_level" / "2026-12-21"
+    good.mkdir(parents=True)
+    (good / "abc.json").write_text('{"data": []}')
+    (good / "abc.meta.json").write_text("{}")
+    (good / "scene.tif").write_bytes(b"II*\x00")                 # imagery suffix: never packed
+    other = raw / "bathymetry"                                    # fetched survey files: not a source folder
+    other.mkdir()
+    (other / "survey.zip").write_bytes(b"PK")
+    (raw / "captures").mkdir()
+    (raw / "captures" / "page.html").write_text("<html>")
+    info = sr.pack_raw(raw, tmp_path / "dist", "t1", compression="gzip")
+    assert info["status"] == "packed" and info["files"] == 2
+    assert info["name"] == "raw-t1.tar.gz"
+    with tarfile.open(tmp_path / "dist" / "raw-t1.tar.gz") as tar:
+        assert sorted(tar.getnames()) == ["raw/noaa_coops/water_level/2026-12-21/abc.json",
+                                         "raw/noaa_coops/water_level/2026-12-21/abc.meta.json"]
+    assert {"bathymetry", "captures"} <= set(info["skipped"])
+    assert json.loads((tmp_path / "dist" / "raw-info.json").read_text()) == info
+
+
+def test_pack_raw_size_bound_and_empty(tmp_path):
+    raw = tmp_path / "raw" / "ndbc" / "stdmet" / "2026-12-21"
+    raw.mkdir(parents=True)
+    (raw / "big.txt").write_bytes(b"x" * 5000)
+    info = sr.pack_raw(tmp_path / "raw", tmp_path / "dist", "t2", compression="gzip", max_bytes=1000)
+    assert info["status"] == "skipped_too_large"
+    assert not list((tmp_path / "dist").glob("raw-*.tar*"))
+    assert sr.pack_raw(tmp_path / "nothing", tmp_path / "dist", "t3")["status"] == "empty"
