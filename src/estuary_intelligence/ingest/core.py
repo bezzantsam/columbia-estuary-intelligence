@@ -27,7 +27,7 @@ import uuid
 
 import requests
 
-SCHEMA_VERSION = "1.2"   # bump with a MIGRATIONS entry; see Store._migrate
+SCHEMA_VERSION = "1.3"   # bump with a MIGRATIONS entry; see Store._migrate
 USER_AGENT = "ColumbiaEstuaryIntelligence-ingest/0.1 (research data pipeline)"
 
 # Time basis vocabulary (see docs/DATA_DICTIONARY.md).
@@ -394,11 +394,33 @@ def _migrate_1_1_to_1_2(db: sqlite3.Connection) -> None:
     add_missing_columns(db, "bathymetry_assets", BATHYMETRY_COLUMNS_1_2)
 
 
+# Columns added to ``bathymetry_assets`` in schema 1.3: the survey's "Vertical Datum:" passage as
+# structured fields (see ``vertical_datum.parse_vertical_datum_note``).
+BATHYMETRY_COLUMNS_1_3 = {"datum_name": "TEXT", "datum_parse_status": "TEXT", "datum_parsed_json": "TEXT"}
+
+
+def _migrate_1_2_to_1_3(db: sqlite3.Connection) -> None:
+    """Add the three columns and fill them for surveys whose metadata XML was already read.
+
+    The fill re-reads only the text stored in ``datum_metadata_json``; nothing is fetched and no
+    existing column is changed.
+    """
+    from .vertical_datum import datum_columns
+    if not add_missing_columns(db, "bathymetry_assets", BATHYMETRY_COLUMNS_1_3):
+        return                           # no table yet, or the columns were already there
+    rows = db.execute("SELECT asset_id, datum_metadata_json FROM bathymetry_assets "
+                      "WHERE datum_metadata_json IS NOT NULL AND datum_parse_status IS NULL").fetchall()
+    for asset_id, record in rows:
+        db.execute("UPDATE bathymetry_assets SET datum_name=?, datum_parse_status=?, datum_parsed_json=? "
+                   "WHERE asset_id=?", (*datum_columns(record), asset_id))
+
+
 # from_version -> (to_version, SQL script or callable(db)). Views are rebuilt on every open,
 # so a change that only adds or edits a view needs an entry with empty SQL.
 MIGRATIONS: dict[str, tuple[str, str | Callable[[sqlite3.Connection], None]]] = {
     "1.0": ("1.1", ""),   # 1.1 adds schema_info and the nwfsc_dungeness_per_tow view
     "1.1": ("1.2", _migrate_1_1_to_1_2),   # 1.2 adds bathymetry_assets.vertical_units, .datum_metadata_json
+    "1.2": ("1.3", _migrate_1_2_to_1_3),   # 1.3 adds .datum_name, .datum_parse_status, .datum_parsed_json
 }
 
 

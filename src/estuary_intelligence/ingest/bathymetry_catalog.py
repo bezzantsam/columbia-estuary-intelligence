@@ -27,7 +27,14 @@ The eHydro index does not state a survey's vertical datum. When :func:`fetch_ass
 downloads an eHydro survey ZIP it opens the ZIP, reads the survey's FGDC metadata
 XML (see :data:`EHYDRO_METADATA_RULE`) with :func:`parse_ehydro_metadata`, and
 writes ``vertical_datum``, ``vertical_units`` and ``datum_metadata_json`` on that
-row. Catalog refreshes keep those three values once they have been read.
+row. :func:`refresh_ehydro_datums` reads the same XML without the ZIP around it: it asks the
+server for the ZIP's directory and that one member by HTTP Range (about 70 KB per survey instead
+of 2-100 MB). Either way the abstract's "Vertical Datum:" passage is also stored as structured
+fields (``datum_name``, ``datum_parse_status``, ``datum_parsed_json``; see
+:mod:`.vertical_datum`). Catalog refreshes keep all six values once they have been read.
+
+Stated datum offsets are stored beside the survey; no depth is ever converted. Depths in these
+files are survey soundings, not navigation advice.
 """
 from __future__ import annotations
 
@@ -42,8 +49,9 @@ from urllib.parse import urlsplit
 import xml.etree.ElementTree as ET
 import zipfile
 
-from .core import (BATHYMETRY_COLUMNS_1_2, USER_AGENT, Fetcher, RawPayload, Request, SourceUnavailable, Store,
-                   add_missing_columns, iso_utc, utc_now)
+from .core import (BATHYMETRY_COLUMNS_1_2, BATHYMETRY_COLUMNS_1_3, USER_AGENT, Fetcher, RawPayload, Request,
+                   SourceUnavailable, Store, add_missing_columns, iso_utc, utc_now)
+from .vertical_datum import datum_columns
 
 SOURCE_ID = "bathymetry_catalog"
 
@@ -72,10 +80,30 @@ CREATE TABLE IF NOT EXISTS bathymetry_assets (
     horizontal_datum TEXT, vertical_datum TEXT,
     outline_json TEXT, source_record_json TEXT,
     raw_sha256 TEXT, retrieved_at_utc TEXT NOT NULL,
-    vertical_units TEXT, datum_metadata_json TEXT
+    vertical_units TEXT, datum_metadata_json TEXT,
+    datum_name TEXT, datum_parse_status TEXT, datum_parsed_json TEXT
 );
 CREATE INDEX IF NOT EXISTS bathy_bbox ON bathymetry_assets (minlon, maxlon, minlat, maxlat);
 """
+
+# One row per river mile at which a survey's own abstract states the sounding datum's height
+# against NAVD 88, and only for passages read exactly (``datum_parse_status`` = 'exact', unit in
+# feet). ``datum_height_above_navd88_ft`` is the stated value, negative where the provider wrote
+# "below". It is the datum's height at ``river_mile``, as stated; it is not interpolated to the
+# survey's position and no sounding is converted.
+_OFFSET_VIEW = """CREATE VIEW bathymetry_navd88_offsets_exact AS
+SELECT a.asset_id, a.channel_area, a.survey_date, a.datum_name,
+       json_extract(o.value, '$.river_mile') AS river_mile,
+       json_extract(o.value, '$.value') AS offset_stated,
+       json_extract(o.value, '$.unit') AS offset_unit,
+       json_extract(o.value, '$.direction') AS direction,
+       CASE json_extract(o.value, '$.direction') WHEN 'above' THEN 1.0 ELSE -1.0 END
+           * json_extract(o.value, '$.value') AS datum_height_above_navd88_ft,
+       json_extract(a.datum_parsed_json, '$.reference_text') AS reference_text
+FROM bathymetry_assets a, json_each(a.datum_parsed_json, '$.offsets') o
+WHERE a.datum_parse_status = 'exact'
+  AND json_extract(o.value, '$.unit') IN ('feet', 'foot', 'ft', 'ft.')
+  AND json_extract(o.value, '$.direction') IN ('above', 'below')"""
 
 
 @dataclass
@@ -105,24 +133,32 @@ class BathymetryAsset:
     retrieved_at_utc: str
     vertical_units: str | None = None       # eHydro: read from the survey ZIP's XML by fetch_asset
     datum_metadata_json: str | None = None  # eHydro: which XML was read, its sha256, what it said
+    datum_name: str | None = None           # eHydro: MLLW / CRD / other / unknown, from the abstract
+    datum_parse_status: str | None = None   # eHydro: vertical_datum.PARSE_STATUSES; NULL = XML not read
+    datum_parsed_json: str | None = None    # eHydro: stated NAVD 88 offsets, as parsed
 
 
 ASSET_COLUMNS = [f.name for f in fields(BathymetryAsset)]
 # Read from the survey's own files on fetch; a catalog refresh must not wipe them.
-DATUM_COLUMNS = ("vertical_datum", "vertical_units", "datum_metadata_json")
+DATUM_COLUMNS = ("vertical_datum", "vertical_units", "datum_metadata_json",
+                 "datum_name", "datum_parse_status", "datum_parsed_json")
 
 
 def ensure_table(store: Store) -> None:
     store.db.executescript(_DDL)
     add_missing_columns(store.db, "bathymetry_assets", BATHYMETRY_COLUMNS_1_2)  # table made before 1.2
+    add_missing_columns(store.db, "bathymetry_assets", BATHYMETRY_COLUMNS_1_3)  # table made before 1.3
+    have = store.db.execute("SELECT sql FROM sqlite_master WHERE type='view' "
+                            "AND name='bathymetry_navd88_offsets_exact'").fetchone()
+    if have is None or have[0] != _OFFSET_VIEW:      # rebuilt only when missing or its definition changed
+        store.db.executescript("DROP VIEW IF EXISTS bathymetry_navd88_offsets_exact;\n" + _OFFSET_VIEW + ";")
 
 
 def upsert_assets(store: Store, assets: list[BathymetryAsset]) -> int:
     """Insert or update by ``asset_id``.
 
     Every column takes the new value, except that once ``datum_metadata_json`` is set (the
-    datum was read from the survey's own XML by :func:`fetch_asset`), the three
-    :data:`DATUM_COLUMNS` keep their stored values.
+    datum was read from the survey's own XML), the :data:`DATUM_COLUMNS` keep their stored values.
     """
     ensure_table(store)
     keep = "bathymetry_assets.datum_metadata_json IS NOT NULL"
@@ -509,12 +545,13 @@ def select_ehydro_metadata_member(names: list[str], survey_job: str) -> tuple[st
     return None, None
 
 
-def read_ehydro_zip_datum(zip_path: Path, survey_job: str) -> dict[str, Any]:
-    """Open a downloaded eHydro survey ZIP and read its metadata XML.
+def read_ehydro_zip_datum(zip_path: Any, survey_job: str, keep_xml: list | None = None) -> dict[str, Any]:
+    """Open an eHydro survey ZIP (a path, or a seekable file object) and read its metadata XML.
 
     Returns a record for ``datum_metadata_json``: rule, member, its bytes and sha256, and
     ``extracted`` (the :func:`parse_ehydro_metadata` dict) -- or ``error`` instead of
     ``extracted`` when no member qualifies, the member is too large or the XML cannot be parsed.
+    If ``keep_xml`` is a list, the member's bytes are appended to it.
     """
     rec: dict[str, Any] = {"rule": EHYDRO_METADATA_RULE, "member": None, "selected_by": None}
     try:
@@ -536,6 +573,8 @@ def read_ehydro_zip_datum(zip_path: Path, survey_job: str) -> dict[str, Any]:
         rec["error"] = f"not a readable ZIP: {exc}"
         return rec
     rec["member_sha256"] = hashlib.sha256(data).hexdigest()
+    if keep_xml is not None:
+        keep_xml.append(data)
     try:
         rec["extracted"] = parse_ehydro_metadata(data)
     except ValueError as exc:
@@ -652,9 +691,176 @@ def record_ehydro_datum(store: Store, asset_id: str, zip_path: Path, zip_sha256:
     rec = read_ehydro_zip_datum(zip_path, asset_id.split(":", 1)[1])
     rec["zip_sha256"] = zip_sha256
     rec["read_at_utc"] = iso_utc(utc_now())
-    ex = rec.get("extracted") or {}
-    store.db.execute(
-        "UPDATE bathymetry_assets SET vertical_datum=?, vertical_units=?, datum_metadata_json=? WHERE asset_id=?",
-        (ex.get("vertical_datum"), ex.get("vertical_units"), json.dumps(rec, sort_keys=True), asset_id))
-    store.commit()
+    _store_datum(store, asset_id, rec)
     return rec
+
+
+def _store_datum(store: Store, asset_id: str, rec: dict[str, Any]) -> None:
+    """Write one survey's metadata record and the fields read from it (committed)."""
+    ex = rec.get("extracted") or {}
+    record_json = json.dumps(rec, sort_keys=True)
+    store.db.execute(
+        "UPDATE bathymetry_assets SET vertical_datum=?, vertical_units=?, datum_metadata_json=?, "
+        "datum_name=?, datum_parse_status=?, datum_parsed_json=? WHERE asset_id=?",
+        (ex.get("vertical_datum"), ex.get("vertical_units"), record_json, *datum_columns(record_json), asset_id))
+    store.commit()
+
+
+# --------------------------------------------------------------------------- datum without the ZIP
+
+class HttpRangeFile:
+    """Read-only, seekable view of a remote file over HTTP Range requests, for ``zipfile``.
+
+    The last ``tail`` bytes (the ZIP directory) are fetched once; any other read is one Range
+    request. A server that does not answer 206 with exactly the bytes asked for raises OSError,
+    so a full download is never triggered by accident.
+    """
+
+    def __init__(self, session: Any, url: str, tail: int = 65536, timeout: int = 90):
+        self.session, self.url, self.timeout = session, url, timeout
+        self.pos, self.fetched, self.requests = 0, 0, 0
+        head = session.head(url, timeout=timeout, headers={"User-Agent": USER_AGENT})
+        if int(head.status_code) != 200 or "Content-Length" not in head.headers:
+            raise OSError(f"HTTP {head.status_code} from HEAD {url}")
+        self.size = int(head.headers["Content-Length"])
+        self.tail_start = max(0, self.size - tail)
+        self.tail = self._get(self.tail_start, self.size - 1) if self.size else b""
+
+    def _get(self, first: int, last: int) -> bytes:
+        resp = self.session.get(self.url, timeout=self.timeout,
+                                headers={"User-Agent": USER_AGENT, "Range": f"bytes={first}-{last}"})
+        if int(resp.status_code) != 206 or len(resp.content) != last - first + 1:
+            raise OSError(f"HTTP {resp.status_code} for bytes {first}-{last} of {self.url}")
+        self.fetched += len(resp.content)
+        self.requests += 1
+        return resp.content
+
+    def seekable(self) -> bool:
+        return True
+
+    def tell(self) -> int:
+        return self.pos
+
+    def seek(self, offset: int, whence: int = 0) -> int:
+        self.pos = offset if whence == 0 else (self.pos + offset if whence == 1 else self.size + offset)
+        return self.pos
+
+    def read(self, n: int = -1) -> bytes:
+        n = self.size - self.pos if n is None or n < 0 else min(n, self.size - self.pos)
+        if n <= 0:
+            return b""
+        if self.pos >= self.tail_start:
+            data = self.tail[self.pos - self.tail_start:self.pos - self.tail_start + n]
+        else:
+            data = self._get(self.pos, self.pos + n - 1)
+        self.pos += len(data)
+        return data
+
+
+def read_ehydro_datum_remote(session: Any, url: str, survey_job: str) -> tuple[dict[str, Any], bytes | None]:
+    """Read one survey's metadata XML from its ZIP on the server without downloading the ZIP.
+
+    Returns (record for ``datum_metadata_json``, the XML bytes or None). The record has
+    ``read_via`` = 'http_range', ``zip_bytes``, ``range_requests`` and ``range_bytes`` in place of
+    a ZIP sha256 (the ZIP as a whole is never seen). Network and Range failures are recorded as
+    ``error`` with ``transient`` = True (worth another try); a ZIP that was read but has no usable
+    metadata XML gets ``error`` without it. Nothing is guessed.
+    """
+    kept: list[bytes] = []
+    try:
+        rf = HttpRangeFile(session, url)
+    except Exception as exc:                       # requests errors, OSError, bad headers
+        return {"rule": EHYDRO_METADATA_RULE, "member": None, "selected_by": None, "read_via": "http_range",
+                "url": url, "transient": True, "error": f"{type(exc).__name__}: {exc}"[:300]}, None
+    try:
+        rec = read_ehydro_zip_datum(rf, survey_job, keep_xml=kept)
+    except Exception as exc:                       # a Range read failing part-way through the ZIP
+        rec = {"rule": EHYDRO_METADATA_RULE, "member": None, "selected_by": None, "transient": True,
+               "error": f"{type(exc).__name__}: {exc}"[:300]}
+    rec.update(read_via="http_range", url=url, zip_bytes=rf.size,
+               range_requests=rf.requests, range_bytes=rf.fetched)
+    return rec, (kept[0] if kept else None)
+
+
+def refresh_ehydro_datums(store: Store, session: Any = None, limit: int | None = 25, since: str | None = None,
+                          asset_ids: list[str] | None = None, redo: bool = False, pause: float = 1.0,
+                          xml_dir: str | Path | None = None, sleep=None) -> dict[str, Any]:
+    """Read the datum of catalogued eHydro surveys that do not have one yet, newest first.
+
+    ``limit`` bounds the surveys read in this call (None = no bound); ``since`` keeps surveys
+    dated on or after that ISO date; ``asset_ids`` names surveys outright; ``redo`` re-reads
+    surveys already read. Each survey costs one HEAD and one to four Range requests; ``pause``
+    seconds pass between surveys. The XML bytes are saved unchanged under ``xml_dir`` (named
+    ``<surveyjobidpk>.xml``) when given. A network or Range failure leaves the survey unread so
+    a later call tries again; a ZIP without a usable metadata XML is stored with its ``error``
+    (as :func:`fetch_asset` does) and not asked for again. Returns counts for this call.
+    """
+    import time
+    import requests
+    ensure_table(store)
+    sleep = sleep or time.sleep
+    session = session or requests.Session()
+    sql = "SELECT asset_id, download_url FROM bathymetry_assets WHERE provider='usace_ehydro'"
+    args: list[Any] = []
+    if not redo:
+        sql += " AND datum_metadata_json IS NULL"
+    if since:
+        sql += " AND survey_date >= ?"
+        args.append(since)
+    if asset_ids:
+        sql += f" AND asset_id IN ({','.join('?' * len(asset_ids))})"
+        args.extend(asset_ids)
+    sql += " ORDER BY survey_date DESC, asset_id"
+    if limit is not None:
+        sql += " LIMIT ?"
+        args.append(int(limit))
+    todo = store.db.execute(sql, args).fetchall()
+    today = utc_now().date()
+    run_id = store.start_run(f"{SOURCE_ID}:usace_ehydro_datum", "catalog", today, today)
+    out: dict[str, Any] = {"selected": len(todo), "read": 0, "errors": 0, "requests": 0, "range_bytes": 0}
+    if xml_dir is not None:
+        Path(xml_dir).mkdir(parents=True, exist_ok=True)
+    for i, (asset_id, url) in enumerate(todo):
+        if i and pause:
+            sleep(pause)
+        job = asset_id.split(":", 1)[1]
+        rec, xml = read_ehydro_datum_remote(session, url, job)
+        rec["read_at_utc"] = iso_utc(utc_now())
+        out["requests"] += 1 + rec.get("range_requests", 0)
+        out["range_bytes"] += rec.get("range_bytes", 0)
+        if xml is not None and xml_dir is not None:
+            (Path(xml_dir) / f"{re.sub(r'[^A-Za-z0-9._-]+', '_', job)}.xml").write_bytes(xml)
+        if "extracted" in rec:
+            out["read"] += 1
+        else:
+            out["errors"] += 1
+            out.setdefault("error_examples", [])
+            if len(out["error_examples"]) < 5:
+                out["error_examples"].append({"asset_id": asset_id, "error": rec.get("error")})
+        if not rec.get("transient"):                 # transient: left unread so a later call tries again
+            _store_datum(store, asset_id, rec)
+    store.finish_run(run_id, "succeeded", out["requests"], out["read"])
+    store.commit()
+    return out
+
+
+def datum_summary(store: Store) -> dict[str, Any]:
+    """Counts of catalogued eHydro surveys by ``datum_name`` and by ``datum_parse_status``.
+
+    ``not_read`` = the survey's metadata XML has not been asked for, which says nothing about its
+    datum; ``no_usable_xml`` = the ZIP was read but held no metadata XML that could be parsed.
+    Also counts each ``issues`` value among passages read with issues.
+    """
+    ensure_table(store)
+    q = lambda col: dict(store.db.execute(   # noqa: E731
+        f"SELECT COALESCE({col}, CASE WHEN datum_metadata_json IS NULL THEN 'not_read' ELSE 'no_usable_xml' END), "
+        "COUNT(*) FROM bathymetry_assets WHERE provider='usace_ehydro' GROUP BY 1 ORDER BY 2 DESC, 1"))
+    issues: dict[str, int] = {}
+    for (parsed,) in store.db.execute("SELECT datum_parsed_json FROM bathymetry_assets "
+                                      "WHERE provider='usace_ehydro' AND datum_parse_status='stated_with_issues'"):
+        for issue in json.loads(parsed)["issues"]:
+            issues[issue] = issues.get(issue, 0) + 1
+    total = store.db.execute("SELECT COUNT(*) FROM bathymetry_assets WHERE provider='usace_ehydro'").fetchone()[0]
+    return {"surveys": total, "by_datum_name": q("datum_name"), "by_parse_status": q("datum_parse_status"),
+            "issues": issues,
+            "exact_offset_rows": store.db.execute("SELECT COUNT(*) FROM bathymetry_navd88_offsets_exact").fetchone()[0]}

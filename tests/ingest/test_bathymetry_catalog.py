@@ -375,7 +375,7 @@ def test_store_from_schema_1_1_gains_datum_columns(tmp_path):
     db.close()
     s = Store(path)
     try:
-        assert s.schema_version == core.SCHEMA_VERSION == "1.2"
+        assert s.schema_version == core.SCHEMA_VERSION
         cols = {r[1] for r in s.db.execute("PRAGMA table_info(bathymetry_assets)")}
         assert {"vertical_units", "datum_metadata_json"} <= cols
         assert s.db.execute("SELECT asset_id FROM bathymetry_assets").fetchall() == [("usace_ehydro:OLD",)]
