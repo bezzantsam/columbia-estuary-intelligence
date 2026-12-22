@@ -68,3 +68,13 @@ reason.
 - A clean-machine, network-off run (AC-23): pending.
 - The meaning of any stored feature: the features are unvalidated reflectance proxies, manual review
   is pending on all 25 scene records, and no test examines the values for patterns.
+
+## Independent verification (added 2026-12-22)
+
+The four manual criteria were carried out by an independent verifier on a fresh clone at commit
+`c80ee9f`, and are recorded in `docs/iee505/VERIFICATION.md` (section 5): AC-23 Pass (README path and
+test suite under a profile denying non-loopback network; DNS was not blocked), AC-27 Pass for
+`docs/iee505/`, AC-28 Pass with one caveat (TRUNCATE is outside row-level security; addressed by
+migration `0006`), AC-29 Pass. The table above is left as written before verification. The fixes
+made after verification (migration `0006`, API input limits, documentation corrections) have not
+been independently re-verified; they are covered by the tests listed in `docs/iee505/HANDOFF.md`.

@@ -139,3 +139,13 @@ Stated plainly; none of these is hidden behind a "Covered".
 13. **Credential redaction outside PostgreSQL (added at integration).** NFR-03 is also covered on the
     existing SQLite and scene-time paths by `tests/ingest/test_fetcher_redaction.py::test_sqlite_store_run_error_is_redacted`
     and `tests/ingest/test_fetcher_redaction.py::test_insitu_request_error_has_no_key`.
+
+## Independent verification (added 2026-12-22)
+
+The four manual criteria were carried out by an independent verifier on a fresh clone at commit
+`c80ee9f`, and are recorded in `docs/iee505/VERIFICATION.md` (section 5): AC-23 Pass (README path and
+test suite under a profile denying non-loopback network; DNS was not blocked), AC-27 Pass for
+`docs/iee505/`, AC-28 Pass with one caveat (TRUNCATE is outside row-level security; addressed by
+migration `0006`), AC-29 Pass. The table above is left as written before verification. The fixes
+made after verification (migration `0006`, API input limits, documentation corrections) have not
+been independently re-verified; they are covered by the tests listed in `docs/iee505/HANDOFF.md`.

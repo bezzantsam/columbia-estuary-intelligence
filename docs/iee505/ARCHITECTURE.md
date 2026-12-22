@@ -51,7 +51,7 @@ flowchart LR
 
     subgraph PG["4 PostgreSQL, schema cei (new)"]
         direction TB
-        MIG["migrate.py<br/>db/migrations/0001-0005, seed"]
+        MIG["migrate.py<br/>db/migrations/0001-0006, seed"]
         T1[("source, variable, station,<br/>ingest_run, raw_file, observation")]
         T2[("scene, scene_check, scene_feature,<br/>scene_condition, scene_tide_change,<br/>season")]
         V["Views<br/>v_scene_conditions<br/>v_scene_nearest_observation<br/>observations_screened"]
@@ -115,7 +115,7 @@ All paths are relative to the repository root; `pg/` is `src/estuary_intelligenc
 | Scene producers (existing) | Select one scene, read station values at the overpass, compute masked features, write one record file | `src/estuary_intelligence/first_scene.py`, `first_scene_sentinel.py`, `insitu.py` | CLI `python -m estuary_intelligence.first_scene`; output `first_scene_record.json` |
 | Scene loader (new) | Parse a record file, convert to canonical units, write scene, checks, features, conditions, tide changes | `pg/scenes.py` | `load_scene_records(paths, store) -> SceneLoadReport`; CLI `load-scenes` |
 | SQLite copy (new) | Copy stations, a window of observations and their raw-file rows from a SQLite store opened read-only | `pg/cli.py` (`copy_sqlite`) | CLI `copy-sqlite --sqlite PATH --source ID --start D --end D` |
-| Migration runner (new) | Apply `db/migrations/*.sql` in name order, once each, recording file hashes; optional synthetic seed | `pg/migrate.py`, `db/migrations/0001…0005`, `db/seeds/synthetic_seed.sql` | CLI `migrate [--status] [--seed]` |
+| Migration runner (new) | Apply `db/migrations/*.sql` in name order, once each, recording file hashes; optional synthetic seed | `pg/migrate.py`, `db/migrations/0001…0006`, `db/seeds/synthetic_seed.sql` | CLI `migrate [--status] [--seed]` |
 | Query module (new) | Filtered, paged, read-only queries returning JSON-ready dictionaries | `pg/query.py` | `list_scenes`, `get_scene`, `list_stations`, `list_variables`, `list_observations`, `migration_status` |
 | HTTP API (new) | Route GET/HEAD requests to the query module; validate parameters; JSON errors | `pg/api.py` | `GET /health`, `/scenes`, `/scenes/{provider}/{provider_scene_id}`, `/stations`, `/variables`, `/observations`, `/openapi.json` (`API_REFERENCE.md`) |
 | Validation command (new) | Count offending rows per data-quality rule; compare the database with the record files | `pg/validate.py` | CLI `validate [--records-dir DIR]`; exit 0, 1 or 2 |
@@ -244,7 +244,7 @@ Three points the diagram encodes:
 | D5 | Synthetic data is labelled in the row (`data_origin`) and the label is enforced by constraints; the API hides synthetic rows unless `include_synthetic=true`. | The PlanetScope path and the seed are synthetic. A reader must not be able to mistake them for observations (FR-17, risk R2 in `REQUIREMENTS.md`). | A separate schema or database for synthetic rows: the same queries could not be demonstrated on both. A naming convention alone: not enforceable. |
 | D6 | Geometry is GeoJSON in `jsonb` plus four bounding-box numbers with range checks. | PostGIS is not installed in the local cluster (`STATUS.md`), every scene uses the same fixed AOI, and no requirement needs a spatial query. | PostGIS `geometry`: an extension the local cluster lacks; it would make the migrations fail locally (NFR-05). |
 | D7 | The API is read-only in three layers: no write route, 405 for other methods, and every connection opened with `READ ONLY` transactions. | FR-22. Writes go through the loaders, which record lineage; an HTTP write path would bypass it. The database-level setting holds even though the local role owns the tables (`pg/query.py`, `connect_readonly`). | Rely on route design alone: one bug away from a write. A separate read-only role: also valid, and is the Supabase arrangement (D8), but not needed locally. |
-| D8 | Row-level security is enabled on every `cei` table with one `SELECT` policy and no write policy; grants to Supabase's `anon` and `authenticated` roles are made only if those roles exist. | Makes the schema safe to place on Supabase, where tables in an exposed schema are reachable through its REST layer; costs nothing on plain PostgreSQL (`db/migrations/0005_row_level_security.sql`, `DATA_MODEL.md` §7). | No RLS: safe locally, unsafe if the schema is ever exposed. Supabase-specific SQL: would not run on stock PostgreSQL. |
+| D8 | Row-level security is enabled on every `cei` table with one `SELECT` policy and no write policy; grants to Supabase's `anon` and `authenticated` roles are made only if those roles exist; every table privilege other than `SELECT` is revoked from `PUBLIC` and from those roles. | Written to be Supabase-compatible, where tables in an exposed schema are reachable through its REST layer; costs nothing on plain PostgreSQL. This was checked on local PostgreSQL 17.12 only and has **not been run on Supabase**, so it is a design intent, not a tested property of a hosted project. Row-level security stops `INSERT`, `UPDATE` and `DELETE` by a non-owner role; it does not apply to `TRUNCATE`, which is prevented only by not granting it (`db/migrations/0005_row_level_security.sql`, `0006_revoke_truncate_and_sqlite_copy_mode.sql`, `DATA_MODEL.md` §7). | No RLS: safe locally, unsafe if the schema is ever exposed. Supabase-specific SQL: would not run on stock PostgreSQL. |
 | D9 | Features are typed columns, one row per scene; usability checks are rows. | The feature set is small and fixed by the code, so columns allow range checks; the check set differs by provider and may grow (`DATA_MODEL.md` §5.6). | Entity-attribute-value for features: no type or range checks, and every read needs a pivot. |
 | D10 | Scene records stay as files; the loader reads them, it does not replace the producer. | The record files are the tested output of existing code and carry their own hash, so the database can be checked against them (FR-28). | Write scenes straight to the database from `first_scene.py`: changes tested code and removes the independent artefact the validator compares with. |
 
@@ -277,10 +277,10 @@ Three points the diagram encodes:
 | Connection string | Never printed, logged, stored or returned. Messages show `host:port/dbname` only; driver errors are replaced by the error class name. | `pg/store.py` `connect`, `describe`; `pg/migrate.py`; `pg/api.py` `create_app` |
 | Provider credentials | Query parameters named `api_key`, `apikey`, `token`, `key` are replaced by `REDACTED` in the raw-archive sidecar, in `raw_file`, in fetch error text and in `ingest_run.error`. | `ingest/core.py` `SECRET_PARAMS`, `redact_params`, `redact_url`, `redact_text`; `pg/store.py` `redact_text`; `API_ACCESS.md` §14.4 |
 | SQL injection | Every statement in the query module uses bound parameters; no identifier or sort key comes from a request (NFR-08). | `pg/query.py`; `tests/pg/test_api_contract.py` |
-| Write protection | Section 5, D7 and D8. | `pg/query.py`, `db/migrations/0005_row_level_security.sql` |
+| Write protection | Section 5, D7 and D8. Row-level security does not cover `TRUNCATE`: no role other than the owner is granted it (`DATA_MODEL.md` §7). | `pg/query.py`, `db/migrations/0005_row_level_security.sql`, `db/migrations/0006_revoke_truncate_and_sqlite_copy_mode.sql`; `tests/pg/test_schema_constraints.py` |
 | Network exposure | The API binds to `127.0.0.1` by default and has **no authentication**. The local cluster listens on loopback only with trust authentication and no password. Neither is meant to be exposed. | `pg/api.py` `DEFAULT_HOST`; `scripts/pg_local.sh` header |
 | Licensed data | No imagery raster and no signed download URL is stored in the database or repository; rasters are git-ignored; the loader reads JSON records only. | `docs/ACCESS_AND_ETHICS.md`; `.gitignore`; `pg/scenes.py` |
-| Known gap | The standalone command `python -m estuary_intelligence.insitu` does not sanitize a `requests` error, which can contain the request URL. It matters only when `USGS_API_KEY` is set. | `API_ACCESS.md` §14.4 |
+| Standalone `insitu` command | **Fixed on this branch** (it was listed here as a known gap). `insitu._request_json` catches a `requests` error, whose text can contain the request URL, and raises the same exception class with the text passed through `redact_text`, without a chained cause; the new exception keeps `.response` and `.request`. It matters only when `USGS_API_KEY` is set. Those two attributes still hold the URL as sent, so code must print the exception text, not `exc.request.url`. | `insitu.py`; `API_ACCESS.md` §14.4 row 4; `tests/ingest/test_fetcher_redaction.py` |
 
 ## 8. Deployment view
 
@@ -314,8 +314,9 @@ flowchart LR
    that owns the tables, kept out of files and browsers.
 3. `python -m estuary_intelligence.pg migrate` against it. The migrations use no extension and no
    superuser-only statement, but this has been verified on local PostgreSQL only.
-4. A decision on whether to expose schema `cei` through Supabase's REST API. Migration 0005 already
-   limits `anon` and `authenticated` to `SELECT`.
+4. A decision on whether to expose schema `cei` through Supabase's REST API. Migrations 0005 and
+   0006 are written to limit `anon` and `authenticated` to `SELECT`; those statements have never
+   executed, because the roles do not exist on the local cluster.
 5. A host for the read API if the project's own API is wanted rather than Supabase's REST layer:
    a production WSGI server instead of `wsgiref`, TLS, and authentication or a rate limit.
 6. A check of the transaction-mode pooler with the migration runner's advisory lock (untested).
@@ -326,14 +327,14 @@ A summary only; the full matrix is `TRACEABILITY.md`.
 
 | Requirements | Component |
 |---|---|
-| FR-01 – FR-10 | `db/migrations/0001…0005`, `pg/migrate.py` |
+| FR-01 – FR-10 | `db/migrations/0001…0006`, `pg/migrate.py` |
 | FR-11, FR-12, FR-18, FR-30 – FR-32 | `pg/store.py`, `ingest/core.py` `run_source` |
 | FR-13 – FR-17, FR-33 | `pg/scenes.py` |
 | FR-19, FR-20, FR-24, FR-25, FR-29 | `pg/query.py` |
 | FR-21 – FR-23, FR-26 | `pg/api.py` |
 | FR-27, FR-28 | `pg/validate.py` |
 | NFR-03, NFR-08 | section 7 |
-| NFR-05 | `db/migrations/0005_row_level_security.sql`, section 8 |
+| NFR-05 | `db/migrations/0005_row_level_security.sql`, `db/migrations/0006_revoke_truncate_and_sqlite_copy_mode.sql`, section 8 |
 | NFR-10 | SQLite `Store` left in place |
 
 ## 10. Limitations and status

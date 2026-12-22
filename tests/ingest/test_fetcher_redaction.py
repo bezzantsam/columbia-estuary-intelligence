@@ -64,3 +64,66 @@ def test_insitu_request_error_has_no_key():
     with pytest.raises(requests.HTTPError) as caught:
         insitu._request_json("https://x.invalid/", {"api_key": FAKE}, session=_Session())
     assert FAKE not in str(caught.value) and "api_key=REDACTED" in str(caught.value)
+
+
+def test_insitu_redacted_error_keeps_response_and_request():
+    """The re-raised error has redacted text and no chained cause, and still carries the
+    ``response`` and ``request`` of the original (status code readable by a caller)."""
+    from estuary_intelligence import insitu
+
+    url = f"https://x.invalid/?api_key={FAKE}"
+    request = requests.Request("GET", url).prepare()
+    response = requests.Response()
+    response.status_code = 403
+    response.reason = "Forbidden"
+    response.url = url
+    response.request = request
+
+    class _Session:
+        def get(self, url, **kwargs):
+            return response                     # the real raise_for_status() builds the HTTPError
+
+    with pytest.raises(requests.HTTPError) as caught:
+        insitu._request_json("https://x.invalid/", {"api_key": FAKE}, session=_Session())
+    error = caught.value
+    assert type(error) is requests.HTTPError
+    assert FAKE not in str(error) and "api_key=REDACTED" in str(error) and "403" in str(error)
+    assert FAKE not in repr(error) and all(FAKE not in str(arg) for arg in error.args)
+    assert error.response is response and error.response.status_code == 403
+    assert error.request is request
+    assert error.__cause__ is None and error.__suppress_context__      # raised ``from None``
+
+
+def test_insitu_redacted_connection_error_keeps_its_request_and_class():
+    from estuary_intelligence import insitu
+
+    request = requests.Request("GET", f"https://x.invalid/?api_key={FAKE}").prepare()
+
+    class _Session:
+        def get(self, url, **kwargs):
+            raise requests.ConnectTimeout(f"timed out for url: {request.url}", request=request)
+
+    with pytest.raises(requests.ConnectTimeout) as caught:
+        insitu._request_json("https://x.invalid/", {"api_key": FAKE}, session=_Session())
+    error = caught.value
+    assert FAKE not in str(error) and "api_key=REDACTED" in str(error)
+    assert error.request is request and error.response is None
+    assert error.__cause__ is None and error.__suppress_context__
+
+
+def test_insitu_redaction_survives_an_exception_class_with_another_constructor():
+    """SYNTHETIC subclass whose constructor takes no message: the fallback is still redacted."""
+    from estuary_intelligence import insitu
+
+    class _Odd(requests.RequestException):
+        def __init__(self):
+            super().__init__(f"odd failure for url: https://x.invalid/?api_key={FAKE}")
+
+    class _Session:
+        def get(self, url, **kwargs):
+            raise _Odd()
+
+    with pytest.raises(requests.RequestException) as caught:
+        insitu._request_json("https://x.invalid/", {"api_key": FAKE}, session=_Session())
+    assert FAKE not in str(caught.value) and "api_key=REDACTED" in str(caught.value)
+    assert caught.value.__cause__ is None and caught.value.__suppress_context__

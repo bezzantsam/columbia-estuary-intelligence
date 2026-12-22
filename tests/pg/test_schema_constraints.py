@@ -1051,6 +1051,184 @@ def test_a_non_owner_role_can_read_but_cannot_write_even_with_write_privileges(d
         assert owner.execute("SELECT count(*) FROM pg_roles WHERE rolname = %s", (role,)).fetchone()[0] == 0
 
 
+def _throwaway_role(owner):
+    """Create a NOLOGIN role for one test, or SKIP when the test connection may not. Returns its name."""
+    import psycopg
+    from psycopg import sql
+
+    role = f"cei_test_role_{os.getpid()}_{uuid.uuid4().hex[:8]}"
+    try:
+        owner.execute(sql.SQL("CREATE ROLE {} NOLOGIN").format(sql.Identifier(role)))
+    except psycopg.Error as exc:
+        pytest.skip(f"the test connection may not create a role ({type(exc).__name__}); "
+                    "the non-owner privilege check needs CREATEROLE")
+    return role
+
+
+def test_a_role_with_only_what_the_migrations_grant_cannot_truncate_or_write(database_factory):
+    """S-4: row-level security does not apply to TRUNCATE; it is prevented by not granting it (0006).
+
+    The role gets schema USAGE and exactly the table privilege the migrations give the Supabase
+    API roles (SELECT), plus whatever PUBLIC holds. TRUNCATE on every cei table is refused for
+    lack of the privilege, and the rows are still there.
+    """
+    import psycopg
+    from psycopg import sql
+
+    url = database_factory(migrated=True)
+    with psycopg.connect(url, autocommit=True) as owner:
+        role = _throwaway_role(owner)
+        ident = sql.Identifier(role)
+        try:
+            _insert(owner, "source", _source())
+            _insert(owner, "ingest_run", _run())
+            _insert(owner, "station", _station())
+            scene_id = _insert(owner, "scene", _scene(), returning="scene_id")
+            owner.execute("INSERT INTO cei.scene_check (scene_id, check_name, passed) VALUES (%s, %s, true)",
+                          (scene_id, "synthetic_test_check"))
+            owner.execute(sql.SQL("GRANT USAGE ON SCHEMA cei TO {}").format(ident))
+            owner.execute(sql.SQL("GRANT SELECT ON ALL TABLES IN SCHEMA cei TO {}").format(ident))
+            tables = [r[0] for r in owner.execute(
+                "SELECT tablename FROM pg_tables WHERE schemaname = 'cei' ORDER BY 1")]
+            assert len(tables) == 13
+            before = {t: owner.execute(sql.SQL("SELECT count(*) FROM cei.{}").format(sql.Identifier(t))).fetchone()[0]
+                      for t in tables}
+            assert before["scene_check"] == 1 and before["scene"] == 1
+            held = owner.execute(
+                "SELECT t.tablename, p.privilege FROM pg_tables t, "
+                "unnest(ARRAY['INSERT','UPDATE','DELETE','TRUNCATE','REFERENCES','TRIGGER']) AS p(privilege) "
+                "WHERE t.schemaname = 'cei' AND has_table_privilege(%s, format('cei.%%I', t.tablename), p.privilege)",
+                (role,)).fetchall()
+            assert held == []                                # nothing but SELECT, directly or through PUBLIC
+            with psycopg.connect(url) as conn:
+                conn.execute(sql.SQL("SET ROLE {}").format(ident))
+                assert conn.execute("SELECT count(*) FROM cei.scene_check").fetchone()[0] == 1      # it can read
+                conn.commit()
+                for table in tables:
+                    with pytest.raises(psycopg.errors.InsufficientPrivilege, match="permission denied"):
+                        conn.execute(sql.SQL("TRUNCATE cei.{} CASCADE").format(sql.Identifier(table)))
+                    conn.rollback()
+                    conn.execute(sql.SQL("SET ROLE {}").format(ident))
+                for statement in ("DELETE FROM cei.scene_check", "UPDATE cei.scene SET manual_review_status = 'accepted'",
+                                  "INSERT INTO cei.season (season, sort_order, months, description) VALUES ('SYNTHETIC_TEST_season', 4, '{1}', 'SYNTHETIC')"):
+                    with pytest.raises(psycopg.errors.InsufficientPrivilege, match="permission denied"):
+                        conn.execute(statement)
+                    conn.rollback()
+                    conn.execute(sql.SQL("SET ROLE {}").format(ident))
+            after = {t: owner.execute(sql.SQL("SELECT count(*) FROM cei.{}").format(sql.Identifier(t))).fetchone()[0]
+                     for t in tables}
+            assert after == before
+        finally:
+            owner.execute(sql.SQL("DROP OWNED BY {}").format(ident))
+            owner.execute(sql.SQL("DROP ROLE {}").format(ident))
+
+
+def test_truncate_is_outside_row_level_security_so_it_must_never_be_granted(database_factory):
+    """The limit of the guarantee, pinned: a mistaken TRUNCATE grant empties a table despite the policies.
+
+    INSERT and DELETE granted by the same mistake are still stopped by row-level security. This is why
+    0006 corrects the header comment of 0005 and why DATA_MODEL.md says read-only access depends on
+    not granting TRUNCATE. SYNTHETIC rows in a temporary database.
+    """
+    import psycopg
+    from psycopg import sql
+
+    url = database_factory(migrated=True)
+    with psycopg.connect(url, autocommit=True) as owner:
+        role = _throwaway_role(owner)
+        ident = sql.Identifier(role)
+        try:
+            _insert(owner, "source", _source())
+            _insert(owner, "ingest_run", _run())
+            _insert(owner, "station", _station())
+            scene_id = _insert(owner, "scene", _scene(), returning="scene_id")
+            owner.execute("INSERT INTO cei.scene_check (scene_id, check_name, passed) VALUES (%s, %s, true)",
+                          (scene_id, "synthetic_test_check"))
+            owner.execute(sql.SQL("GRANT USAGE ON SCHEMA cei TO {}").format(ident))
+            owner.execute(sql.SQL("GRANT SELECT, INSERT, DELETE, TRUNCATE ON cei.scene_check TO {}").format(ident))
+            with psycopg.connect(url) as conn:
+                conn.execute(sql.SQL("SET ROLE {}").format(ident))
+                with pytest.raises(psycopg.errors.InsufficientPrivilege, match="row-level security"):
+                    conn.execute("INSERT INTO cei.scene_check (scene_id, check_name, passed) VALUES (%s, %s, true)",
+                                 (scene_id, "synthetic_test_check_2"))
+                conn.rollback()
+                conn.execute(sql.SQL("SET ROLE {}").format(ident))
+                assert conn.execute("DELETE FROM cei.scene_check").rowcount == 0        # RLS: no row visible to DELETE
+                conn.commit()
+                assert owner.execute("SELECT count(*) FROM cei.scene_check").fetchone()[0] == 1
+                conn.execute("TRUNCATE cei.scene_check")                                 # not covered by RLS
+                conn.commit()
+            assert owner.execute("SELECT count(*) FROM cei.scene_check").fetchone()[0] == 0
+        finally:
+            owner.execute(sql.SQL("DROP OWNED BY {}").format(ident))
+            owner.execute(sql.SQL("DROP ROLE {}").format(ident))
+
+
+def test_migration_0006_on_a_database_at_0005_revokes_a_mistaken_public_grant_and_adds_the_copy_mode(
+        database_factory, migrations_copy):
+    """The upgrade path: 0001-0005 applied earlier, a mistaken grant to PUBLIC, then 0006 alone."""
+    import psycopg
+    from psycopg import sql
+    from estuary_intelligence.pg.migrate import migrate
+
+    name_0006 = "0006_revoke_truncate_and_sqlite_copy_mode.sql"
+    assert MIGRATION_FILES[5] == name_0006
+    held_back = (migrations_copy / name_0006).read_text(encoding="utf-8")
+    for later in MIGRATION_FILES[5:]:
+        (migrations_copy / later).unlink()
+    url = database_factory()
+    assert migrate(url, migrations_copy, out=lambda text: None) == MIGRATION_FILES[:5]
+    with psycopg.connect(url, autocommit=True) as owner:
+        role = _throwaway_role(owner)
+        ident = sql.Identifier(role)
+        try:
+            _insert(owner, "source", _source())
+            _insert(owner, "ingest_run", _run())                          # mode backfill, written before 0006
+            with pytest.raises(psycopg.errors.CheckViolation, match="ingest_run_mode_check"):
+                _insert(owner, "ingest_run", _run(run_id=RUN + "_COPY", mode="sqlite_copy"))
+            owner.execute("GRANT TRUNCATE, INSERT, REFERENCES, TRIGGER ON ALL TABLES IN SCHEMA cei TO PUBLIC")
+            owner.execute(sql.SQL("GRANT USAGE ON SCHEMA cei TO {}").format(ident))
+            assert owner.execute("SELECT has_table_privilege(%s, 'cei.ingest_run', 'TRUNCATE')", (role,)).fetchone()[0]
+
+            (migrations_copy / name_0006).write_text(held_back, encoding="utf-8")
+            assert migrate(url, migrations_copy, out=lambda text: None) == [name_0006]
+
+            left = owner.execute(
+                "SELECT table_name, privilege_type FROM information_schema.role_table_grants "
+                "WHERE table_schema = 'cei' AND grantee = 'PUBLIC'").fetchall()
+            assert left == []
+            with psycopg.connect(url) as conn:
+                conn.execute(sql.SQL("SET ROLE {}").format(ident))
+                with pytest.raises(psycopg.errors.InsufficientPrivilege, match="permission denied"):
+                    conn.execute("TRUNCATE cei.ingest_run CASCADE")
+            _insert(owner, "ingest_run", _run(run_id=RUN + "_COPY", mode="sqlite_copy"))
+            assert owner.execute("SELECT run_id, mode FROM cei.ingest_run ORDER BY 1").fetchall() == [
+                (RUN, "backfill"), (RUN + "_COPY", "sqlite_copy")]       # the earlier run is not rewritten
+            with pytest.raises(psycopg.errors.CheckViolation, match="ingest_run_mode_check"):
+                _insert(owner, "ingest_run", _run(run_id=RUN + "_X", mode="replay"))
+        finally:
+            owner.execute(sql.SQL("DROP OWNED BY {}").format(ident))
+            owner.execute(sql.SQL("DROP ROLE {}").format(ident))
+
+
+def test_migration_0006_corrects_the_0005_comment_and_revokes_what_rls_does_not_cover():
+    """The correction is in the migration text itself, and 0005 is byte-for-byte what was applied."""
+    text = (MIGRATIONS_DIR / "0006_revoke_truncate_and_sqlite_copy_mode.sql").read_text(encoding="utf-8")
+    header = " ".join(line[2:].strip() for line in text.splitlines() if line.startswith("--"))
+    assert "CORRECTION to the header comment of 0005_row_level_security.sql" in header
+    assert "does not apply row-level security to TRUNCATE" in header
+    assert "prevented only by NOT GRANTING the privilege" in header
+    sql_text = _sql_without_comments(text, keep_literals=True)
+    revokes = re.findall(r"REVOKE\s+([A-Z, ]+?)\s+ON ALL TABLES IN SCHEMA cei FROM (PUBLIC|%I)", sql_text)
+    assert [target for _, target in revokes] == ["PUBLIC", "%I"]
+    for privileges, _ in revokes:
+        assert {p.strip() for p in privileges.split(",")} == {"TRUNCATE", "INSERT", "UPDATE", "DELETE",
+                                                              "REFERENCES", "TRIGGER"}
+    assert not re.search(r"\bGRANT\b", sql_text)
+    # 0005 is unchanged: the runner refuses an applied file whose bytes differ.
+    assert _sha256(MIGRATIONS_DIR / "0005_row_level_security.sql").startswith("8eb310d3")
+
+
 def test_no_write_privilege_is_granted_to_public_or_the_supabase_api_roles(database_factory):
     """0005 grants SELECT to ``anon``/``authenticated`` only where those roles exist, and never a write.
 

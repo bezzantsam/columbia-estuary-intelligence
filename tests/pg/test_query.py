@@ -16,7 +16,7 @@ import pytest
 
 sys.path.insert(0, str(Path(__file__).parent))
 from _readlayer_fixtures import (ACQUISITION_ORDER, SCENE_A, SCENE_B, SCENE_C, SCENE_D,  # noqa: E402
-                                 ro_conn, seeded_url, sql_conn, table_counts)  # noqa: F401
+                                 ro_conn, scratch_url, seeded_url, sql_conn, table_counts)  # noqa: F401
 
 pytest.importorskip("psycopg")
 from estuary_intelligence.pg import query  # noqa: E402
@@ -108,6 +108,66 @@ def test_tide_direction(ro_conn):
     assert scenes(ro_conn, tide_direction="rising") == []
     assert scenes(ro_conn, tide_direction="falling", tide_station_id=TIDE_B) == [SCENE_D]
     assert scenes(ro_conn, tide_direction="falling", tide_station_id="NO_SUCH_STATION") == []
+
+
+_FLIP_TIDE_CHANGE = """
+    UPDATE cei.scene_tide_change t
+    SET at_value_m = t.before_value_m, before_value_m = t.at_value_m, change_m = -t.change_m,
+        direction = CASE t.direction WHEN 'falling' THEN 'rising' WHEN 'rising' THEN 'falling' END
+    FROM cei.scene s
+    WHERE s.scene_id = t.scene_id AND s.provider_scene_id = %s AND t.station_id = ANY(%s)"""
+
+
+def _tide_filter_results(url: str) -> dict:
+    """``{(direction, station or None): scene ids}`` for every direction at the default and both stations."""
+    conn = query.connect_readonly(url)
+    try:
+        out = {}
+        for direction in query.TIDE_DIRECTIONS:
+            out[direction, None] = scenes(conn, tide_direction=direction)
+            for station in (TIDE_A, TIDE_B):
+                out[direction, station] = scenes(conn, tide_direction=direction, tide_station_id=station)
+        detail = query.get_scene(conn, "sentinel-2-l2a", SCENE_D, include_synthetic=True)
+        out["recorded"] = {t["station_id"]: t["direction"] for t in detail["tide_changes"]}
+        out["water_level_station"] = next(c["station_id"] for c in detail["conditions"]
+                                          if c["variable"] == "water_level")
+        return out
+    finally:
+        conn.rollback()
+        conn.close()
+
+
+def test_tide_direction_defaults_to_the_water_level_station_and_another_only_by_tide_station_id(scratch_url):
+    """FR-20 (VERIFICATION.md M-5): one scene, two tide stations whose recorded directions DIFFER.
+
+    Without ``tide_station_id`` the filter tests the direction at the station of the scene's
+    water-level condition and nothing else; the other station's direction counts only when
+    ``tide_station_id`` names it. SYNTHETIC rows: in a scratch copy of the seed the two readings of
+    one station's tide-change row are swapped, so that station reads "rising" while the other
+    still reads "falling". Then both rows are swapped, to show the rule follows the data.
+    """
+    import psycopg
+
+    with psycopg.connect(scratch_url) as conn:
+        assert conn.execute(_FLIP_TIDE_CHANGE, (SCENE_D, [TIDE_B])).rowcount == 1
+        conn.commit()
+    first = _tide_filter_results(scratch_url)
+    assert first["water_level_station"] == TIDE_A
+    assert first["recorded"] == {TIDE_A: "falling", TIDE_B: "rising"}
+    assert first["falling", None] == [SCENE_D]              # default: the water-level station (A)
+    assert first["rising", None] == []                      # B is rising, but B is not the default station
+    assert first["falling", TIDE_A] == [SCENE_D] and first["rising", TIDE_A] == []
+    assert first["rising", TIDE_B] == [SCENE_D] and first["falling", TIDE_B] == []      # only when named
+    assert all(first["steady", station] == [] for station in (None, TIDE_A, TIDE_B))
+
+    with psycopg.connect(scratch_url) as conn:               # now A rising, B falling
+        assert conn.execute(_FLIP_TIDE_CHANGE, (SCENE_D, [TIDE_A, TIDE_B])).rowcount == 2
+        conn.commit()
+    second = _tide_filter_results(scratch_url)
+    assert second["recorded"] == {TIDE_A: "rising", TIDE_B: "falling"}
+    assert second["rising", None] == [SCENE_D] and second["falling", None] == []
+    assert second["rising", TIDE_A] == [SCENE_D] and second["falling", TIDE_A] == []
+    assert second["falling", TIDE_B] == [SCENE_D] and second["rising", TIDE_B] == []
 
 
 def test_range_filters_match_only_matched_conditions(ro_conn, sql_conn):

@@ -33,7 +33,7 @@ erDiagram
     ingest_run {
         text run_id PK
         text source_id FK
-        text mode "backfill, update, catalog, scene_load"
+        text mode "backfill, update, catalog, scene_load, sqlite_copy"
         date window_start
         date window_end
         timestamptz started_at_utc

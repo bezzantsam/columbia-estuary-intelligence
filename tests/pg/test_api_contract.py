@@ -5,6 +5,7 @@ is the SYNTHETIC seed, so every list request passes ``include_synthetic=true``.
 """
 from __future__ import annotations
 
+from datetime import date, datetime, timedelta, timezone
 import inspect
 from pathlib import Path
 import re
@@ -276,6 +277,102 @@ def test_invalid_parameter_is_400_naming_the_parameter(app, path, query_string, 
     error = response.json()["error"]
     assert set(error) == {"code", "parameter", "message"}
     assert error["code"] == "invalid_parameter" and error["parameter"] == parameter and error["message"]
+
+
+# Out-of-range input: well-formed values that no column, page or calendar can hold. Each must be a
+# 400 naming the parameter; before the fix several of these reached the database or overflowed
+# in date arithmetic and came back as 500 (VERIFICATION.md S-3).
+_OBS = "station_id=X&variable=water_level"
+OUT_OF_RANGE = [
+    ("/scenes", "end=9999-12-31", "end"),                                   # the following day does not exist
+    ("/scenes", "end=9999-12-31T00:00:01Z", "end"),
+    ("/scenes", "start=9999-12-31T23:59:59-01:00", "start"),                # past year 9999 once in UTC
+    ("/scenes", "start=0001-01-01T00:00:00%2B14:00", "start"),              # before year 1 once in UTC
+    ("/scenes", "start=0000-01-01", "start"),
+    ("/scenes", "start=10000-01-01", "start"),
+    ("/scenes", "start=" + "2026-07-01T00:00:00" + "0" * 60, "start"),
+    ("/scenes", "offset=99999999999999999999999", "offset"),
+    ("/scenes", "offset=9223372036854775808", "offset"),                    # bigint + 1
+    ("/scenes", f"offset={10**9 + 1}", "offset"),
+    ("/scenes", "offset=" + "9" * 5000, "offset"),
+    ("/scenes", "limit=99999999999999999999999", "limit"),
+    ("/scenes", "limit=" + "9" * 5000, "limit"),
+    ("/scenes", "limit=-99999999999999999999999", "limit"),
+    ("/scenes", "water_level_min=1e999", "water_level_min"),
+    ("/scenes", "water_level_max=-inf", "water_level_max"),
+    ("/scenes", "discharge_min=1e300", "discharge_min"),
+    ("/scenes", "discharge_max=-1e16", "discharge_max"),
+    ("/scenes", "discharge_tidally_filtered_max=1e16", "discharge_tidally_filtered_max"),
+    ("/scenes", "wind_speed_max=" + "9" * 400, "wind_speed_max"),
+    ("/scenes", "max_cloud_cover_fraction=1e300", "max_cloud_cover_fraction"),
+    ("/scenes", "max_cloud_cover_fraction=-1e-300", "max_cloud_cover_fraction"),
+    ("/scenes", "tide_direction=falling&tide_station_id=" + "S" * 201, "tide_station_id"),
+    ("/scenes", "tide_direction=falling&tide_station_id=" + "S" * 100000, "tide_station_id"),
+    ("/scenes", "provider=" + "p" * 100000, "provider"),
+    ("/scenes/sentinel-2-l2a/" + "X" * 201, "", "provider_scene_id"),
+    ("/stations", "source_id=" + "s" * 201, "source_id"),
+    ("/stations", "offset=99999999999999999999999", "offset"),
+    ("/stations", "limit=99999999999999999999999", "limit"),
+    ("/observations", _OBS + "&start=2026-07-01&end=9999-12-31", "end"),
+    ("/observations", _OBS + "&start=0001-01-01T00:00:00%2B14:00&end=0001-01-02", "start"),
+    ("/observations", _OBS + "&start=9999-12-30&end=9999-12-31", "end"),
+    ("/observations", _OBS + "&start=2026-07-01&end=2026-07-02&offset=99999999999999999999999", "offset"),
+    ("/observations", _OBS + "&start=2026-07-01&end=2026-07-02&limit=99999999999999999999999", "limit"),
+    ("/observations", "station_id=" + "X" * 201 + "&variable=water_level&start=2026-07-01&end=2026-07-02",
+     "station_id"),
+    ("/observations", "station_id=X&variable=" + "v" * 201 + "&start=2026-07-01&end=2026-07-02", "variable"),
+    ("/observations", _OBS + "&start=2026-07-01&end=2026-07-02&source_id=" + "s" * 201, "source_id"),
+]
+
+
+@pytest.mark.parametrize("path, query_string, parameter", OUT_OF_RANGE,
+                         ids=[f"{p.split('/')[1]}-{name}-{i}" for i, (p, _, name) in enumerate(OUT_OF_RANGE)])
+def test_out_of_range_input_is_400_naming_the_parameter_never_500(app, path, query_string, parameter):
+    response = call(app, path, query_string)
+    assert response.status == 400, response.text
+    error = response.json()["error"]
+    assert error["code"] == "invalid_parameter" and error["parameter"] == parameter and error["message"]
+    assert len(response.body) < 1000                       # the message does not echo an over-long value
+
+
+# The widest values that ARE accepted reach the database and come back as an (empty) 200: the
+# limits above are the real edges, not a margin in front of a 500.
+AT_THE_LIMIT = [
+    ("/scenes", "start=0001-01-01&end=9999-12-30"),
+    ("/scenes", "start=0001-01-01T00:00:00Z&end=9999-12-31T00:00:00Z"),
+    ("/scenes", f"offset={10**9}"),
+    ("/scenes", "water_level_min=-1e15&water_level_max=1e15&discharge_min=-1e15&discharge_max=1e15"),
+    ("/scenes", "discharge_tidally_filtered_min=-1e15&wind_speed_max=1e15&max_cloud_cover_fraction=1"),
+    ("/scenes", "tide_direction=falling&tide_station_id=" + "S" * 200),
+    ("/scenes/sentinel-2-l2a/" + "X" * 200, None),
+    ("/stations", "source_id=" + "s" * 200 + f"&offset={10**9}"),
+    ("/observations", _OBS + "&start=0001-01-01&end=0001-12-31"),
+    ("/observations", _OBS + f"&start=9999-01-01&end=9999-12-30&offset={10**9}"),
+]
+
+
+@pytest.mark.parametrize("path, query_string", AT_THE_LIMIT)
+def test_the_widest_accepted_values_are_answered_by_the_database(app, path, query_string):
+    if query_string is None:                               # a 200-character scene id that does not exist
+        assert call(app, path, "").status == 404
+        return
+    response = call(app, path, query_string)
+    assert response.status == 200, response.text
+    assert response.json()["total"] == 0 and response.json()["items"] == []
+
+
+@pytest.mark.parametrize("arguments, parameter", [
+    ({"end": date(9999, 12, 31)}, "end"),
+    ({"start": datetime(1, 1, 1, tzinfo=timezone(timedelta(hours=14)))}, "start"),
+    ({"offset": 2 ** 63}, "offset"),
+    ({"water_level_min": 10 ** 400}, "water_level_min"),
+    ({"wind_speed_max": float("inf")}, "wind_speed_max"),
+])
+def test_query_module_refuses_out_of_range_python_values(ro_conn, arguments, parameter):
+    """The same limits hold for a caller that passes Python values instead of query-string text."""
+    with pytest.raises(query.QueryParameterError) as caught:
+        query.list_scenes(ro_conn, include_synthetic=True, **arguments)
+    assert caught.value.parameter == parameter
 
 
 @pytest.mark.parametrize("path, query_string", [

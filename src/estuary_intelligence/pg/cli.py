@@ -188,6 +188,11 @@ KNOWN_TIME_BASES = ("instant_utc", "utc_day", "local_standard_day", "local_day",
                     "local_period", "local_season", "local_stat_month", "local_month")
 
 
+# ``cei.ingest_run.mode`` of a copy from the SQLite store (allowed by migration 0006). Distinct
+# from "backfill", which is a fetch from a provider.
+SQLITE_COPY_MODE = "sqlite_copy"
+
+
 @dataclass
 class SourceCopyReport:
     source_id: str
@@ -342,7 +347,8 @@ def copy_sqlite(sqlite_path: str | Path, store, *, sources: list[str] | None = N
                 batch_size: int = 5000, out=None) -> list[SourceCopyReport]:
     """Copy stations and observations from a CEI SQLite store into PostgreSQL.
 
-    One ``ingest_run`` with mode ``backfill`` per source. ``start``/``end`` are inclusive UTC
+    One ``ingest_run`` with mode ``sqlite_copy`` per source (``SQLITE_COPY_MODE``; migration 0006),
+    so a copy is told apart from a provider backfill by its mode. ``start``/``end`` are inclusive UTC
     dates on ``timestamp_utc``; without them the whole source is copied. Rows are written in
     batches of ``batch_size`` with one commit each, through ``PgStore.upsert_observations``,
     so running it again replaces the same keys and adds nothing.
@@ -406,7 +412,7 @@ def copy_sqlite(sqlite_path: str | Path, store, *, sources: list[str] | None = N
             before = store.db.execute("SELECT count(*) FROM cei.observation WHERE source_id = %s",
                                       (source_id,)).fetchone()[0]
             store.db.rollback()
-            run_id = report.run_id = store.start_run(source_id, "backfill", w_start, w_end)
+            run_id = report.run_id = store.start_run(source_id, SQLITE_COPY_MODE, w_start, w_end)
             report.status = "running"
             try:
                 stations = []
@@ -487,7 +493,7 @@ def copy_sqlite_main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(
         prog=f"{PROG} copy-sqlite",
         description="Copy stations and a bounded window of observations from an existing CEI SQLite "
-                    "store (opened read-only) into PostgreSQL, under one backfill run per source. "
+                    "store (opened read-only) into PostgreSQL, under one run of mode sqlite_copy per source. "
                     "Safe to repeat. Rows PostgreSQL cannot hold are counted and reported.")
     parser.add_argument("--sqlite", type=Path, required=True, help="path of the SQLite store (not modified)")
     parser.add_argument("--source", action="append", default=None, metavar="ID",

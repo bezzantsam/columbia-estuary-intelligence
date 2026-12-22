@@ -10,6 +10,7 @@ Schema `cei`, PostgreSQL 15+ (developed on 17.12), Supabase-compatible. Defined 
 | `db/migrations/0003_scenes.sql` | `season`, season functions, `scene`, `scene_check`, `scene_feature`, `scene_condition`, `scene_tide_change`, source `scene_records` |
 | `db/migrations/0004_views_functions.sql` | `observations_screened`, `nearest_observation()`, `v_scene_conditions`, `v_scene_nearest_observation` |
 | `db/migrations/0005_row_level_security.sql` | row-level security, read-only policies, guarded Supabase grants |
+| `db/migrations/0006_revoke_truncate_and_sqlite_copy_mode.sql` | no new object: revokes every table privilege except `SELECT` from `PUBLIC` (and from `anon` / `authenticated` where they exist), corrects the header comment of 0005 (section 7), and adds `sqlite_copy` to the `ingest_run.mode` CHECK |
 | `db/seeds/synthetic_seed.sql` | optional fixture rows, all synthetic (section 9) |
 
 **What is and is not in the database.** The migrations create an empty schema plus vocabulary rows;
@@ -23,7 +24,9 @@ features are **unvalidated reflectance proxies**; no table, view or column here 
 
 Source: `docs/iee505/er_diagram.mmd` (identical to the block below). Rendered with
 `@mermaid-js/mermaid-cli` 12.2.0 to `docs/iee505/er_diagram.svg` and `docs/iee505/er_diagram.png`.
-The diagram shows keys and the main columns of the three widest tables; the dictionary in section 3
+The diagram shows every column of eight tables and abridges four: `scene` (28 of 47 columns),
+`scene_feature` (12 of 24), `scene_condition` (14 of 19) and `scene_tide_change` (11 of 14), which
+keep their keys and main columns. `schema_migrations` is not drawn. The dictionary in section 3
 lists every column.
 
 ![ER diagram](er_diagram.svg)
@@ -64,7 +67,7 @@ erDiagram
     ingest_run {
         text run_id PK
         text source_id FK
-        text mode "backfill, update, catalog, scene_load"
+        text mode "backfill, update, catalog, scene_load, sqlite_copy"
         date window_start
         date window_end
         timestamptz started_at_utc
@@ -284,12 +287,12 @@ Verified equal to the two dictionaries after migration (section 10). Bounds only
 |---|---|---|---|---|---|---|
 | `run_id` | text | no | | PK | uuid4 hex | **core** `Store.start_run` |
 | `source_id` | text | no | | FK `source` | | `ingest_runs.source_id` |
-| `mode` | text | no | | `backfill` \| `update` \| `catalog` \| `scene_load` | first three are the values in the existing store; `scene_load` is new for scene loads | `ingest_runs.mode` |
+| `mode` | text | no | | `backfill` \| `update` \| `catalog` \| `scene_load` \| `sqlite_copy` (CHECK `ingest_run_mode_check`, widened by migration 0006) | first three are the values in the existing store; `scene_load` is new for scene loads; `sqlite_copy` is a copy from the SQLite store by `pg copy-sqlite`, so that a copy is not mistaken for a provider backfill. Copies made before 0006 were recorded as `backfill` and are not rewritten | `ingest_runs.mode` |
 | `window_start`, `window_end` | date | no | | end ≥ start | inclusive date window | `ingest_runs.window_start/_end` (TEXT `YYYY-MM-DD`) |
 | `started_at_utc` | timestamptz | no | | | | `ingest_runs.started_at_utc` |
 | `finished_at_utc` | timestamptz | yes | | ≥ start; NULL exactly when `status = 'running'` | | `ingest_runs.finished_at_utc` |
 | `status` | text | no | | `running` \| `succeeded` \| `failed` | | `ingest_runs.status` |
-| `requests`, `observations` | integer | no | count | ≥ 0, default 0 | counts; for `scene_load`: record files read, scenes written | `ingest_runs.requests/.observations` |
+| `requests`, `observations` | integer | no | count | ≥ 0, default 0 | counts; for `scene_load`: record files read, scenes written; for `sqlite_copy`: 0 requests, rows written | `ingest_runs.requests/.observations` |
 | `error` | text | yes | | | `ExceptionType: message` | `ingest_runs.error` |
 | `schema_version` | text | no | | | `core.SCHEMA_VERSION` when the run started | `ingest_runs.schema_version` |
 | `data_origin` | text | no | | `real` \| `synthetic`; unique with `run_id` | origin of everything the run writes | new |
@@ -740,7 +743,7 @@ text directly. Clients should run with `TIME ZONE 'UTC'` so values print as they
 | index `obs_var_time` | `observation_variable_time` | plus `observation_station_variable_time`, `observation_run` |
 | `stations` | `station` | `extra_json` TEXT → `extra` jsonb; adds `metadata_status`, `data_origin`; coordinate checks |
 | `raw_files` | `raw_file` | adds identity PK `raw_file_id`; `request_params_json` TEXT → `request_params` jsonb; FKs to `source`, `ingest_run` |
-| `ingest_runs` | `ingest_run` | window TEXT → `date`; times → `timestamptz`; CHECK on `mode`, `status`, ordering; adds `data_origin`, mode `scene_load` |
+| `ingest_runs` | `ingest_run` | window TEXT → `date`; times → `timestamptz`; CHECK on `mode`, `status`, ordering; adds `data_origin`, modes `scene_load` and `sqlite_copy` |
 | `schema_info` (key/value, `schema_version`) | `schema_migrations` | one row per applied file with its SHA-256 |
 | — | `source`, `variable` | new lookup tables (SQLite had the vocabulary only in Python) |
 | view `observations_screened` | view `observations_screened` | same flags; ranges come from `variable` |
@@ -759,6 +762,21 @@ Nothing in this deliverable has been run against a Supabase project.
 - Row-level security is enabled on every `cei` table with a single `FOR SELECT TO PUBLIC USING (true)`
   policy. There is no write policy, so a role that is not the owner cannot insert, update or delete
   even if it is granted those privileges by mistake (checked locally, section 10).
+- **That guarantee stops at `TRUNCATE`.** PostgreSQL does not apply row-level security to
+  `TRUNCATE` (nor to the `REFERENCES` and `TRIGGER` privileges). A role that holds `TRUNCATE` on a
+  `cei` table can empty it whatever the policies say. Read-only access therefore depends on two
+  things: the policies, **and not granting `TRUNCATE`**. Migration 0006 revokes `TRUNCATE`,
+  `INSERT`, `UPDATE`, `DELETE`, `REFERENCES` and `TRIGGER` on all `cei` tables from `PUBLIC` and,
+  where they exist, from `anon` and `authenticated`; it cannot stop the owner from granting one
+  later. The header comment of `0005_row_level_security.sql` says a non-owner role "can never
+  write, even if it is later granted write privileges by mistake"; that sentence is wrong for
+  `TRUNCATE` and is **superseded by the header comment of 0006** (an applied migration file is
+  never edited). Tested locally: a role with only `SELECT` is refused `TRUNCATE` on all 13 tables;
+  a role granted `TRUNCATE` by mistake does empty a table while its `INSERT` and `DELETE` are still
+  stopped; a mistaken grant to `PUBLIC` made before 0006 is gone after it
+  (`tests/pg/test_schema_constraints.py`: `test_a_role_with_only_what_the_migrations_grant_cannot_truncate_or_write`,
+  `test_truncate_is_outside_row_level_security_so_it_must_never_be_granted`,
+  `test_migration_0006_on_a_database_at_0005_revokes_a_mistaken_public_grant_and_adds_the_copy_mode`).
 - `anon` and `authenticated` receive `USAGE` on the schema and `SELECT` on its tables and views only
   if those roles exist; the block is skipped on plain PostgreSQL.
 - **Writes use the service connection**: the role that owns the tables (`postgres` on Supabase, the
@@ -767,8 +785,8 @@ Nothing in this deliverable has been run against a Supabase project.
 - Views are `security_invoker = true` (PostgreSQL 15+), so the caller's row-level security applies.
 - `cei` is not exposed through Supabase's REST API unless it is added to the project's exposed
   schemas. That is a project setting and is left for the owner to decide.
-- A table added by a later migration must enable RLS and add its read policy in that migration;
-  0005 covers only the tables that exist when it runs.
+- A table added by a later migration must enable RLS and add its read policy in that migration,
+  and repeat the revoke of 0006; 0005 and 0006 cover only the tables that exist when they run.
 - The `postgresql://…` pooler URL in transaction mode does not support session features; the
   migration runner uses one advisory transaction lock and plain statements, which is compatible,
   but this is untested.
@@ -815,8 +833,8 @@ On a cluster created from empty (`scripts/pg_local.sh reset`), PostgreSQL 17.12,
 
 | Check | Result |
 |---|---|
-| Migrations apply from empty | 5 applied |
-| Second run | "nothing to do: all 5 migration(s) already applied" |
+| Migrations apply from empty | 5 applied (the five files that existed when these checks were made). With 0006 added, the same two runs on an empty scratch database on the same day gave "6 migration(s) applied, 0 already applied" |
+| Second run | "nothing to do: all 5 migration(s) already applied"; with 0006, "nothing to do: all 6 migration(s) already applied" |
 | Seed loaded twice | identical row counts both times (2,004 observations, 4 scenes, 24 conditions, 25 checks, 2 tide changes); 0 seed rows not labeled synthetic |
 | `variable` equals **units** | 88 units equal, 57 ranges equal; 16 sources equal `REGISTRY` |
 | Constraints reject bad rows | 22 statements refused, each by the intended constraint: cloud fraction 1.5; percent stored unconverted; provider `landsat`; duplicate scene; real scene with a `SYNTHETIC_` id; real scene without record hash; latitude 96.4; matched condition with no value; matched condition beyond tolerance; unknown variable (condition and observation); wind direction 400; unconverted discharge; tide direction against the sign; `validation_status = 'validated'`; non-canonical unit; unknown `time_basis`; observation labeled real from a synthetic run; observation with no station (fails at COMMIT); station latitude 95; running run with a finish time; write by a non-owner role |
@@ -824,7 +842,7 @@ On a cluster created from empty (`scripts/pg_local.sh reset`), PostgreSQL 17.12,
 | Latest-wins upsert | second write to the same key leaves 1 row with the new value |
 | `nearest_observation` | skips a NULL reading; tie goes to the earlier reading; date-labelled daily row at the same timestamp is not returned; nothing within tolerance → 0 rows |
 | Season boundaries | 2026-12-01T07:59:59Z → `autumn`; 08:00:00Z → `winter`; 2026-01-15 → winter, start year 2025 |
-| Row-level security | 13 tables, 13 with RLS on, 13 SELECT policies, 0 others; a non-owner role granted INSERT/UPDATE/DELETE reads 4 scenes and changes none |
+| Row-level security | 13 tables, 13 with RLS on, 13 SELECT policies, 0 others; a non-owner role granted INSERT/UPDATE/DELETE reads 4 scenes and changes none. `TRUNCATE` was not part of this hand check and is not covered by row-level security: see section 7 and migration 0006 |
 | Runner refusals | edited applied file → refused; missing applied file → refused; failing new file → rolled back and not recorded; unreachable server with a password in the URL → error message contains no password |
 | Real record shapes | all 25 Sentinel-2 records in `results/first_scenes/` and one PlanetScope dry-run record inserted with a throwaway mapping in one transaction without a constraint violation, then **rolled back** |
 

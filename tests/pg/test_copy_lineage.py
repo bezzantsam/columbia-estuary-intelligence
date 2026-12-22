@@ -171,3 +171,31 @@ def test_raw_files_follow_the_observation_selection(sqlite_path, pg_url, capsys)
     assert [r[0] for r in _raw_rows(pg_url)] == [WATER_LEVEL_SHA]
     report = _copy(sqlite_path, pg_url, capsys, "--source", "noaa_coops", "--start", "2020-01-01", "--end", "2020-01-02")
     assert report["noaa_coops"]["raw_files_copied"] == 0 and len(_raw_rows(pg_url)) == 1
+
+
+def test_copy_runs_are_recorded_with_mode_sqlite_copy_not_backfill(sqlite_path, pg_url, capsys):
+    """M-3: a copy is told apart from a provider backfill by ``ingest_run.mode`` (migration 0006)."""
+    first = _copy(sqlite_path, pg_url, capsys)
+    second = _copy(sqlite_path, pg_url, capsys)
+    assert cli.SQLITE_COPY_MODE == "sqlite_copy"
+    with PgStore(pg_url) as store:
+        runs = store.db.execute(
+            "SELECT run_id, source_id, mode, status, requests, observations, data_origin FROM cei.ingest_run "
+            "ORDER BY started_at_utc, source_id").fetchall()
+        check = store.db.execute(
+            "SELECT pg_get_constraintdef(oid) FROM pg_constraint WHERE conname = 'ingest_run_mode_check' "
+            "AND conrelid = 'cei.ingest_run'::regclass").fetchone()[0]
+        # A provider fetch still records its own mode beside the copies.
+        backfill = store.start_run("noaa_coops", "backfill", DAY, DAY)
+        store.finish_run(backfill, "succeeded", 1, 0)
+        modes = dict(store.db.execute("SELECT mode, count(*) FROM cei.ingest_run GROUP BY mode").fetchall())
+    assert len(runs) == 4                                   # two sources, copied twice
+    assert {r[0] for r in runs} == {r["run_id"] for r in (*first.values(), *second.values())}
+    assert {r[2] for r in runs} == {"sqlite_copy"} and {r[3] for r in runs} == {"succeeded"}
+    assert all(r[4] == 0 for r in runs)                     # no provider request is made by a copy
+    by_run = {r[0]: r for r in runs}
+    for report in (*first.values(), *second.values()):
+        assert by_run[report["run_id"]][5] == report["rows_written"] > 0
+        assert by_run[report["run_id"]][6] == "real"
+    assert "'sqlite_copy'" in check and "'backfill'" in check
+    assert modes == {"sqlite_copy": 4, "backfill": 1}

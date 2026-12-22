@@ -78,14 +78,14 @@ SCENE_PARAMETERS = (
     ("max_cloud_cover_fraction", "number", "Catalog cloud cover at or below this 0-1 fraction."),
     _INCLUDE_SYNTHETIC,
     ("limit", "integer", f"Page size, 1 to {query.MAX_LIMIT} (default {query.DEFAULT_LIMIT}). Larger values are refused."),
-    ("offset", "integer", "Number of matches to skip (default 0)."),
+    ("offset", "integer", f"Number of matches to skip, 0 to {query.MAX_OFFSET} (default 0)."),
 )
 SCENE_DETAIL_PARAMETERS = (_INCLUDE_SYNTHETIC,)
 STATION_PARAMETERS = (
     ("source_id", "string", "Only stations of this ingestion source."),
     _INCLUDE_SYNTHETIC,
     ("limit", "integer", f"Page size, 1 to {query.MAX_LIMIT} (default {query.MAX_LIMIT})."),
-    ("offset", "integer", "Number of rows to skip (default 0)."),
+    ("offset", "integer", f"Number of rows to skip, 0 to {query.MAX_OFFSET} (default 0)."),
 )
 OBSERVATION_PARAMETERS = (
     ("station_id", "string", "Station identifier (required)."),
@@ -96,7 +96,7 @@ OBSERVATION_PARAMETERS = (
     ("source_id", "string", "Only observations of this ingestion source."),
     _INCLUDE_SYNTHETIC,
     ("limit", "integer", f"Page size, 1 to {query.MAX_OBSERVATION_LIMIT} (default {query.DEFAULT_OBSERVATION_LIMIT})."),
-    ("offset", "integer", "Number of rows to skip (default 0)."),
+    ("offset", "integer", f"Number of rows to skip, 0 to {query.MAX_OFFSET} (default 0)."),
 )
 _REQUIRED = {"/observations": ("station_id", "variable", "start", "end")}
 

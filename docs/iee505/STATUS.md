@@ -16,8 +16,9 @@ Branch: `feature/iee505-information-system` (worktree `Developer/workspaces/cei-
 - [x] Wave 2: PostgreSQL store, scene loader, query module, read API, validation command (commit `84eca6f`)
 - [x] Wave 3: schema / end-to-end / hygiene tests, traceability, checklist, architecture, README, report draft
 - [x] Integration fixes by the lead: credential redaction in fetch, SQLite run errors and the scene-time station reader; validator synthetic-label rule aligned with the schema; raw-file lineage in `copy-sqlite`
-- [ ] Independent verification
-- [ ] HANDOFF with hashes
+- [x] Independent verification on a fresh clone at `c80ee9f`: no blocker, 7 should-fix and 9 minor defects (`VERIFICATION.md`)
+- [x] Fixes for the verifier's findings: migration `0006`, API input limits, documentation corrections (not independently re-verified)
+- [x] HANDOFF with hashes (`HANDOFF.md`)
 
 ## Not done (see HANDOFF.md when written)
 - No real PlanetScope scene processed; the Planet path has only run on synthetic data.

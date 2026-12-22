@@ -119,8 +119,11 @@ Points of design (`DATA_MODEL.md` §5):
 - **Derived season.** Season is a generated column: the meteorological season of the local
   calendar month. It is a calendar convention, not a hydrological or fisheries season.
 - **Synthetic data is labelled and the label is enforced** by constraints.
-- **Row-level security** with read-only policies makes the schema safe to host on Supabase; this
-  was checked on local PostgreSQL only.
+- **Row-level security** with read-only policies: the schema is written to be
+  Supabase-compatible. This was checked on local PostgreSQL 17.12 only and has not been run on
+  Supabase. Row-level security stops inserts, updates and deletes by a role that does not own the
+  tables; it does not apply to `TRUNCATE`, which is prevented only by not granting that privilege
+  (migration 0006, `DATA_MODEL.md` §7).
 
 ### 4.3 Access to external sources
 
@@ -147,7 +150,7 @@ usability result, failed checks, manual review status, origin label, attribution
 
 | Part | Where |
 |---|---|
-| Five SQL migrations and a synthetic seed | `db/migrations/`, `db/seeds/synthetic_seed.sql` |
+| Six SQL migrations and a synthetic seed | `db/migrations/`, `db/seeds/synthetic_seed.sql` |
 | Migration runner | `src/estuary_intelligence/pg/migrate.py` |
 | PostgreSQL store | `src/estuary_intelligence/pg/store.py` |
 | Scene loader | `src/estuary_intelligence/pg/scenes.py` |
@@ -168,9 +171,10 @@ mean scientific validation of the features, which has not been done (section 8).
 
 - **Automated tests.** Schema and constraint tests, ingestion tests through the real parsers with
   recorded provider responses, scene-loader tests, API contract tests, and tests of the validation
-  command (`tests/pg/`, `tests/ingest/`). At commit `84eca6f` on 2026-12-22 the full suite gave
-  772 passed and 13 skipped, against a baseline of 488 passed and 13 skipped before this project.
-  Exact commands and final counts: `TEST_RESULTS.md`.
+  command (`tests/pg/`, `tests/ingest/`). The counts of the full suite, the commit they were
+  measured at and the exact commands are recorded in one place, `TEST_RESULTS.md`, and are not
+  repeated here. The baseline before this project was 488 passed and 13 skipped (commit
+  `1df29c7`).
 - **Data validation.** `python -m estuary_intelligence.pg validate` counts offending rows for 13
   database rules and, given the record directory, four comparisons of the database with the record
   JSON, read independently of the loader (`API_REFERENCE.md` §5).
@@ -185,7 +189,7 @@ a fresh local PostgreSQL 17.12 database (`docs/iee505/README.md` §5–§7).
 
 | Fact | Value |
 |---|---|
-| Migrations applied from empty; second run | 5; "nothing to do" |
+| Migrations applied from empty; second run | 6; "nothing to do" |
 | Scene record files loaded / rejected | 25 / 0; a second load left 25 scenes |
 | Station observations copied from the SQLite store, 2026-10-18 to 2026-10-24 | 20,860 rows (NOAA CO-OPS 11,760; USGS 9,100); 0 skipped |
 | Scene condition rows on the 25 real scenes | 150: 131 matched, 19 unmatched and stored as NULL |

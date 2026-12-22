@@ -17,6 +17,11 @@ Conventions
 * **Time window:** ``start <= acquired_utc < end``. A date-only ``end`` (``YYYY-MM-DD``)
   means the start of the following UTC day, so the whole day is included. A timestamp
   without an offset is read as UTC.
+* **Out-of-range input is a parameter error, never an unhandled one.** An instant outside
+  ``MIN_INSTANT``..``MAX_INSTANT`` (after the UTC conversion and the date-only ``end`` rule),
+  an ``offset`` above ``MAX_OFFSET``, a range-filter number that is not finite or exceeds
+  ``MAX_ABS_NUMBER``, and text longer than ``MAX_TEXT_LENGTH`` raise
+  :class:`QueryParameterError` naming the argument, before any SQL runs.
 * **Tide direction** is the recorded change at the station of the scene's water-level
   condition (``cei.v_scene_conditions.tide_direction``) unless ``tide_station_id`` names
   another station of ``cei.scene_tide_change``.
@@ -44,6 +49,13 @@ MAX_OBSERVATION_LIMIT = 5000     # observations per page
 DEFAULT_OBSERVATION_LIMIT = 1000
 MAX_OBSERVATION_WINDOW_DAYS = 366
 MAX_TEXT_LENGTH = 200
+MAX_OFFSET = 1_000_000_000       # far beyond any table here; keeps OFFSET inside PostgreSQL's bigint
+MAX_ABS_NUMBER = 1e15            # magnitude limit of the numeric range filters
+# Instants a request may name. Anything outside is refused as a parameter error, before
+# date arithmetic or the UTC conversion can overflow (datetime stops at year 9999).
+MIN_INSTANT = datetime(1, 1, 1, tzinfo=timezone.utc)
+MAX_INSTANT = datetime(9999, 12, 31, tzinfo=timezone.utc)
+_INSTANT_RANGE = "0001-01-01T00:00:00Z to 9999-12-31T00:00:00Z"
 
 PROVIDERS = ("planetscope", "sentinel-2-l2a")
 MANUAL_REVIEW_STATUSES = ("pending", "accepted", "rejected")
@@ -137,28 +149,51 @@ def _iso(value: datetime | None) -> str | None:
 
 
 def _instant(name: str, value, *, end: bool = False) -> datetime | None:
+    """A request instant as aware UTC, or :class:`QueryParameterError` naming ``name``.
+
+    Refused, never raised as anything else: text that is not ISO-8601, text longer than any
+    timestamp, and an instant outside ``MIN_INSTANT``..``MAX_INSTANT`` after the UTC conversion
+    (which includes a date-only ``end`` whose following day does not exist).
+    """
     if value is None:
         return None
-    if isinstance(value, datetime):
-        parsed = value
-    elif isinstance(value, date):
-        parsed = datetime(value.year, value.month, value.day) + (timedelta(days=1) if end else timedelta(0))
-    elif isinstance(value, str):
-        text = value.strip()
-        try:
-            if len(text) == 10:
-                day = date.fromisoformat(text)
-                parsed = datetime(day.year, day.month, day.day) + (timedelta(days=1) if end else timedelta(0))
-            else:
-                parsed = datetime.fromisoformat(text)
-        except ValueError:
-            raise QueryParameterError(name, "expected an ISO-8601 date (YYYY-MM-DD) or UTC timestamp "
-                                            "(for example 2026-07-01T19:00:00Z)") from None
-    else:
-        raise QueryParameterError(name, "expected an ISO-8601 date or timestamp")
-    if parsed.tzinfo is None:
-        parsed = parsed.replace(tzinfo=timezone.utc)
-    return parsed.astimezone(timezone.utc)
+    out_of_range = QueryParameterError(name, f"is outside the supported range ({_INSTANT_RANGE})")
+    try:
+        if isinstance(value, datetime):
+            parsed = value
+        elif isinstance(value, date):
+            parsed = datetime(value.year, value.month, value.day) + (timedelta(days=1) if end else timedelta(0))
+        elif isinstance(value, str):
+            text = value.strip()
+            if len(text) > 40:
+                raise ValueError("too long for a timestamp")
+            try:
+                if len(text) == 10:
+                    day = date.fromisoformat(text)
+                    parsed = datetime(day.year, day.month, day.day)
+                else:
+                    day = None
+                    parsed = datetime.fromisoformat(text)
+            except ValueError:
+                raise QueryParameterError(name, "expected an ISO-8601 date (YYYY-MM-DD) or UTC timestamp "
+                                                "(for example 2026-07-01T19:00:00Z)") from None
+            if day is not None and end:
+                parsed += timedelta(days=1)
+        else:
+            raise QueryParameterError(name, "expected an ISO-8601 date or timestamp")
+        if parsed.tzinfo is None:
+            parsed = parsed.replace(tzinfo=timezone.utc)
+        parsed = parsed.astimezone(timezone.utc)
+    except OverflowError:
+        raise out_of_range from None
+    except QueryParameterError:
+        raise
+    except ValueError:
+        raise QueryParameterError(name, "expected an ISO-8601 date (YYYY-MM-DD) or UTC timestamp "
+                                        "(for example 2026-07-01T19:00:00Z)") from None
+    if not MIN_INSTANT <= parsed <= MAX_INSTANT:
+        raise out_of_range
+    return parsed
 
 
 def _number(name: str, value, *, low: float | None = None, high: float | None = None) -> float | None:
@@ -166,11 +201,16 @@ def _number(name: str, value, *, low: float | None = None, high: float | None = 
         return None
     if isinstance(value, bool) or not isinstance(value, (int, float)):
         raise QueryParameterError(name, "expected a number")
-    number = float(value)
+    try:
+        number = float(value)
+    except OverflowError:            # a whole number too large for a float
+        number = math.inf
     if not math.isfinite(number):
         raise QueryParameterError(name, "expected a finite number")
     if (low is not None and number < low) or (high is not None and number > high):
         raise QueryParameterError(name, f"expected a number between {low} and {high}")
+    if abs(number) > MAX_ABS_NUMBER:
+        raise QueryParameterError(name, f"expected a number between -{MAX_ABS_NUMBER:g} and {MAX_ABS_NUMBER:g}")
     return number
 
 
@@ -207,8 +247,8 @@ def _text(name: str, value, *, required: bool = False) -> str | None:
 def _page(limit, offset, *, maximum: int) -> tuple[int, int]:
     if isinstance(limit, bool) or not isinstance(limit, int) or not 1 <= limit <= maximum:
         raise QueryParameterError("limit", f"expected a whole number from 1 to {maximum}")
-    if isinstance(offset, bool) or not isinstance(offset, int) or offset < 0:
-        raise QueryParameterError("offset", "expected a whole number, 0 or greater")
+    if isinstance(offset, bool) or not isinstance(offset, int) or not 0 <= offset <= MAX_OFFSET:
+        raise QueryParameterError("offset", f"expected a whole number from 0 to {MAX_OFFSET}")
     return limit, offset
 
 

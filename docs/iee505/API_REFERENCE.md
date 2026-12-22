@@ -55,7 +55,7 @@ python -m estuary_intelligence.pg.api --port 9000 --host 127.0.0.1
 
 | Status | `code` | When |
 |---|---|---|
-| 400 | `invalid_parameter` | A parameter is unknown, repeated, empty, malformed, out of range, or a minimum exceeds its maximum. `parameter` names it. |
+| 400 | `invalid_parameter` | A parameter is unknown, repeated, empty, malformed, out of range (the limits below), or a minimum exceeds its maximum. `parameter` names it. A well-formed value that is merely too large, too early or too late is a 400, never a 500. |
 | 404 | `not_found` | Unknown path, or no such scene (a synthetic scene without `include_synthetic=true` is "no such scene"). |
 | 405 | `method_not_allowed` | Any method other than `GET`/`HEAD`. |
 | 500 | `internal_error` | Unexpected failure. The message is always `The request could not be completed.`; no SQL, driver text or connection detail is returned. The server log names the error class only. |
@@ -69,8 +69,13 @@ python -m estuary_intelligence.pg.api --port 9000 --host 127.0.0.1
 | Observations per page | default 1000, maximum 5000 | `query.DEFAULT_OBSERVATION_LIMIT`, `query.MAX_OBSERVATION_LIMIT` |
 | Observation window | at most 366 days | `query.MAX_OBSERVATION_WINDOW_DAYS` |
 | Text parameter length | 200 characters, no control characters | `query.MAX_TEXT_LENGTH` |
+| `offset` | 0 to 1,000,000,000 | `query.MAX_OFFSET` |
+| `start`, `end` | an instant from `0001-01-01T00:00:00Z` to `9999-12-31T00:00:00Z` after conversion to UTC. A date-only `end` means the start of the following day, so the latest date-only `end` is `9999-12-30` | `query.MIN_INSTANT`, `query.MAX_INSTANT` |
+| Numeric range filters (`water_level_*`, `discharge_*`, `discharge_tidally_filtered_*`, `wind_speed_*`) | a finite number from -1e15 to 1e15 (`nan` and `inf` are refused) | `query.MAX_ABS_NUMBER` |
+| `max_cloud_cover_fraction` | 0 to 1 | |
 
-A `limit` above the maximum is **refused** with 400, not capped. The API applies no rate limit.
+A `limit` above the maximum is **refused** with 400, not capped, and so is every other value outside
+the limits above; the error names the parameter. The API applies no rate limit.
 
 ## 3. Endpoints
 
@@ -79,7 +84,7 @@ A `limit` above the maximum is **refused** with 400, not capped. The API applies
 No parameters. Reports whether the database answers and how many migrations are applied.
 
 ```json
-{"status":"ok","api_version":"1.0.0","read_only":true,"database":{"reachable":true,"migrations_applied":5,"latest_migration":"0005_row_level_security.sql"}}
+{"status":"ok","api_version":"1.0.0","read_only":true,"database":{"reachable":true,"migrations_applied":6,"latest_migration":"0006_revoke_truncate_and_sqlite_copy_mode.sql"}}
 ```
 
 ### 3.2 `GET /scenes`

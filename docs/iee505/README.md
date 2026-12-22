@@ -9,9 +9,11 @@ branch `feature/iee505-information-system`.
   `pending` on all 25 scene records. Nothing here is an analysis result or a finding.
 - **No real PlanetScope scene has been processed.** The only PlanetScope-shaped rows are synthetic.
 - Every command in sections 2–8 was run on 2026-12-22 on the development machine (macOS, Homebrew
-  PostgreSQL 17.12, Python 3.14) against a scratch database (`cei_docs_check`) on the local cluster,
-  which was dropped afterwards. The output shown is real and trimmed where marked `…`. Commands that
-  were **not** re-run for this document are marked *(not re-run)* with the reason.
+  PostgreSQL 17.12, Python 3.14). The output shown is real and trimmed where marked `…`. The runs
+  used a scratch database on the local cluster, dropped afterwards, so the one line that names the
+  database (`database: host:port/dbname`) is trimmed from the blocks; section 5 says what it reads
+  with the setup of section 4. Commands that were **not** re-run for this document are marked
+  *(not re-run)* with the reason.
 
 ## 1. What needs the network
 
@@ -52,8 +54,9 @@ python3 -m venv .venv
 .venv/bin/python -m pip install -e ".[pg]" -r requirements.txt
 ```
 
-*(Not re-run: it needs the package index, and the existing `.venv` was used. `.venv/bin/python -m
-pip show psycopg` reports version 3.3.10 there.)* The extra `pg` adds `psycopg[binary]`; it is the
+*(Not re-run for this document: it needs the package index, and the existing `.venv` was used.
+`.venv/bin/python -m pip show psycopg` reports version 3.3.10 there. The independent verifier ran
+these two lines in a new clone, `VERIFICATION.md` §1.)* The extra `pg` adds `psycopg[binary]`; it is the
 only dependency this project added (`pyproject.toml`).
 
 ## 4. Start the local database
@@ -86,19 +89,25 @@ They read the connection from `CEI_DATABASE_URL` and print only `host:port/dbnam
 ```
 
 ```text
-database: 127.0.0.1:55432/cei_docs_check
+…
   applied 0001_core_ingest.sql  sha256 b6c5a544…
   applied 0002_seed_vocabulary.sql  sha256 1e5ad517…
   applied 0003_scenes.sql  sha256 197e246d…
   applied 0004_views_functions.sql  sha256 ddd4a7be…
   applied 0005_row_level_security.sql  sha256 8eb310d3…
-5 migration(s) applied, 0 already applied; schema is up to date
+  applied 0006_revoke_truncate_and_sqlite_copy_mode.sql  sha256 c2b78b4d…
+6 migration(s) applied, 0 already applied; schema is up to date
 ```
+
+The trimmed first line is `database: host:port/dbname`, naming the database of `CEI_DATABASE_URL`
+and nothing else of the URL: `database: 127.0.0.1:55432/cei` with the setup of section 4. `migrate`,
+`load-scenes` and `copy-sqlite` print it. Each hash is printed in full (64 characters).
 
 Run it again and it changes nothing:
 
 ```text
-nothing to do: all 5 migration(s) already applied
+…
+nothing to do: all 6 migration(s) already applied
 ```
 
 `migrate --status` lists applied and pending files without changing anything.
@@ -110,7 +119,8 @@ nothing to do: all 5 migration(s) already applied
 ```
 
 ```text
-nothing to do: all 5 migration(s) already applied
+…
+nothing to do: all 6 migration(s) already applied
 seed loaded: synthetic_seed.sql
 ```
 
@@ -125,8 +135,8 @@ synthetic rows unless `include_synthetic=true` is given.
 ```
 
 ```text
-database: 127.0.0.1:55432/cei_docs_check
-run 6e07d8e6eb4d43fdbda88a48c6f0411f: 25 record file(s) read, 25 scene(s) loaded (0 synthetic), 0 rejected; run status succeeded
+…
+run c50d768e78174990bd8a40a3af6ade6b: 25 record file(s) read, 25 scene(s) loaded (0 synthetic), 0 rejected; run status succeeded
 ```
 
 With no path it reads `results/first_scenes/`. A second run printed the same line with a new run id
@@ -158,18 +168,26 @@ Run here with `--sqlite` pointing at the store in the owner's main checkout (ope
 ]
 ```
 
-11,760 + 9,100 = 20,860 observations. The `raw_files_*` fields come from the working tree on
-2026-12-22 (`src/estuary_intelligence/pg/cli.py` was being extended to copy raw-file lineage while
-this was written); `copy-sqlite --help` and the function's docstring are authoritative. The full
+11,760 + 9,100 = 20,860 observations. Each copy is recorded as one `cei.ingest_run` row per source
+with `mode = 'sqlite_copy'` (migration 0006), so it is told apart from a provider backfill. The full
 store (about 7.3 million observations) has **not** been copied.
+
+This step was not re-run after migration 0006 was added (the store is outside this checkout). The
+report above is from the earlier run; the independent verifier reproduced its numbers at commit
+`c80ee9f` (`VERIFICATION.md` §3.2), when the two runs were still recorded as `backfill`. The mode
+now recorded is checked by
+`tests/pg/test_copy_lineage.py::test_copy_runs_are_recorded_with_mode_sqlite_copy_not_backfill`.
 
 ### 5.5 Row counts after 5.1–5.4
 
-Counted with `psql "$CEI_DATABASE_URL"` on the scratch database:
+Counted with `psql "$CEI_DATABASE_URL"` on the scratch database. The counts that do not depend on
+step 5.4 were counted again after migration 0006 (`schema_migrations` 6; `station` 6, `ingest_run`
+5, `observation` 2,004 and `raw_file` 2 before the copy); the rows that include copied data are
+from the earlier run, reproduced by the verifier (`VERIFICATION.md` §3.2):
 
 | Table | Rows | Of which |
 |---|---:|---|
-| `schema_migrations` | 5 | |
+| `schema_migrations` | 6 | |
 | `variable` | 88 | seeded by migration 0002 |
 | `source` | 20 | 16 pipelines + `scene_records` (migrations) + 3 synthetic seed sources |
 | `season` | 4 | |
@@ -229,7 +247,7 @@ curl -s http://127.0.0.1:8765/health
 ```
 
 ```json
-{"status":"ok","api_version":"1.0.0","read_only":true,"database":{"reachable":true,"migrations_applied":5,"latest_migration":"0005_row_level_security.sql"}}
+{"status":"ok","api_version":"1.0.0","read_only":true,"database":{"reachable":true,"migrations_applied":6,"latest_migration":"0006_revoke_truncate_and_sqlite_copy_mode.sql"}}
 ```
 
 **Scenes in a date range, filtered by a recorded condition**
@@ -292,7 +310,10 @@ curl -s -X POST http://127.0.0.1:8765/scenes                 # HTTP 405, Allow: 
 {"error":{"code":"method_not_allowed","message":"This API is read-only: use GET or HEAD."}}
 ```
 
-An unknown scene (`/scenes/sentinel-2-l2a/NOPE`) answered 404. All endpoints and parameters:
+A well-formed value that is out of range is a 400 as well, for example `/scenes?end=9999-12-31`
+(`"parameter":"end"`) and `/scenes?offset=99999999999999999999999` (`"parameter":"offset"`); the
+limits are in `API_REFERENCE.md` §2. An unknown scene (`/scenes/sentinel-2-l2a/NOPE`) answered 404.
+All endpoints and parameters:
 `API_REFERENCE.md`, or `GET /openapi.json`.
 
 ## 8. Optional: a synthetic PlanetScope record
@@ -325,14 +346,25 @@ working as written, not a data fault. Plain `validate` (13 database checks) stil
 ```
 
 The PostgreSQL tests create and drop their own uniquely named database on the server named by
-`CEI_TEST_DATABASE_URL` (default: the local cluster's `postgres` database on port 55432); they
-never touch the `cei` database. If `psycopg` is missing or no server answers, they are skipped with
-the reason (`tests/pg/conftest.py`). No test uses the network.
+`CEI_TEST_DATABASE_URL` (default: `postgresql://cei@127.0.0.1:55432/postgres`, the local cluster's
+`postgres` database on port 55432); they never touch the `cei` database. If `psycopg` is missing or
+no server answers, they are skipped with the reason (`tests/pg/conftest.py`). No test uses the
+network.
 
-Lead-verified result at commit `84eca6f` on 2026-12-22: **772 passed, 13 skipped** (baseline before
-this project: 488 passed, 13 skipped). The exact commands and final counts are in
-`TEST_RESULTS.md`; the per-requirement checks are in `VALIDATION_CHECKLIST.md` and
-`TRACEABILITY.md`.
+**If your cluster is not on port 55432** (you started it with `CEI_PG_PORT`, section 12), the tests
+do not follow `CEI_DATABASE_URL`: set the test variable too, or they look for a server on the
+default port. They would then all be skipped, or would create their temporary databases on whatever
+other server listens there.
+
+```bash
+export CEI_TEST_DATABASE_URL="postgresql://cei@127.0.0.1:<port>/postgres"
+.venv/bin/python -m pytest -q -rs          # -rs prints the reason for every skip
+```
+
+Test counts are recorded in one place only, `TEST_RESULTS.md`, with the commit they were measured
+at and the exact commands; this file does not repeat them. The baseline before this project was
+488 passed, 13 skipped at commit `1df29c7` (`STATUS.md`). The per-requirement checks are in
+`VALIDATION_CHECKLIST.md` and `TRACEABILITY.md`.
 
 ## 10. Stop and reset
 
@@ -343,7 +375,9 @@ scripts/pg_local.sh reset      # stop, DELETE .pgdata/, start again with an empt
 ```
 
 `status` was run (`pg_local: running on 127.0.0.1:55432 (data: …/.pgdata)`). `stop` and `reset`
-*(not re-run: other work was using the same cluster)*; `reset` is the command the data architect
+*(not re-run here: other work was using the same cluster; the independent verifier ran `start` and
+`stop` on a cluster of its own on another port, `VERIFICATION.md` §1 and §12, and did not run
+`reset`)*; `reset` is the command the data architect
 used for the clean-state checks in `DATA_MODEL.md` §10. `reset` deletes every database in the local
 cluster. After a reset, repeat sections 4–5.
 
@@ -367,18 +401,19 @@ pipelines usable; it does not provide this information system.
 |---|---|
 | `No database URL: set CEI_DATABASE_URL or pass --database-url …` (exit 2) | `export CEI_DATABASE_URL="$(scripts/pg_local.sh url)"` in this shell. |
 | `API NOT STARTED: no database URL: set the CEI_DATABASE_URL environment variable` (exit 2) | Same. |
-| `ERROR: could not connect to the database (OperationalError). Check CEI_DATABASE_URL and that the server is running …` (exit 2) | `scripts/pg_local.sh status`, then `start`. The message never shows the URL. |
+| The database is unreachable. `migrate`: `MIGRATION FAILED: could not connect to the database (OperationalError). Check CEI_DATABASE_URL and that the server is running (scripts/pg_local.sh status).` (exit **1**). `load-scenes`: the same text after `ERROR:` (exit 2). `validate`: `VALIDATION NOT RUN: could not connect to the database (OperationalError); check CEI_DATABASE_URL and that the server is running` (exit 2) | `scripts/pg_local.sh status`, then `start`. No message shows the URL. |
 | `pg_local: 'initdb' not found on PATH (install PostgreSQL 15+)` | Install PostgreSQL or add its `bin` directory to `PATH` (section 2). |
-| `pg_local: server did not start; see …/.pgdata/server.log` | Usually port 55432 is in use: `CEI_PG_PORT=55433 scripts/pg_local.sh start` and export the URL again. |
+| `pg_local: server did not start; see …/.pgdata/server.log` | Usually port 55432 is in use: `CEI_PG_PORT=55433 scripts/pg_local.sh start`, export the URL again with the same variable set (`export CEI_DATABASE_URL="$(CEI_PG_PORT=55433 scripts/pg_local.sh url)"`), **and** point the tests at the new port: `export CEI_TEST_DATABASE_URL="postgresql://cei@127.0.0.1:55433/postgres"`. Without the last step the tests still target port 55432 (section 9). |
 | Migration runner refuses: an applied file's SHA-256 changed, or an applied file is missing | Applied migrations are never edited; restore the file and add a new migration. On a throwaway local database, `scripts/pg_local.sh reset`. |
 | `/scenes` returns `"total": 0` on a seed-only database | Synthetic rows are hidden by default; add `include_synthetic=true`. |
 | `load-scenes` exits 1 with `REJECTED <path>: <reason>` | That record was not loaded; the others were. Fix or remove the file and run again. |
 | `validate --records-dir …` fails on `record_files_vs_scenes` | A scene was loaded from a record outside that directory (section 8), or a record file changed after loading. |
-| PostgreSQL tests all skipped | The reason is printed with `pytest -q -rs`: no server on the test URL, or `psycopg` not installed. |
+| PostgreSQL tests all skipped | The reason is printed with `pytest -q -rs`: no server on the test URL, or `psycopg` not installed. On a non-default port, set `CEI_TEST_DATABASE_URL` (section 9). |
 | `psycopg is not installed; install the optional extra: pip install 'columbia-estuary-intelligence[pg]'` | Install the `pg` extra (section 3). |
 
-*(The first three messages and the `validate` failure were reproduced; the others are taken from
-`scripts/pg_local.sh`, `pg/migrate.py` and `pg/store.py`.)*
+*(The first three rows and the `validate` failure were reproduced; row 3 was run on 2026-12-22 with
+`CEI_DATABASE_URL` pointing at a closed port, and its messages and exit codes are copied from that
+run. The others are taken from `scripts/pg_local.sh`, `pg/migrate.py` and `pg/store.py`.)*
 
 ## 13. Map of the deliverables
 
@@ -387,7 +422,7 @@ pipelines usable; it does not provide this information system.
 | Requirements, user stories, acceptance criteria | `docs/iee505/REQUIREMENTS.md` |
 | Data model, data dictionary | `docs/iee505/DATA_MODEL.md` |
 | ER diagram | `docs/iee505/er_diagram.mmd`, `.svg`, `.png` |
-| Migrations and synthetic seed | `db/migrations/0001…0005_*.sql`, `db/seeds/synthetic_seed.sql` |
+| Migrations and synthetic seed | `db/migrations/0001…0006_*.sql`, `db/seeds/synthetic_seed.sql` |
 | Local database script | `scripts/pg_local.sh` |
 | Access to external providers | `docs/iee505/API_ACCESS.md` |
 | Ingestion layer | `src/estuary_intelligence/pg/store.py`, `scenes.py`, `cli.py`, `migrate.py` |

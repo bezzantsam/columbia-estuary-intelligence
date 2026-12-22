@@ -514,7 +514,7 @@ def test_copy_sqlite_copies_reports_what_it_cannot_hold_and_is_idempotent(pg_url
     with PgStore(pg_url) as store:
         assert _pg_rows(store.db) == expected
         modes = store.db.execute("SELECT DISTINCT mode, status FROM cei.ingest_run").fetchall()
-        assert modes == [("backfill", "succeeded")]
+        assert modes == [(cli.SQLITE_COPY_MODE, "succeeded")] == [("sqlite_copy", "succeeded")]
         assert store.db.execute("SELECT count(*) FROM cei.station WHERE metadata_status = 'provider'").fetchone()[0] == stations
 
         assert cli.main(args) == 0                        # again: same keys, nothing new

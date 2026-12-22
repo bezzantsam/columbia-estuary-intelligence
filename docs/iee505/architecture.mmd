@@ -29,7 +29,7 @@ flowchart LR
 
     subgraph PG["4 PostgreSQL, schema cei (new)"]
         direction TB
-        MIG["migrate.py<br/>db/migrations/0001-0005, seed"]
+        MIG["migrate.py<br/>db/migrations/0001-0006, seed"]
         T1[("source, variable, station,<br/>ingest_run, raw_file, observation")]
         T2[("scene, scene_check, scene_feature,<br/>scene_condition, scene_tide_change,<br/>season")]
         V["Views<br/>v_scene_conditions<br/>v_scene_nearest_observation<br/>observations_screened"]
