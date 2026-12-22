@@ -552,7 +552,8 @@ LEFT JOIN catch_years y ON y.yr = substr(t.tow_date, 1, 4);
         self.db.execute(
             "UPDATE ingest_runs SET finished_at_utc=?, status=?, requests=?, observations=?, error=?"
             " WHERE run_id=?",
-            (iso_utc(utc_now()), status, requests_made, observations, error, run_id))
+            (iso_utc(utc_now()), status, requests_made, observations,
+             redact_text(error) if error else error, run_id))
         self.db.commit()
 
     def record_raw(self, payload: RawPayload, source_id: str, run_id: str, n_obs: int,

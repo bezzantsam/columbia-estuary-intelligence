@@ -6,7 +6,9 @@ IEE 505 deliverable 4. Written 2026-12-22 against branch `feature/iee505-informa
 
 **Scope.** The satellite catalogues and the seven environmental pipelines named in the project brief. The other nine registered pipelines (`wdfw_*`, `odfw_*`, `nwfsc_trawl`; `src/estuary_intelligence/ingest/sources/__init__.py`, `_SOURCES`) are fishery and survey sources and are documented in `docs/SOURCE_INVENTORY.md` and `docs/DATA_DICTIONARY.md`, not here.
 
-**Data model names.** `docs/iee505/DATA_MODEL.md` and `db/migrations/` did not exist when this was written (both empty on 2026-12-22). Mapping tables therefore use the entity names `cei.source`, `cei.station`, `cei.variable`, `cei.ingest_run`, `cei.raw_file`, `cei.observation`, `cei.scene`, scene features and `cei.scene_condition`, with attribute names taken from the `Observation` and `Station` dataclasses in `src/estuary_intelligence/ingest/core.py`. **Final column names are per `DATA_MODEL.md`.**
+**Validation status.** The scene features that §4.8 and §5.8 map into `cei.scene_feature` are **unvalidated reflectance proxies**. This document describes how fields are fetched and stored; it reports no analysis result, and no real PlanetScope scene has been processed.
+
+**Data model names.** The mapping tables (§4.8, §5.8, §6.8, §7.8, §8.8, §9.8, §10.8, §11, §12) were reconciled on 2026-12-22 with the schema in `db/migrations/0001_core_ingest.sql` and `0003_scenes.sql`, as described in `docs/iee505/DATA_MODEL.md` §3. Every `cei.<table>.<column>` below is a real column. The code that performs each mapping is `src/estuary_intelligence/pg/store.py` (bulk path) and `src/estuary_intelligence/pg/scenes.py` (scene records).
 
 ---
 
@@ -41,7 +43,7 @@ Fixtures are in `tests/ingest/fixtures/`. Their README states that each is a rea
 | Landsat STAC | Catalogue search reported complete from the project Mac; no Landsat pixel path in the IEE 505 scope. | `docs/INSITU_DATA.md` lines 70–72 |
 | `noaa_coops`, `noaa_currents`, `usgs_waterdata`, `ndbc`, `ncei_ghcnd`, `erddap_oisst`, `cmop_saturn` | Real captured responses are committed as fixtures (table in §1). Module docstrings and the fixtures README record live checks in December 2026. **None was re-run for this document.** | `tests/ingest/fixtures/README.md`; docstrings of each `ingest/sources/*.py` |
 | `USGS_API_KEY` | Unset on this machine (name checked only). The keyed path has an offline test for redaction only. | `tests/ingest/test_core.py::test_api_key_never_reaches_archive_or_store` |
-| PostgreSQL loading of any source | Not built when this was written. | `docs/iee505/STATUS.md` (Wave 2 unchecked) |
+| PostgreSQL loading | Built (`src/estuary_intelligence/pg/`). **Live provider ingest into PostgreSQL has not been run**: `pg ingest` is tested offline with the recorded fixtures only. Real rows have reached PostgreSQL two ways, both offline: the 25 Sentinel-2 record files (`pg load-scenes`) and one week of `noaa_coops` and `usgs_waterdata` observations copied from the SQLite store (`pg copy-sqlite`). The Planet path has loaded a synthetic dry-run record only. | `tests/pg/test_store.py`, `tests/pg/test_scene_loader.py`; `docs/iee505/README.md` §5 |
 
 ---
 
@@ -76,12 +78,12 @@ The repository reaches station data through two separate code paths. Both are in
 | Pacing | at least `min_interval` s between requests; set from the source's `min_request_interval` (0 if absent) | `_pace`; `ingest/cli.py` |
 | Accepted non-200 | a request may list `allow_status` (used for 404 "not published") | `Request.allow_status` |
 | Raw archive | body written unchanged to `data/raw/<source_id>/<dataset>/<YYYY-MM-DD>/<sha256>.<ext>` with a `.meta.json` sidecar | `RawArchive.write` |
-| Secret redaction | query parameters named `api_key`, `apikey`, `token`, `key` are replaced by `REDACTED` in the sidecar, in `raw_files.request_url` and `request_params_json`, and in `final_url` | `SECRET_PARAMS`, `redact_params`, `redact_url`, `Store.record_raw` |
+| Secret redaction | query parameters named `api_key`, `apikey`, `token`, `key` are replaced by `REDACTED` in the sidecar, in `raw_files.request_url` and `request_params_json` (PostgreSQL: `cei.raw_file.request_url`, `request_params`), in `final_url`, and in the error text of a failed fetch (§14.4) | `SECRET_PARAMS`, `redact_params`, `redact_url`, `redact_text`, `Store.record_raw`, `PgStore.record_raw` |
 | Pagination cap | 200 pages per planned request | `run_source(max_pages=200)` |
-| Idempotent load | `INSERT OR REPLACE` on key `(source_id, dataset, station_id, variable, aggregation, timestamp_utc)` | `KEY_COLUMNS`, `Store.upsert_observations` |
+| Idempotent load | SQLite: `INSERT OR REPLACE` on key `(source_id, dataset, station_id, variable, aggregation, timestamp_utc)`. PostgreSQL: `INSERT … ON CONFLICT (same key) DO UPDATE` into `cei.observation` | `KEY_COLUMNS`, `Store.upsert_observations`; `PgStore.upsert_observations` (`pg/store.py`) |
 | Failure record | run row set to `failed` with the error text, then the exception is re-raised | `run_source` |
 
-Tests: `tests/ingest/test_core.py` (`test_fetcher_retries_transient_errors_then_archives_raw`, `test_fetcher_fails_closed_on_client_error`, `test_rate_limit_honours_retry_after_and_waits_at_least_a_minute`, `test_erddap_dataset_reload_404_is_retried_but_plain_404_is_not`, `test_min_interval_spaces_requests`, `test_api_key_never_reaches_archive_or_store`, `test_rerun_replaces_rows_instead_of_duplicating`).
+Tests: `tests/ingest/test_fetcher_redaction.py` (error text of a failed fetch), `tests/ingest/test_core.py` (`test_fetcher_retries_transient_errors_then_archives_raw`, `test_fetcher_fails_closed_on_client_error`, `test_rate_limit_honours_retry_after_and_waits_at_least_a_minute`, `test_erddap_dataset_reload_404_is_retried_but_plain_404_is_not`, `test_min_interval_spaces_requests`, `test_api_key_never_reaches_archive_or_store`, `test_rerun_replaces_rows_instead_of_duplicating`).
 
 ### 3.2 Chunking and pacing enforced per source
 
@@ -229,20 +231,28 @@ Which class the item-assets request falls in is **not verified** (the page does 
 
 ### 4.8 Source-to-model mapping
 
-| Provider or pipeline field | CEI entity · attribute | Conversion |
+A PlanetScope scene reaches the database only as a record file (`first_scene_record.json`, schema 1.0) read by `pg/scenes.py`. `r` is the parsed record. **Only a synthetic dry-run record has ever been loaded.**
+
+| Provider or pipeline field | CEI column | Conversion |
 |---|---|---|
-| constant provider "Planet Labs PBC", product `PSScene` | `cei.source` · one row for the Planet catalogue | – |
-| `id` | `cei.scene` · provider scene id (unique with source) | – |
-| `properties.acquired` | `cei.scene` · acquisition instant, UTC | `acquisition_timestamp_utc`; date-only or zone-free values are rejected |
-| `properties.cloud_cover` | `cei.scene` · catalogue cloud cover | **fraction 0–1.** Sentinel gives percent (§5.8). Convert to the single unit chosen in `DATA_MODEL.md` (× 100 or ÷ 100). |
-| `properties.clear_percent` | `cei.scene` · catalogue clear percent | none; Planet only, null for Sentinel |
-| `properties.instrument`, `quality_category`, `item_type` | `cei.scene` · instrument, quality category, item type | – |
-| `geometry` | `cei.scene` · footprint (GeoJSON `jsonb` plus bounding box, per `docs/iee505/STATUS.md`) | – |
-| selected asset name, `readiness` | `cei.scene` · product or asset type | from `summarize_assets` |
-| record `mode` (`dry_run_synthetic` or `live`), `data_origin` | `cei.scene` · synthetic flag and origin | a dry-run record must be stored as synthetic |
-| SHA-256 of the two rasters (`scene_provenance.inputs`) | `cei.raw_file` or scene provenance · hashes only | rasters themselves are not stored in the database |
-| `scene_provenance.features.*` (`pixel_count`, `water_pixel_count`, `clear_valid_fraction`, `median_ndwi_water`, `median_red_reflectance_water`, `median_green_reflectance_water`, `median_red_green_ratio_water`, `water_mask_mode`) | scene features | reflectance = digital number ÷ 10000 (`provenance.py`, `reflectance_scale_divisor`) |
-| `station_context.<feed>` (`matched`, `tolerance_minutes`, `nearest_offset_minutes`, `observation`) | `cei.scene_condition` · one row per scene and feed | see §12.2 |
+| (the record has no `provider` key) | `cei.scene.provider` = `planetscope` | supplied by the loader |
+| `id` → `r.selection.scene.id` | `cei.scene.provider_scene_id` (unique with `provider`) | – |
+| `properties.acquired` → `r.selection.scene.acquired` | `cei.scene.acquired_utc`; generated `acquired_local_date`, `season`, `season_start_year` | `acquisition_timestamp_utc`; date-only or zone-free values are rejected |
+| `properties.cloud_cover` → `r.selection.scene.cloud_cover` | `cei.scene.cloud_cover_fraction`, `cloud_cover_source_value`, `cloud_cover_source_unit` = `fraction` | none: already a fraction 0–1. Sentinel gives percent (§5.8) |
+| `properties.clear_percent` → `r.selection.scene.clear_percent` | `cei.scene.clear_fraction` | ÷ 100; Planet only, NULL for Sentinel |
+| `properties.instrument`, `quality_category`, `item_type` | `cei.scene.instrument`, `quality_category`, `item_type` | – |
+| `geometry` (scene footprint) | `cei.scene.footprint_geojson` stays NULL | the record does not contain the footprint |
+| `r.request.aoi` | `cei.scene.aoi_geojson`, `aoi_min_lon`, `aoi_min_lat`, `aoi_max_lon`, `aoi_max_lat` | bounding box computed from the coordinates |
+| `r.selection.rule` | `cei.scene.selection_rule` | – |
+| selected asset names and readiness (`r.selection.assets`), `r.selection.considered` | `cei.scene.provider_metadata` (jsonb), verbatim | no dedicated column |
+| record `mode` (`dry_run_synthetic` or `live`), `data_origin` (text) | `cei.scene.record_mode`, `data_origin` (`synthetic` for a dry run, else `real`), `data_origin_note` | a dry-run record is always stored as synthetic |
+| SHA-256 of the two rasters (`r.scene_provenance.inputs`) | `cei.scene.input_files` (jsonb) | hashes and file names only; rasters are not stored. Not `cei.raw_file`, which holds HTTP responses of the bulk path |
+| `r.scene_provenance.software.git_commit` | `cei.scene.software_git_commit` | – |
+| `r.usability.*` | `cei.scene.clear_water_fraction`, `min_clear_water_fraction`, `min_water_pixels`, `usable_by_automated_criteria`, `manual_review_status`, `manual_review_note`; one `cei.scene_check` row (`check_name`, `passed`) per entry of `r.usability.checks` | – |
+| `r.attribution`, `r.scientific_caveat`, `r.schema_version`, `r.created_at_utc` | `cei.scene.attribution`, `scientific_caveat`, `record_schema_version`, `record_created_at_utc` | – |
+| the record file itself | `cei.scene.record_path`, `record_sha256`, `load_run_id` | path relative to the repository root; SHA-256 of the file bytes |
+| `r.scene_provenance.features.*` (`pixel_count`, `water_pixel_count`, `clear_valid_fraction`, `water_fraction_of_clear`, `water_pixels_that_ndwi_would_exclude`, `median_ndwi_water`, `median_red_reflectance_water`, `median_green_reflectance_water`, `median_red_green_ratio_water`, `band_count`, `water_mask_mode`, `interpretation`) | `cei.scene_feature` columns of the same names, except `water_pixels_that_ndwi_would_exclude` → `water_pixels_ndwi_would_exclude`; `feature_extent` = `full_raster`; whole dictionary in `provider_features` | reflectance = digital number ÷ 10000 is applied upstream (`provenance.py`, `reflectance_scale_divisor`) |
+| `r.station_context.<feed>` (`matched`, `tolerance_minutes`, `nearest_offset_minutes`, `records_returned`, `non_null_records`, `observation`) | `cei.scene_condition`, one row per scene and **variable** | see §12.2 |
 
 ---
 
@@ -329,19 +339,27 @@ Example values are from the real record `results/first_scenes/S2C_T10TDS_2025082
 
 ### 5.8 Source-to-model mapping
 
-| Provider or pipeline field | CEI entity · attribute | Conversion |
+A Sentinel-2 scene reaches the database as a record file (schema 1.1) read by `pg/scenes.py`. `r` is the parsed record. The 25 records in `results/first_scenes/` load with 0 rejected (`docs/iee505/README.md` §5.3).
+
+| Provider or pipeline field | CEI column | Conversion |
 |---|---|---|
-| Earth Search, collection `sentinel-2-c1-l2a` | `cei.source` · one row | – |
-| `id` | `cei.scene` · provider scene id | – |
-| `properties.datetime` | `cei.scene` · acquisition instant, UTC | `acquisition_timestamp_utc` |
-| `properties.eo:cloud_cover` (record key `cloud_cover_percent`, feature key `catalog_cloud_cover_percent`) | `cei.scene` · catalogue cloud cover | **percent 0–100.** Planet gives a fraction (§4.8). ÷ 100 to compare with Planet `cloud_cover`. |
-| `properties.platform`, `grid:code`, `s2:processing_baseline`, `view:sun_elevation` | `cei.scene` · platform, tile, processing baseline, sun elevation (degrees) | – |
-| `geometry` | `cei.scene` · footprint | – |
-| `mode` = `live`, `provider` = `sentinel-2-l2a` | `cei.scene` · synthetic flag false, provider | – |
-| `features.*` (`pixel_count_in_aoi`, `aoi_pixels_full`, `tile_coverage_of_aoi`, `clear_valid_pixel_fraction`, `scl_water_pixel_count`, `ndwi_water_pixel_count`, `median_ndwi_ndwi_water`, `median_red_reflectance_ndwi_water`, `median_green_reflectance_ndwi_water`, `median_red_green_ratio_ndwi_water`) | scene features | reflectance = raw × scale + offset per band |
-| `quality_mask.*` (per-class pixel counts) | scene features or quality table | – |
-| `station_context.<feed>`, `tide_context.<station>` (`change_m`, `direction`) | `cei.scene_condition` | see §12.2 |
-| `public_acquisitions` scene (`id`, `acquired`, `collection`, `platform`, `footprint`, `aoi_overlap_fraction`, `cloud_cover_percent`, `land_cloud_cover_percent`, `source_url`) | `cei.scene` · catalogue-only rows | percent |
+| `r.provider` = `sentinel-2-l2a` | `cei.scene.provider` | – |
+| collection `sentinel-2-c1-l2a`, search URL (`r.catalog.collection`, `.endpoint`) | `cei.scene.collection`, `catalog_endpoint` | – |
+| `id` → `r.selection.scene.id` | `cei.scene.provider_scene_id` | – |
+| `properties.datetime` → `r.selection.scene.acquired` | `cei.scene.acquired_utc`; generated `acquired_local_date`, `season`, `season_start_year` | `acquisition_timestamp_utc` |
+| `properties.eo:cloud_cover` → `r.selection.scene.cloud_cover_percent` | `cei.scene.cloud_cover_fraction`; `cloud_cover_source_value` (the percent as written), `cloud_cover_source_unit` = `percent` | **÷ 100.** Planet gives a fraction (§4.8) |
+| `properties.platform`, `grid:code`, `s2:processing_baseline`, `view:sun_elevation` | `cei.scene.platform`, `tile`, `processing_baseline`, `sun_elevation_deg` | – |
+| `geometry` (tile footprint) | `cei.scene.footprint_geojson` stays NULL | the record does not contain the footprint |
+| `r.request.aoi` | `cei.scene.aoi_geojson`, `aoi_min_lon`, `aoi_min_lat`, `aoi_max_lon`, `aoi_max_lat` | bounding box computed from the coordinates |
+| `r.mode` = `live`, `r.data_origin` (text) | `cei.scene.record_mode` = `live`, `data_origin` = `real`, `data_origin_note` | – |
+| `r.usability.*`, `r.attribution`, `r.scientific_caveat`, `r.schema_version`, the record file | as in §4.8 (`cei.scene` usability, text and `record_*` columns; `cei.scene_check`) | – |
+| `r.features.aoi_pixels_full`, `pixel_count_in_aoi` | `cei.scene_feature.pixel_count`, `covered_pixel_count` | – |
+| `r.features.tile_coverage_of_aoi`, `clear_valid_pixel_fraction`, `scl_water_pixel_count`, `ndwi_water_pixel_count`, `scl_water_pixels_ndwi_would_exclude` | `cei.scene_feature.tile_coverage_of_aoi`, `clear_valid_fraction`, `scl_water_pixel_count`, `water_pixel_count`, `water_pixels_ndwi_would_exclude` | – |
+| `r.features.median_ndwi_ndwi_water`, `median_red_reflectance_ndwi_water`, `median_green_reflectance_ndwi_water`, `median_red_green_ratio_ndwi_water` | `cei.scene_feature.median_ndwi_water`, `median_red_reflectance_water`, `median_green_reflectance_water`, `median_red_green_ratio_water`; `feature_extent` = `aoi`; whole dictionary in `provider_features` | reflectance = raw × scale + offset per band is applied upstream (`sentinel.py`) |
+| `r.quality_mask.*` (`clear_valid_pixels`, `excluded_pixels`, per-class pixel counts), `r.features.quality_mask` (rule text) | `cei.scene_feature.clear_valid_pixel_count`, `excluded_pixel_count`, `quality_mask` (jsonb, whole summary), `quality_mask_rule` | – |
+| `r.station_context.<feed>` | `cei.scene_condition`, one row per scene and variable | see §12.2 |
+| `r.tide_context.<station>` (`lookback_hours`, `match_tolerance_minutes`, `at_overpass`, `before`, `change_m`, `direction`) | `cei.scene_tide_change`: `lookback_hours`, `tolerance_minutes`, `at_timestamp_utc`, `at_value_m`, `before_timestamp_utc`, `before_value_m`, `change_m`, `direction`, `vertical_datum`, `record_key`; one row per scene and tide station | – |
+| `public_acquisitions` catalogue-only scenes (`id`, `acquired`, `collection`, `platform`, `footprint`, `aoi_overlap_fraction`, `cloud_cover_percent`, `land_cloud_cover_percent`, `source_url`) | **not loaded** | no loader writes catalogue-only rows; `cei.scene.provider` does not admit Landsat (`DATA_MODEL.md` §5.4) |
 
 ---
 
@@ -432,7 +450,7 @@ NOS information is "in the public domain, unless specifically annotated otherwis
 |---|---|---|
 | `error` with "No data was found" | no rows; `ParseResult.note` recorded in `raw_files.note`; never a zero | `NoaaCoops.parse`; `test_coops_no_data_is_a_note_not_an_error_or_zero` |
 | any other `error` | `ValueError`; run fails and is recorded | `test_coops_other_errors_fail_loudly` |
-| **Predictions carry no `metadata`** | coordinates come from an earlier response for the same station in the same run (`self._coords`); if none was seen, latitude and longitude are null and no station row is written | `NoaaCoops.parse` comment "predictions responses carry no metadata"; `test_coops_predictions_inherit_coordinates_from_station_metadata` |
+| **Predictions carry no `metadata`** | coordinates come from an earlier response for the same station in the same run (`self._coords`); if none was seen, latitude and longitude are null and the parser returns no station. SQLite then has no station row; PostgreSQL has a `cei.station` row with `metadata_status` = `placeholder` (`PgStore.upsert_observations`) | `NoaaCoops.parse` comment "predictions responses carry no metadata"; `test_coops_predictions_inherit_coordinates_from_station_metadata` |
 | Predictions quality | records have no `q` or `f`, so `quality_flag` and `qualifier` are null | `docs/DATA_DICTIONARY.md` §2.5 |
 | Preliminary and verified | `q` kept per row; `update` re-reads 3 days and replaces rows | `update_overlap_days`; `docs/DATA_DICTIONARY.md` §1.3 |
 | HTTP 403 | not retried; run fails. Mitigation is pacing (`noaa_currents`). | `Fetcher.RETRY_STATUSES` |
@@ -445,19 +463,19 @@ NOS information is "in the public domain, unless specifically annotated otherwis
 | Provider field | CEI entity · attribute | Conversion |
 |---|---|---|
 | – | `cei.source.source_id` = `noaa_coops` or `noaa_currents` | – |
-| `metadata.id`, `.name`, `.lat`, `.lon` | `cei.station` · `station_id`, `name`, `latitude`, `longitude`, `horizontal_datum` = `WGS84` | text to number |
+| `metadata.id`, `.name`, `.lat`, `.lon` | `cei.station` · `station_id`, `name`, `latitude`, `longitude`, `horizontal_datum` = `WGS84`; `metadata_status` = `provider` | text to number |
 | request `product` | `cei.observation.dataset` | – |
 | `t` or `Time` | `cei.observation.timestamp_utc`, `time_basis` = `instant_utc` | parsed as UTC |
 | `v` (`water_level`) | variable `water_level`, unit `m`, `vertical_datum` = `MLLW` | none |
 | `v` (`predictions`) | variable `water_level_predicted`, unit `m`, `vertical_datum` = `MLLW` | none |
 | `v` (`air_temperature`, `water_temperature`) | variables `air_temperature`, `water_temperature`, unit `degC` | none |
 | `s`, `d`, `g` (`wind`) | three rows: `wind_speed` (m/s), `wind_direction` (deg_true), `wind_gust` (m/s) | none |
-| `Velocity_Major` | variable `current_velocity_major_predicted`, unit `m/s`; `aggregation` = `event_max_flood`, `event_max_ebb` or `event_slack` | cm/s ÷ 100 |
+| `Velocity_Major` | `cei.observation.variable` = `current_velocity_major_predicted`, `unit` = `m/s`; `aggregation` = `event_max_flood`, `event_max_ebb` or `event_slack` | cm/s ÷ 100 |
 | `Depth` | `cei.observation.depth_m` | text to number |
 | `q` | `cei.observation.quality_flag` | – |
 | `f`; for currents the JSON of `Bin`, `meanFloodDir`, `meanEbbDir` | `cei.observation.qualifier` | – |
-| value text as received; provider unit | `original_value`, `original_unit` | – |
-| response body hash | `cei.observation.raw_sha256` → `cei.raw_file.sha256` | – |
+| value text as received; provider unit | `cei.observation.original_value`, `original_unit` | – |
+| response body hash | `cei.observation.raw_sha256`, which joins `cei.raw_file.sha256` (no foreign key: the hash is not unique in `raw_file`) | – |
 
 ---
 
@@ -560,10 +578,10 @@ A negative discharge is the provider's value for upstream flow at a tidal gauge 
 | Provider field | CEI entity · attribute | Conversion |
 |---|---|---|
 | – | `cei.source.source_id` = `usgs_waterdata` | – |
-| `monitoring_location_id` | `cei.station.station_id`; `name` is null (not in this response) | – |
+| `monitoring_location_id` | `cei.station.station_id`; `cei.station.name` is NULL (not in this response) | – |
 | `geometry.coordinates` | `cei.station` and `cei.observation` · `longitude`, `latitude` | order is longitude, latitude |
 | collection (`continuous`, `daily`) | `cei.observation.dataset` | – |
-| `parameter_code` | `cei.observation.variable` via `PARAMETERS`; `cei.variable` | – |
+| `parameter_code` | `cei.observation.variable` via `PARAMETERS`; must exist in `cei.variable.variable` | – |
 | `statistic_id` | `cei.observation.aggregation` via `STATISTICS` | – |
 | `time` (continuous) | `timestamp_utc`, `time_basis` = `instant_utc` | to UTC |
 | `time` (daily) | `timestamp_utc` = `<date>T00:00:00Z`, `time_basis` = `local_standard_day` | a date label, not an instant |
@@ -574,7 +592,7 @@ A negative discharge is the provider's value for upstream flow at a tidal gauge 
 | `value` text, `unit_of_measure` | `original_value`, `original_unit` | verbatim |
 | `approval_status` | `quality_flag` | – |
 | `qualifier` | `qualifier` (a list is stored as JSON text) | – |
-| body hash | `raw_sha256` → `cei.raw_file.sha256` | – |
+| body hash | `cei.observation.raw_sha256`, which joins `cei.raw_file.sha256` | – |
 
 ---
 
@@ -694,7 +712,7 @@ Fixture: `ncei_ghcnd_USW00094224_20261101.json` (a JSON list, one object per day
 | `STATION` | string | – | must equal the request | `station_id` |
 | `NAME` | string | – | station name | `cei.station.name` |
 | `LATITUDE`, `LONGITUDE` | string | degrees | position | station and row |
-| `ELEVATION` | string | m | elevation | `Station.extra.elevation_m` |
+| `ELEVATION` | string | m | elevation | `cei.station.extra` key `elevation_m` |
 | `DATE` | string | local standard-time day | day label | `timestamp_utc` |
 | `TMAX` | string | degC | daily maximum air temperature | `air_temperature_max`, `daily_max` |
 | `TMIN` | string | degC | daily minimum air temperature | `air_temperature_min`, `daily_min` |
@@ -858,18 +876,18 @@ Error handling: an empty window comes back as HTTP 404 with "Your query produced
 
 | Pipeline object and field (`ingest/core.py`) | CEI entity · attribute | Note |
 |---|---|---|
-| `Source.source_id`, `Source.title` | `cei.source` | one row per pipeline |
-| `Station.source_id`, `station_id`, `name`, `latitude`, `longitude`, `horizontal_datum`, `extra` | `cei.station` | key `(source_id, station_id)` |
-| key of `units.CANONICAL_UNITS`, its unit | `cei.variable` · name, canonical unit | plausible bounds from `units.PLAUSIBLE_RANGES` |
-| `Observation.*` (18 fields: `source_id`, `dataset`, `station_id`, `timestamp_utc`, `time_basis`, `variable`, `aggregation`, `value`, `unit`, `original_value`, `original_unit`, `latitude`, `longitude`, `vertical_datum`, `depth_m`, `quality_flag`, `qualifier`, `raw_sha256`) | `cei.observation` | natural key `(source_id, dataset, station_id, variable, aggregation, timestamp_utc)` (`KEY_COLUMNS`) |
-| `RawPayload` and `Request` (`sha256`, `dataset`, `station_id`, redacted URL and parameters, `status`, `retrieved_at_utc`, `archive_path`, byte count), `ParseResult.note` | `cei.raw_file` | written by `Store.record_raw`; credentials already redacted |
-| run (`run_id`, `source_id`, `mode`, window start and end, start and finish time, `status`, request count, observation count, `error`, schema version) | `cei.ingest_run` | written by `Store.start_run`, `finish_run` |
+| `Source.source_id`, `Source.title` | `cei.source` · `source_id`, `title`, `data_origin` | one row per pipeline; plus `scene_records`, the lineage source of scene loads |
+| `Station.source_id`, `station_id`, `name`, `latitude`, `longitude`, `horizontal_datum`, `extra` | `cei.station` · the same seven columns (`extra` is jsonb), plus `metadata_status`, `data_origin`, `updated_at_utc` set by the store | key `(source_id, station_id)` |
+| key of `units.CANONICAL_UNITS`, its unit | `cei.variable` · `variable`, `canonical_unit`, `plausible_min`, `plausible_max` | bounds from `units.PLAUSIBLE_RANGES`; rows are inserted by `db/migrations/0002_seed_vocabulary.sql`, not at ingest time |
+| `Observation.*` (18 fields: `source_id`, `dataset`, `station_id`, `timestamp_utc`, `time_basis`, `variable`, `aggregation`, `value`, `unit`, `original_value`, `original_unit`, `latitude`, `longitude`, `vertical_datum`, `depth_m`, `quality_flag`, `qualifier`, `raw_sha256`) | `cei.observation` · 18 columns of the same names, plus `ingested_at_utc`, `run_id`, `data_origin` set by the store | natural key `(source_id, dataset, station_id, variable, aggregation, timestamp_utc)` (`KEY_COLUMNS`); `(variable, unit)` must be a row of `cei.variable` |
+| `RawPayload` and `Request` (`sha256`, `dataset`, `station_id`, redacted URL and parameters, `status`, `retrieved_at_utc`, `archive_path`, byte count), `ParseResult.note` | `cei.raw_file` · `sha256`, `source_id`, `dataset`, `station_id`, `request_url`, `request_params`, `http_status`, `retrieved_at_utc`, `archive_path`, `bytes`, `run_id`, `observations`, `note` (key: identity `raw_file_id`) | written by `PgStore.record_raw` (SQLite: `Store.record_raw`); credentials already redacted |
+| run (`run_id`, `source_id`, `mode`, window start and end, start and finish time, `status`, request count, observation count, `error`, schema version) | `cei.ingest_run` · `run_id`, `source_id`, `mode`, `window_start`, `window_end`, `started_at_utc`, `finished_at_utc`, `status`, `requests`, `observations`, `error`, `schema_version`, `data_origin` | written by `PgStore.start_run`, `finish_run` (SQLite: `Store`) |
 
-Timestamps are text `YYYY-MM-DDTHH:MM:SSZ` (`core.iso_utc`). For `time_basis` other than `instant_utc` the timestamp is a day label, so it must not be compared with a scene instant without that rule (`docs/DATA_DICTIONARY.md` §2.1).
+Timestamps are text `YYYY-MM-DDTHH:MM:SSZ` in the pipeline objects and in SQLite (`core.iso_utc`); every PostgreSQL time column is `timestamptz`, and a timestamp without a time zone is refused (`pg/store.py`, `aware_utc`). For `time_basis` other than `instant_utc` the timestamp is a day label, so it must not be compared with a scene instant without that rule (`docs/DATA_DICTIONARY.md` §2.1).
 
 ### 12.2 Variable names in the two station paths
 
-The scene-time path (`insitu.py`) and the bulk path (`ingest/`) name the same measurements differently. A loader that writes scene records into `cei.scene_condition` must translate.
+The scene-time path (`insitu.py`) and the bulk path (`ingest/`) name the same measurements differently. The scene loader (`pg/scenes.py`, `CONDITION_KEYS`) translates when it writes `cei.scene_condition`: the canonical name goes to `variable`, the canonical unit to `unit`, the converted number to `value`, and the record's own number and unit to `original_value` and `original_unit`.
 
 | Measurement | `insitu.py` row (in `station_context`) | `ingest/` canonical | Conversion when loading the scene-time value |
 |---|---|---|---|
@@ -878,15 +896,17 @@ The scene-time path (`insitu.py`) and the bulk path (`ingest/`) name the same me
 | CO-OPS wind time step | hourly (`interval=h`) | 6-minute (no `interval`) | different products; do not mix |
 | USGS `00060` | `instantaneous_discharge`, `units` as delivered (`ft^3/s`) | `discharge`, `m3/s` | × 0.028316846592 |
 | USGS `72137` | `tidally_filtered_discharge`, `ft^3/s` | `discharge_tidally_filtered`, `m3/s` | × 0.028316846592 |
-| USGS `63680` | `turbidity`, units as delivered | `turbidity`, `FNU` | identity for `_FNU` |
-| CO-OPS quality `q` | key `quality_level` | `quality_flag` | **the two paths use the word "quality" for different fields** |
-| CO-OPS flags `f` | key `quality` | `qualifier` | see above |
-| USGS `approval_status` | key `quality` | `quality_flag` | – |
+| USGS `63680` | `turbidity`, units as delivered | `turbidity`, `FNU` | identity for `_FNU`. Not part of `station_context`, so no `cei.scene_condition` row is written for it |
+| CO-OPS quality `q` | key `quality_level` | `quality_flag` (`cei.scene_condition.quality_flag`) | **the two paths use the word "quality" for different fields** |
+| CO-OPS flags `f` | key `quality` | `qualifier` (`cei.scene_condition.qualifier`) | see above |
+| USGS `approval_status` | key `quality` | `quality_flag` (`cei.scene_condition.quality_flag`); USGS key `qualifier` → `qualifier` | – |
 | USGS series id | key `timeseries_id` | not kept | – |
 | Timestamp text | `2025-08-22T19:24:00+00:00` | `2025-08-22T19:24:00Z` | same instant |
 | Missing value | null; also USGS values ≤ −999900 | null | – |
 
 Scene-match fields written per feed by `first_scene.match_station`: `matched`, `tolerance_minutes` (10 for water level, 60 for wind and discharge; `STATION_SOURCES`), `records_returned`, `non_null_records`, `nearest_offset_minutes`, `observation`. The Sentinel path adds `tide_context.<station>`: `lookback_hours` (3), `match_tolerance_minutes` (10), `at_overpass`, `before`, `change_m`, `direction` (`first_scene_sentinel.tide_change`). Values are the nearest non-null observation and are never interpolated.
+
+Where the per-feed fields go: `matched` → `cei.scene_condition.matched`; `tolerance_minutes` → `tolerance_minutes`; `nearest_offset_minutes` → `offset_minutes`; `records_returned`, `non_null_records` → the same names; `observation.timestamp_utc` → `matched_timestamp_utc`; `observation.datum` → `vertical_datum`; the feed key → `record_key`; an error class → `error`. The station comes from `r.station_context.stations` (`station_id`) with `source_id` = `noaa_coops` or `usgs_waterdata`. `tide_context` goes to `cei.scene_tide_change` (§5.8). Full column list: `DATA_MODEL.md` §3.11–§3.12.
 
 ### 12.3 Cloud cover across scene providers
 
@@ -951,7 +971,6 @@ Planet licence statements come from `docs/ACCESS_AND_ETHICS.md`, which lists its
 | 10 | NCEI: whether an unpublished rate limit applies |
 | 11 | CoastWatch ERDDAP: request limits; attributes of the preliminary dataset `ncdcOisst21NrtAgg_LonPM180` |
 | 12 | CMOP ERDDAP: request limits; the `license` attribute was not re-read |
-| 13 | Final PostgreSQL column names (`DATA_MODEL.md` not yet written) |
 
 ### 14.3 Differences between code and existing documents
 
@@ -964,11 +983,13 @@ Planet licence statements come from `docs/ACCESS_AND_ETHICS.md`, which lists its
 | 5 | `docs/SOURCE_INVENTORY.md` lists `noaa_coops` wind without saying the bulk path stores 6-minute wind while the scene-time path requests hourly wind. | `docs/SOURCE_INVENTORY.md` line 15; `insitu.py` |
 | 6 | The registry docstring says "sources that were verified reachable"; that statement is the earlier team's and was not re-checked here. | `ingest/sources/__init__.py` |
 
-### 14.4 Credential-handling observations from reading the code (not executed)
+### 14.4 Credential handling: state on this branch (code read 2026-12-22; no keyed request was made)
 
-| # | Observation | Files |
-|---|---|---|
-| 1 | `Fetcher.get` builds its error text from `request.url` without `redact_url`. A USGS next-page URL comes from the provider; if it echoed `api_key`, a failed page would put the key in the `[fail]` line printed by the CLI and in `ingest_runs.error`. The committed next link (captured without a key) does not contain `api_key`. Whether a keyed response echoes it is not tested. | `ingest/core.py::Fetcher.get`, `run_source`; `ingest/cli.py` |
-| 2 | In the scene-time path `insitu._request_json` calls `raise_for_status()`. With `USGS_API_KEY` set, the `requests` error message contains the full URL including `api_key`. `first_scene.py` catches and sanitizes it; the standalone command `python -m estuary_intelligence.insitu` does not. | `insitu.py::_request_json`, `main` |
+| # | Path | State | Files; tests |
+|---|---|---|---|
+| 1 | Bulk path, failed fetch | **Fixed on this branch.** `Fetcher.get` builds its HTTP-status message with `redact_url(request.url)` and passes the final message, including the text of a `requests` exception, through `redact_text`, which replaces the value of any `api_key`, `apikey`, `token` or `key` parameter with `REDACTED`. The "pagination exceeded" message in `run_source` uses `redact_url` too. The message is what reaches the `[fail]` line and the run's `error` column. | `ingest/core.py` (`redact_text`, `Fetcher.get`, `run_source`); `tests/ingest/test_fetcher_redaction.py` |
+| 2 | Bulk path into PostgreSQL | A second, wider pass: `PgStore.finish_run` and `PgStore.record_raw` apply `pg/store.py` `redact_text` (URL user-info, credential query parameters, any `…key=`, `…token=`, `…secret=`, `…password=` pair) to `cei.ingest_run.error` and `cei.raw_file.note`, and the `pg ingest` command applies it to its `[fail]` line. | `pg/store.py`, `pg/cli.py`; `tests/pg/test_store.py::test_api_key_never_reaches_ingest_run_error` |
+| 3 | Bulk path into SQLite, errors other than a failed fetch | **Fixed on this branch.** `Store.finish_run` passes the error text through `redact_text` before writing `ingest_runs.error`, and both `[fail]` lines of `ingest/cli.py` print the redacted text. This covers parser messages that embed a provider-supplied URL, such as the one in the USGS pagination check. | `ingest/core.py`, `ingest/cli.py`; `tests/ingest/test_fetcher_redaction.py::test_sqlite_store_run_error_is_redacted` |
+| 4 | Scene-time path | **Fixed on this branch.** `insitu._request_json` catches a `requests` exception and re-raises the same exception type with the message passed through `redact_text`, so the standalone command `python -m estuary_intelligence.insitu` no longer prints a keyed URL. `first_scene.py` still reports its own sanitized `FirstSceneError`. | `insitu.py`; `tests/ingest/test_fetcher_redaction.py::test_insitu_request_error_has_no_key` |
 
-Neither affects a run without `USGS_API_KEY`, which is the state of this machine.
+All four paths are covered by tests that use a labelled synthetic value. No keyed request was made: `USGS_API_KEY` is unset on this machine, and the key is optional.

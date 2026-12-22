@@ -89,7 +89,7 @@ Priority: **M** = must (in scope for the term project), **S** = should (build if
 | FR-21 | An HTTP API shall expose the query module as JSON through GET endpoints for: a filtered scene list, one scene by identifier with features and conditions, and a health check. | M |
 | FR-22 | The API shall be read-only: it shall offer no endpoint that writes, and shall answer POST, PUT, PATCH and DELETE with HTTP 405. | M |
 | FR-23 | The API shall answer an invalid parameter (bad date, unknown provider, minimum above maximum, non-numeric range) with HTTP 400 and a JSON error naming the parameter, and an unknown scene with HTTP 404. | M |
-| FR-24 | List responses shall be ordered deterministically (acquisition time, then scene ID), paginated by limit and offset with a documented maximum limit, and shall report the total number of matches. | M |
+| FR-24 | List responses shall be ordered deterministically (acquisition time, then scene ID, then provider), paginated by limit and offset with a documented maximum limit, and shall report the total number of matches. | M |
 | FR-25 | Every scene returned by the query module or API shall include its usability result, failed checks, manual review status, synthetic marker, attribution text and the scientific caveat. | M |
 | FR-26 | The API shall expose station and variable lists and observations for a station, variable and time window. | S |
 
@@ -97,7 +97,7 @@ Priority: **M** = must (in scope for the term project), **S** = should (build if
 
 | ID | Requirement | Pri |
 |---|---|---|
-| FR-27 | A data-validation command shall check the loaded database and report, per check, the number of offending rows: scenes without features, scenes without the expected condition rows, matched conditions with a NULL value or an offset beyond tolerance, unmatched conditions with a non-NULL value, values outside their CHECK ranges, and orphan rows. It shall exit non-zero if any check fails. | M |
+| FR-27 | A data-validation command shall check the loaded database and report, per check, the number of offending rows: scenes without features, scenes without the expected condition rows, matched conditions with a NULL value or an offset beyond tolerance, unmatched conditions with a non-NULL value, values outside their CHECK ranges, and orphan rows. It shall exit non-zero if any of these checks fails. Values outside a variable's plausible range shall be reported as warnings that do not fail the command: the store screens such values, it does not reject them. | M |
 | FR-28 | The validation command shall compare the database with its inputs: the number of scenes equals the number of record files loaded, and each stored feature and condition value equals the value in the source JSON. | M |
 | FR-29 | Units shall be stored with every observation and condition value, and the API shall return the unit next to every value. | M |
 

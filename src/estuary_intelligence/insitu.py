@@ -45,8 +45,13 @@ def _number(value: Any) -> float | None:
 
 def _request_json(url: str, params: dict, session: Any = None) -> dict:
     client = session if session is not None else requests
-    response = client.get(url, params=params, timeout=45)
-    response.raise_for_status()
+    try:
+        response = client.get(url, params=params, timeout=45)
+        response.raise_for_status()
+    except requests.RequestException as exc:
+        # requests puts the full URL, including any api_key parameter, in the message.
+        from .ingest.core import redact_text
+        raise type(exc)(redact_text(str(exc))) from None
     payload = response.json()
     if not isinstance(payload, dict):
         raise ValueError("Expected JSON object")

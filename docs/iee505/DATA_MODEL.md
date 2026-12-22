@@ -12,10 +12,11 @@ Schema `cei`, PostgreSQL 15+ (developed on 17.12), Supabase-compatible. Defined 
 | `db/migrations/0005_row_level_security.sql` | row-level security, read-only policies, guarded Supabase grants |
 | `db/seeds/synthetic_seed.sql` | optional fixture rows, all synthetic (section 9) |
 
-**What is and is not in the database.** The schema has been exercised with the synthetic seed and,
-in a transaction that was rolled back, with the 25 real Sentinel-2 records in
-`results/first_scenes/` and one PlanetScope dry-run record (section 10). No real data is loaded by
-anything in this deliverable. The PlanetScope path has only ever run on synthetic data. Scene
+**What is and is not in the database.** The migrations create an empty schema plus vocabulary rows;
+the seed adds only synthetic rows. Real rows enter only when someone runs `load-scenes` (the 25 real
+Sentinel-2 record files in `results/first_scenes/`), `copy-sqlite` or `ingest`
+(`src/estuary_intelligence/pg/cli.py`; see `docs/iee505/README.md`). Section 10 records the
+architect's own checks, which used a rolled-back transaction. The PlanetScope path has only ever run on synthetic data. Scene
 features are **unvalidated reflectance proxies**; no table, view or column here is a finding.
 
 ## 1. Entity-relationship diagram
@@ -592,6 +593,19 @@ with the condition's own variable, station and tolerance. Empty `live_*` columns
 holds no qualifying observation; a non-zero `live_minus_recorded` means the stored series and the
 record disagree (for example a provisional value that the provider later revised).
 
+**Wind is the exception: a non-zero difference there is not a revision.** The scene record takes
+wind from the *hourly* CO-OPS product (**insitu** `fetch_noaa` sends `interval=h` for `wind`), while
+the ingested store holds *6-minute* wind (`ingest/sources/noaa_coops.py` `plan` sends `interval`
+only for `predictions`, so `wind` comes at the provider's 6-minute step; `API_ACCESS.md` §12.2).
+The two are different products with different timestamps, so for
+`wind_speed`, `wind_direction` and `wind_gust` the view usually matches a different reading and
+`live_minus_recorded` is a difference between products. Observed on the local reference database
+on 2026-12-22 for scene `S2B_T10TDS_20261021T191431_L2A`: the record's wind reading is at 19:00:00Z
+(offset 21.69 min) and the store's nearest is at 19:24:00Z (offset 2.31 min), with non-zero
+differences for all three wind variables; water level and both discharge variables on the same
+scene match the same reading with a difference of 0. Compare wind in this view by timestamp, not
+by value.
+
 ### 4.5 Season functions
 
 `cei.local_date(timestamptz) → date`, `cei.season_of(timestamptz) → text`,
@@ -701,6 +715,16 @@ needed columns that apply to one variable only, so it is `scene_tide_change`, an
 `SYNTHETIC_` exactly when the scene is synthetic; a dry-run record must be synthetic; an
 observation's label must equal its run's (composite foreign key); a real scene must have the path
 and SHA-256 of its record file.
+
+The validation command applies the same rule (`src/estuary_intelligence/pg/validate.py`, check
+`synthetic_label_mismatch`), and it is deliberately one-directional outside `scene`:
+
+- **scenes:** prefix if and only if synthetic. A synthetic scene without the `SYNTHETIC_` prefix,
+  or a real scene with it, is an offending row.
+- **sources, stations, ingest runs, observations:** a `SYNTHETIC_` prefix (on `source_id`,
+  `station_id` or `run_id`) requires `data_origin = 'synthetic'`, but not the reverse. A row may be
+  labelled synthetic without a prefix. Example: the load run of a synthetic dry-run record has an
+  ordinary uuid `run_id` and source `scene_records`, and is labelled synthetic.
 
 ### 5.9 Timestamps
 

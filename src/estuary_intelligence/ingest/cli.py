@@ -24,7 +24,7 @@ import json
 from pathlib import Path
 import sys
 
-from .core import Fetcher, RawArchive, Store, run_source, update_window
+from .core import Fetcher, RawArchive, Store, redact_text, run_source, update_window
 from .sources import REGISTRY, get_source
 
 DEFAULT_DATA = Path("data")
@@ -107,7 +107,8 @@ def main(argv: list[str] | None = None) -> int:
             try:
                 report = run_source(source, start, end, store, fetcher, mode=args.command)
             except Exception as exc:
-                print(f"[fail] {sid} {start}..{end}: {type(exc).__name__}: {exc}", file=sys.stderr)
+                print(f"[fail] {sid} {start}..{end}: {type(exc).__name__}: {redact_text(str(exc))}",
+                      file=sys.stderr)
                 failures += 1
                 continue
             print(json.dumps(asdict(report)))
@@ -171,7 +172,7 @@ def _bathymetry(store: Store, args) -> int:
         try:
             report = refresh(fetcher)
         except Exception as exc:
-            print(f"[fail] {provider}: {type(exc).__name__}: {exc}", file=sys.stderr)
+            print(f"[fail] {provider}: {type(exc).__name__}: {redact_text(str(exc))}", file=sys.stderr)
             failures += 1
             continue
         print(json.dumps({k: v for k, v in asdict(report).items()}))

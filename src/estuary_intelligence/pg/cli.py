@@ -26,6 +26,7 @@ from datetime import date, datetime, timedelta, timezone
 import importlib
 import json
 from pathlib import Path
+import re
 import sqlite3
 import sys
 from urllib.parse import quote
@@ -203,6 +204,15 @@ class SourceCopyReport:
     rows_skipped_invalid: int = 0
     unknown_vocabulary: dict[str, int] = field(default_factory=dict)   # "variable [unit]" -> rows
     invalid: dict[str, int] = field(default_factory=dict)              # reason -> rows
+    # Raw-file lineage (cei.raw_file) for the copied observations.
+    raw_files_copied: int = 0
+    raw_files_already_present: int = 0          # identical row already in cei.raw_file (or repeated in SQLite)
+    raw_files_skipped_invalid: int = 0          # SQLite row a CHECK of cei.raw_file would refuse
+    raw_archive_paths_not_stored: int = 0       # absolute archive_path replaced by NULL
+    raw_sha256_distinct: int = 0                # distinct raw_sha256 among the copied observations
+    raw_sha256_unresolved: int = 0              # of those, with no raw_files row in SQLite for this source
+    rows_with_unresolved_raw_sha256: int = 0    # copied observations whose raw_sha256 has no raw_files row
+    rows_without_raw_sha256: int = 0            # copied observations with a NULL raw_sha256
     note: str | None = None
 
 
@@ -235,6 +245,98 @@ def _invalid_reason(row: dict) -> str | None:
     return None
 
 
+_SECRET_NAME = re.compile(r"(?i)(key|token|secret|password|passwd|signature)$")
+_HEX64 = re.compile(r"^[0-9a-f]{64}$")
+
+
+def _redacted_params(text: str | None):
+    """SQLite ``request_params_json`` as a dict with credential values replaced; None if absent."""
+    if not text:
+        return None
+    from ..ingest.core import redact_params
+    params = json.loads(text)
+    if not isinstance(params, dict):
+        raise ValueError("request_params_json is not an object")
+    params = redact_params(params) or {}
+    return {k: ("REDACTED" if _SECRET_NAME.search(str(k)) else v) for k, v in params.items()}
+
+
+def _relative_archive_path(text: str | None) -> tuple[str | None, bool]:
+    """``(path to store, dropped)``: a relative path is kept as written, anything absolute is not stored."""
+    if not text:
+        return None, False
+    absolute = (text.startswith(("/", "\\", "~")) or re.match(r"^[A-Za-z]:[\\/]", text) is not None
+                or "://" in text)
+    return (None, True) if absolute else (text, False)
+
+
+def _copy_raw_files(lite: sqlite3.Connection, store, source_id: str, run_id: str,
+                    sha_rows: dict[str, int], report: SourceCopyReport) -> None:
+    """Copy the SQLite ``raw_files`` rows the copied observations point at into ``cei.raw_file``.
+
+    ``sha_rows`` maps each ``raw_sha256`` of the copied observations to how many of them carry it.
+    ``cei.raw_file`` has no unique key, so a row is skipped when a row with the same
+    ``(sha256, source_id, dataset, request_url, retrieved_at_utc)`` is already there.
+    """
+    from psycopg.types.json import Jsonb
+
+    from ..ingest.core import redact_url
+    from .store import aware_utc, redact_text
+
+    report.raw_sha256_distinct = len(sha_rows)
+    if not sha_rows:
+        return
+    shas = sorted(sha_rows)
+    found: set[str] = set()
+    candidates: dict[tuple, tuple] = {}
+    for i in range(0, len(shas), 500):
+        part = shas[i:i + 500]
+        for r in lite.execute(
+                "SELECT sha256, source_id, dataset, station_id, request_url, request_params_json, http_status,"
+                " retrieved_at_utc, archive_path, bytes, observations, note FROM raw_files "
+                f"WHERE source_id = ? AND sha256 IN ({', '.join('?' * len(part))}) ORDER BY rowid",
+                [source_id, *part]):
+            found.add(r["sha256"])
+            try:
+                retrieved = aware_utc(r["retrieved_at_utc"], "retrieved_at_utc")
+                params = _redacted_params(r["request_params_json"])
+                url = redact_text(redact_url(r["request_url"]))
+                ok = (_HEX64.match(r["sha256"]) and r["dataset"] is not None and url
+                      and 100 <= int(r["http_status"]) <= 599 and int(r["bytes"]) >= 0
+                      and int(r["observations"]) >= 0)
+            except (TypeError, ValueError):
+                ok = False
+            if not ok:
+                report.raw_files_skipped_invalid += 1
+                continue
+            archive_path, dropped = _relative_archive_path(r["archive_path"])
+            key = (r["sha256"], source_id, r["dataset"], url, retrieved)
+            if key in candidates:               # the same fetch recorded twice in SQLite: one row is enough
+                report.raw_files_already_present += 1
+                continue
+            candidates[key] = (r["sha256"], source_id, r["dataset"], r["station_id"], url,
+                               Jsonb(params) if params is not None else None, int(r["http_status"]), retrieved,
+                               archive_path, int(r["bytes"]), run_id, int(r["observations"]),
+                               redact_text(r["note"]), dropped)
+    missing = [sha for sha in shas if sha not in found]
+    report.raw_sha256_unresolved = len(missing)
+    report.rows_with_unresolved_raw_sha256 = sum(sha_rows[sha] for sha in missing)
+
+    existing = set(store.db.execute(
+        "SELECT sha256, source_id, dataset, request_url, retrieved_at_utc FROM cei.raw_file "
+        "WHERE source_id = %s AND sha256 = ANY(%s)", (source_id, sorted(found))).fetchall())
+    new = [row for key, row in candidates.items() if key not in existing]
+    report.raw_files_already_present += len(candidates) - len(new)
+    report.raw_archive_paths_not_stored = sum(row[-1] for row in new)
+    with store.db.cursor() as cur:
+        cur.executemany(
+            "INSERT INTO cei.raw_file (sha256, source_id, dataset, station_id, request_url, request_params,"
+            " http_status, retrieved_at_utc, archive_path, bytes, run_id, observations, note) "
+            "VALUES (%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s)", [row[:-1] for row in new])
+    store.commit()
+    report.raw_files_copied = len(new)
+
+
 def copy_sqlite(sqlite_path: str | Path, store, *, sources: list[str] | None = None,
                 variables: list[str] | None = None, start: date | None = None, end: date | None = None,
                 batch_size: int = 5000, out=None) -> list[SourceCopyReport]:
@@ -249,8 +351,20 @@ def copy_sqlite(sqlite_path: str | Path, store, *, sources: list[str] | None = N
     would refuse, is counted and reported per reason; it never stops the copy and is never
     silently dropped. The SQLite file is opened read-only and is not changed.
 
-    The copied rows carry the run id of this copy and a new ``ingested_at_utc``: the SQLite
-    run ids and raw-file rows are not copied, so ``raw_sha256`` is kept as a value only.
+    Raw-file lineage is copied too: every SQLite ``raw_files`` row of the source whose
+    ``sha256`` is the ``raw_sha256`` of a copied observation is inserted into ``cei.raw_file``,
+    so the hash resolves there. ``cei.raw_file`` is append-only with no unique key; a row is
+    skipped when one with the same ``(sha256, source_id, dataset, request_url,
+    retrieved_at_utc)`` already exists, so a second run appends nothing. Credential parameters
+    in ``request_url`` and ``request_params`` are replaced before writing. ``archive_path`` is
+    kept only when it is a relative path; an absolute path is stored as NULL and counted in
+    ``raw_archive_paths_not_stored``. Observations whose hash has no ``raw_files`` row in SQLite
+    are counted in ``rows_with_unresolved_raw_sha256``.
+
+    Attribution: copied observations and raw-file rows carry the run id of THIS copy and
+    observations get a new ``ingested_at_utc``. SQLite ``ingest_runs`` rows are not copied and
+    the original SQLite run id is not preserved; ``raw_file.retrieved_at_utc`` and
+    ``raw_file.observations`` keep the values recorded when the response was first fetched.
     """
     from ..ingest.core import OBSERVATION_COLUMNS, Observation, Station
     from .store import aware_utc
@@ -314,6 +428,7 @@ def copy_sqlite(sqlite_path: str | Path, store, *, sources: list[str] | None = N
                 store.commit()
                 report.stations_copied = len(stations)
 
+                sha_rows: dict[str, int] = {}
                 cursor = lite.execute(
                     f"SELECT {', '.join(OBSERVATION_COLUMNS)} FROM observations WHERE {condition} "
                     "ORDER BY dataset, station_id, variable, aggregation, timestamp_utc", [source_id, *args])
@@ -342,6 +457,10 @@ def copy_sqlite(sqlite_path: str | Path, store, *, sources: list[str] | None = N
                             report.rows_skipped_invalid += 1
                             continue
                         batch.append(observation)
+                        if observation.raw_sha256 is None:
+                            report.rows_without_raw_sha256 += 1
+                        else:
+                            sha_rows[observation.raw_sha256] = sha_rows.get(observation.raw_sha256, 0) + 1
                     report.rows_written += store.upsert_observations(batch, run_id)
                     store.commit()
                     say(f"{source_id}: {report.rows_read}/{total} rows read, {report.rows_written} written")
@@ -349,6 +468,7 @@ def copy_sqlite(sqlite_path: str | Path, store, *, sources: list[str] | None = N
                                          (source_id,)).fetchone()[0]
                 store.db.rollback()
                 report.rows_new = after - before
+                _copy_raw_files(lite, store, source_id, run_id, sha_rows, report)
             except BaseException as exc:
                 store.db.rollback()
                 report.status = "failed"
@@ -395,7 +515,8 @@ def copy_sqlite_main(argv: list[str] | None = None) -> int:
         print(f"ERROR: {type(exc).__name__}: {exc}", file=sys.stderr)
         return 2
     print(json.dumps([asdict(r) for r in reports], indent=2))
-    skipped = sum(r.rows_skipped_unknown_vocabulary + r.rows_skipped_invalid + r.stations_skipped for r in reports)
+    skipped = sum(r.rows_skipped_unknown_vocabulary + r.rows_skipped_invalid + r.stations_skipped
+                  + r.raw_files_skipped_invalid for r in reports)
     if skipped:
         print(f"NOTE: {skipped} row(s) were not copied; see unknown_vocabulary / invalid in the report.",
               file=sys.stderr)

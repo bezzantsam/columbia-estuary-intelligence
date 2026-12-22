@@ -12,8 +12,15 @@ Branch: `feature/iee505-information-system` (worktree `Developer/workspaces/cei-
 ## Checkpoints
 - [x] Discovery (scout report received 2026-12-22)
 - [x] Worktree, venv, baseline: `.venv/bin/python -m pytest -q` -> 488 passed, 13 skipped
-- [ ] Wave 1: requirements, data model + migrations, API access
-- [ ] Wave 2: ingestion store + scene loader, query/API layer
-- [ ] Wave 3: tests, docs
+- [x] Wave 1: requirements, data model + migrations, API access (commit `9292c1b`)
+- [x] Wave 2: PostgreSQL store, scene loader, query module, read API, validation command (commit `84eca6f`)
+- [x] Wave 3: schema / end-to-end / hygiene tests, traceability, checklist, architecture, README, report draft
+- [x] Integration fixes by the lead: credential redaction in fetch, SQLite run errors and the scene-time station reader; validator synthetic-label rule aligned with the schema; raw-file lineage in `copy-sqlite`
 - [ ] Independent verification
 - [ ] HANDOFF with hashes
+
+## Not done (see HANDOFF.md when written)
+- No real PlanetScope scene processed; the Planet path has only run on synthetic data.
+- Live provider ingest has not been run into PostgreSQL (offline fixtures only).
+- No Supabase project connected. Nothing pushed.
+- Scene features are unvalidated reflectance proxies; no finding is claimed.
