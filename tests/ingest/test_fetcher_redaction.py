@@ -1,0 +1,40 @@
+"""A credential in a request URL must not reach the error text of a failed fetch."""
+from __future__ import annotations
+
+import pytest
+import requests
+
+from estuary_intelligence.ingest.core import Fetcher, Request, SourceUnavailable, redact_text
+
+FAKE = "SYNTHETIC-NOT-A-KEY-123"  # synthetic test value, not a credential
+
+
+class _Response:
+    status_code = 403
+    content = b"forbidden"
+    headers: dict = {}
+
+
+class _StatusSession:
+    def get(self, url, **kwargs):
+        return _Response()
+
+
+class _RaisingSession:
+    def get(self, url, **kwargs):
+        raise requests.ConnectionError(f"failed for url: {url}")
+
+
+@pytest.mark.parametrize("session", [_StatusSession(), _RaisingSession()])
+def test_failed_fetch_error_has_no_key(session):
+    fetcher = Fetcher(None, session=session, retries=0, sleep=lambda s: None)
+    request = Request(url=f"https://example.invalid/items?api_key={FAKE}&limit=1",
+                      params=None, dataset="continuous")
+    with pytest.raises(SourceUnavailable) as caught:
+        fetcher.get(request)
+    assert FAKE not in str(caught.value)
+    assert "api_key=REDACTED" in str(caught.value)
+
+
+def test_redact_text_leaves_other_parameters():
+    assert redact_text(f"x?limit=5&api_key={FAKE}") == "x?limit=5&api_key=REDACTED"

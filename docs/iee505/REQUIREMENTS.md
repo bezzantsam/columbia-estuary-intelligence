@@ -56,11 +56,11 @@ Priority: **M** = must (in scope for the term project), **S** = should (build if
 
 | ID | Requirement | Pri |
 |---|---|---|
-| FR-01 | The database shall have a schema named `cei` with separate tables for sources, stations, variables, ingest runs, raw files, observations, scenes, scene features and scene conditions. | M |
+| FR-01 | The database shall have a schema named `cei` with separate tables for sources, stations, variables, ingest runs, raw files, observations, scenes, scene features and scene conditions. Supporting tables (scene checks, scene tide changes, the season lookup and the migration record) are allowed; the full list is in `docs/iee505/DATA_MODEL.md`. | M |
 | FR-02 | The observations table shall enforce uniqueness on source, dataset, station, variable, aggregation and timestamp — the same key the SQLite store uses (`src/estuary_intelligence/ingest/core.py` `KEY_COLUMNS`). | M |
 | FR-03 | Each observation shall store its value in a canonical unit together with the unit, the provider's original value and unit, and the provider's quality flag; the value shall be nullable so a provider blank is stored as NULL. | M |
 | FR-04 | A scene shall be uniquely identified by provider and provider scene ID, and the provider shall be restricted to a controlled list that includes Sentinel-2 L2A and PlanetScope PSScene. | M |
-| FR-05 | Each scene shall store its acquisition time as a UTC timestamp, platform, catalog cloud cover, record mode (live or synthetic), the automated usability result with the names of failed checks, and the manual review status. | M |
+| FR-05 | Each scene shall store its acquisition time as a UTC timestamp, platform, catalog cloud cover as a 0–1 fraction with the provider's original value and unit kept beside it, record mode (live or synthetic), the automated usability result with the names of failed checks, and the manual review status. | M |
 | FR-06 | Each scene's features shall be stored in a table separate from scene metadata, linked by foreign key, and shall include the quality-mask pixel counts needed to interpret them. | M |
 | FR-07 | Each scene condition (water level, three-hour water-level change and direction per tide station, wind, tidally filtered discharge, instantaneous discharge) shall store the station, observation timestamp, value, unit, offset from the overpass in minutes, match tolerance and a matched/unmatched flag. | M |
 | FR-08 | Each scene shall have a season derived from its acquisition timestamp by a single rule that is written in the data dictionary. | M |
@@ -125,7 +125,7 @@ Priority: **M** = must (in scope for the term project), **S** = should (build if
 | NFR-09 | **Offline tests.** The test suite runs with one command, needs no network and no credential other than a local database URL, and skips database tests with a stated reason when no database is reachable. | Recorded test run |
 | NFR-10 | **No regression of the existing system.** The SQLite store and existing pipelines keep working; the pre-existing test suite still passes (baseline before this work: 488 passed, 13 skipped, `docs/iee505/STATUS.md`). SQLite is the documented fallback when PostgreSQL is unavailable. | Recorded test run |
 | NFR-11 | **Traceability.** Every FR and NFR maps to a design element and to a test or a documented manual check in the traceability matrix. | Matrix review |
-| NFR-12 | **Time and unit conventions.** All instants are stored as timezone-aware UTC; the API returns ISO-8601 UTC. Discharge stays in the provider's unit (ft³/s) and water level in metres above MLLW, as in the source records, unless the data dictionary states a conversion. | Schema test; API contract test |
+| NFR-12 | **Time and unit conventions.** All instants are stored as timezone-aware UTC; the API returns ISO-8601 UTC. Stored values use the canonical unit of the variable vocabulary (discharge in m³/s, water level in metres above MLLW, wind speed in m/s). Where a source record holds another unit (scene records hold discharge in ft³/s), the value is converted with the factor stated in `docs/iee505/DATA_MODEL.md` and the original value and unit are kept beside it. | Schema test; API contract test |
 
 ## 6. User stories
 
@@ -150,10 +150,10 @@ Each criterion is decided by an automated test unless marked *manual*.
 
 | ID | Criterion | Covers |
 |---|---|---|
-| AC-01 | Given an empty PostgreSQL database, when all migrations are applied in order, then schema `cei` contains the nine tables named in FR-01 and the migration record lists every migration once. | FR-01, FR-10 |
+| AC-01 | Given an empty PostgreSQL database, when all migrations are applied in order, then schema `cei` contains at least the nine tables named in FR-01 and the migration record lists every migration once. | FR-01, FR-10 |
 | AC-02 | Given a migrated database, when the migrations are applied a second time, then no error occurs and no migration is recorded twice. | FR-10, NFR-01 |
 | AC-03 | Given an observation already stored, when an observation with the same six-part key and a different value is written, then one row exists for that key and it holds the new value. | FR-02, FR-12 |
-| AC-04 | Given a migrated database, when a row is inserted with an unknown provider, a cloud cover outside 0–100, a tide direction outside the allowed set, or a feature row pointing at a scene that does not exist, then the database rejects it. | FR-04, FR-09 |
+| AC-04 | Given a migrated database, when a row is inserted with an unknown provider, a cloud cover fraction outside 0–1, a tide direction outside the allowed set, or a feature row pointing at a scene that does not exist, then the database rejects it. | FR-04, FR-09 |
 | AC-05 | Given a provider observation with a blank value, when it is ingested, then the row is stored with a NULL value and its original text preserved. | FR-03 |
 | AC-06 | Given the scene record fixtures, when the scene loader runs, then each record produces one scene, one feature row set and its condition rows, and the stored acquisition time, feature values and condition values equal those in the JSON. | FR-05, FR-06, FR-07, FR-13, FR-28 |
 | AC-07 | Given a loaded database, when the scene loader runs again on the same files, then the counts of scenes, feature rows and condition rows are unchanged. | FR-14, NFR-01 |
@@ -241,7 +241,7 @@ Each criterion is decided by an automated test unless marked *manual*.
 For the owner:
 
 1. Season rule (FR-08): meteorological seasons by UTC month, or a hydrological or fishery-based definition? Until decided, the data architect's documented rule stands.
-2. Should the API exclude synthetic rows unless asked, or return them with the marker? FR-17 and FR-25 hold either way.
+2. Should the API exclude synthetic rows unless asked, or return them with the marker? FR-17 and FR-25 hold either way. *Working decision (lead, 2026-12-22): excluded by default, returned with the marker when `include_synthetic=true`; the owner may reverse it.*
 3. Is a hosted Supabase project wanted for the submission? It is out of scope until approved (NFR-05 is checked locally only).
 4. The 25 scene records have no owner review (`results/first_scenes/README.md`). Should a review outcome be recordable in the database in this project, or only the status as loaded?
 5. `README.md` still describes five scenes and 472 tests; `results/first_scenes/README.md` and `docs/iee505/STATUS.md` give 25 records and 488 passed. Should the README be brought up to date on this branch?

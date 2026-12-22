@@ -181,6 +181,13 @@ def redact_url(url: str) -> str:
     return urlunsplit(parts._replace(query=query))
 
 
+def redact_text(text: str) -> str:
+    """Free text (an error message) with the value of any credential parameter replaced."""
+    import re
+    names = "|".join(re.escape(name) for name in sorted(SECRET_PARAMS))
+    return re.sub(rf"(?i)\b({names})=[^&\s'\")]+", r"\1=REDACTED", text)
+
+
 class Fetcher:
     """HTTP GET with timeouts, bounded retries and raw archiving.
 
@@ -252,12 +259,12 @@ class Fetcher:
                 if status == 200 or status in request.allow_status:
                     return self._payload(request, response, status)
                 last_error = SourceUnavailable(
-                    f"HTTP {status} from {request.url}: {response.content[:300]!r}")
+                    f"HTTP {status} from {redact_url(request.url)}: {response.content[:300]!r}")
                 if not self._is_transient(status, response):
                     break
             if attempt < self.retries:
                 self.sleep(self._retry_delay(attempt, response))
-        raise SourceUnavailable(str(last_error)) from last_error
+        raise SourceUnavailable(redact_text(str(last_error))) from last_error
 
     def _payload(self, request: Request, response: Any, status: int) -> RawPayload:
         content = bytes(response.content)
@@ -617,7 +624,7 @@ def run_source(source: Source, start: date, end: date, store: Store, fetcher: Fe
                 while current is not None:
                     pages += 1
                     if pages > max_pages:
-                        raise SourceUnavailable(f"pagination exceeded {max_pages} pages: {request.url}")
+                        raise SourceUnavailable(f"pagination exceeded {max_pages} pages: {redact_url(request.url)}")
                     payload = fetcher.get(current)
                     report.requests += 1
                     result = source.parse(payload)
