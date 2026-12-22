@@ -9,38 +9,19 @@ IDs are those of `docs/iee505/REQUIREMENTS.md`; the per-criterion verdicts are i
 
 | Item | Value (command output) |
 |---|---|
-| Date of the runs (UTC) | 2026-12-22T18:44Z |
+| Date of the runs (UTC) | 2026-12-22T19:16Z |
 | Machine | Darwin 25.2.0 arm64 |
 | Python | Python 3.14.7 (`.venv/bin/python --version`) |
 | Test and driver libraries | psycopg 3.3.10; pytest 9.2.0 |
 | PostgreSQL server | PostgreSQL 17.12 (Homebrew) on aarch64-apple-darwin25.6.0, compiled by Apple clang version 21.0.0 (clang-2100.4.1.1), 64-bit |
 | Server address | 127.0.0.1:55432, local cluster started by `scripts/pg_local.sh`, trust authentication, no password |
 | Branch | `feature/iee505-information-system` |
-| Git HEAD | `84eca6f34da1df394028aab7e9587edcf8c681ae` |
+| Git HEAD | `fd45bc1b29e09a686fc830c7d3d1e1dfbc815547` |
 
 The runs were made in the working tree, which held changes on top of that commit. `git status --short`:
 
 ```text
- M README.md
- M docs/NEXT_STEPS.md
- M docs/iee505/API_ACCESS.md
- M docs/iee505/DATA_MODEL.md
- M docs/iee505/REQUIREMENTS.md
- M src/estuary_intelligence/pg/cli.py
- M tests/pg/conftest.py
-?? docs/iee505/ARCHITECTURE.md
-?? docs/iee505/README.md
-?? docs/iee505/REPORT_DRAFT.md
-?? docs/iee505/TEST_RESULTS.md
-?? docs/iee505/TRACEABILITY.md
-?? docs/iee505/VALIDATION_CHECKLIST.md
-?? docs/iee505/architecture.mmd
-?? docs/iee505/architecture.png
-?? docs/iee505/architecture.svg
-?? tests/pg/test_copy_lineage.py
-?? tests/pg/test_repo_hygiene.py
-?? tests/pg/test_schema_constraints.py
-?? tests/pg/test_seed_and_end_to_end.py
+ M tests/pg/test_repo_hygiene.py
 ```
 
 Where the tests get a database: `CEI_TEST_DATABASE_URL` names an administrative connection
@@ -67,19 +48,19 @@ First run (exit status 0):
 
 ```text
 ........................................................................ [  7%]
-..................sss.................................s................. [ 14%]
-.s......s...........................s................................... [ 21%]
-..............................................................s......... [ 29%]
-..........sss........................................................... [ 36%]
+....................sss.................................s............... [ 14%]
+...s......s...........................s................................. [ 21%]
+................................................................s....... [ 29%]
+............sss......................................................... [ 36%]
 ........................................................................ [ 43%]
-................................................................s....... [ 51%]
+..................................................................s..... [ 51%]
 ........................................................................ [ 58%]
 ........................................................................ [ 65%]
 ........................................................................ [ 73%]
 ........................................................................ [ 80%]
 ........................................................................ [ 87%]
-......................s................................................. [ 95%]
-..............................................                           [100%]
+........................s............................................... [ 95%]
+................................................                         [100%]
 =========================== short test summary info ============================
 SKIPPED [1] tests/ingest/test_odfw_ocean_sport.py:22: could not import 'pypdf': No module named 'pypdf'
 SKIPPED [1] tests/ingest/test_odfw_buoy10.py:142: could not import 'pypdf': No module named 'pypdf'
@@ -93,33 +74,33 @@ SKIPPED [1] tests/ingest/test_wdfw_crc.py:282: could not import 'pypdf': No modu
 SKIPPED [3] tests/ingest/test_wdfw_crc.py:568: could not import 'pypdf': No module named 'pypdf'
 SKIPPED [1] tests/pg/test_repo_hygiene.py:185: none of PLANET_API_KEY, PL_API_KEY, USGS_API_KEY, CEI_DATABASE_URL, CEI_TEST_DATABASE_URL holds a secret in this environment (the local database uses trust authentication), so there is no value to search for; the pattern scan above still ran
 SKIPPED [1] tests/test_plume_view.py:86: could not import 'imageio_ffmpeg': No module named 'imageio_ffmpeg'
-969 passed, 14 skipped in 21.69s
+971 passed, 14 skipped in 25.51s
 ```
 
 Second run (exit status 0):
 
 ```text
 ........................................................................ [  7%]
-..................sss.................................s................. [ 14%]
-.s......s...........................s................................... [ 21%]
-..............................................................s......... [ 29%]
-..........sss........................................................... [ 36%]
+....................sss.................................s............... [ 14%]
+...s......s...........................s................................. [ 21%]
+................................................................s....... [ 29%]
+............sss......................................................... [ 36%]
 ........................................................................ [ 43%]
-................................................................s....... [ 51%]
+..................................................................s..... [ 51%]
 ........................................................................ [ 58%]
 ........................................................................ [ 65%]
 ........................................................................ [ 73%]
 ........................................................................ [ 80%]
 ........................................................................ [ 87%]
-......................s................................................. [ 95%]
-..............................................                           [100%]
-969 passed, 14 skipped in 21.52s
+........................s............................................... [ 95%]
+................................................                         [100%]
+971 passed, 14 skipped in 26.06s
 ```
 
 `.venv/bin/python -m pytest --collect-only -q | tail -1` prints:
 
 ```text
-982 tests collected in 0.46s
+984 tests collected in 0.53s
 ```
 
 The run reports one more result than the number of collected tests because
@@ -147,7 +128,7 @@ Exit status 0:
 ...............................................                          [100%]
 =========================== short test summary info ============================
 SKIPPED [1] tests/pg/test_repo_hygiene.py:185: none of PLANET_API_KEY, PL_API_KEY, USGS_API_KEY, CEI_DATABASE_URL, CEI_TEST_DATABASE_URL holds a secret in this environment (the local database uses trust authentication), so there is no value to search for; the pattern scan above still ran
-478 passed, 1 skipped in 17.59s
+478 passed, 1 skipped in 20.26s
 ```
 
 ## 4. No database reachable (NFR-09)
@@ -159,7 +140,7 @@ CEI_TEST_DATABASE_URL="postgresql://cei@127.0.0.1:1/postgres" .venv/bin/python -
 ```
 
 ```text
-60 passed, 419 skipped in 7.91s
+60 passed, 419 skipped in 9.16s
 ```
 
 Lines of that run beginning `FAILED` or `ERROR` (`… | grep -cE '^(FAILED|ERROR)'`):
@@ -205,7 +186,7 @@ counted per file with `awk` over the `PASSED` / `SKIPPED` / `FAILED` / `ERROR` r
 
 | File | Tests | Passed | Skipped | Failed or error |
 |---|---|---|---|---|
-| `tests/ingest/test_fetcher_redaction.py` | 3 | 3 | 0 | 0 |
+| `tests/ingest/test_fetcher_redaction.py` | 5 | 5 | 0 | 0 |
 | `tests/pg/test_api_contract.py` | 110 | 110 | 0 | 0 |
 | `tests/pg/test_copy_lineage.py` | 6 | 6 | 0 | 0 |
 | `tests/pg/test_query.py` | 58 | 58 | 0 | 0 |
@@ -215,7 +196,7 @@ counted per file with `awk` over the `PASSED` / `SKIPPED` / `FAILED` / `ERROR` r
 | `tests/pg/test_seed_and_end_to_end.py` | 28 | 28 | 0 | 0 |
 | `tests/pg/test_store.py` | 34 | 34 | 0 | 0 |
 | `tests/pg/test_validate.py` | 37 | 37 | 0 | 0 |
-| **Total** | 482 | 481 | 1 | 0 |
+| **Total** | 484 | 483 | 1 | 0 |
 
 Written for the test deliverable: `tests/pg/test_schema_constraints.py`,
 `tests/pg/test_seed_and_end_to_end.py`, `tests/pg/test_repo_hygiene.py`, and new fixtures in

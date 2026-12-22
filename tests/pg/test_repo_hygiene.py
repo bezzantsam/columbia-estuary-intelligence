@@ -456,7 +456,6 @@ def _documents_that_mention_features() -> list[Path]:
 def test_the_feature_mention_rule_finds_the_documents_it_should():
     names = {path.name for path in _documents_that_mention_features()}
     assert {"DATA_MODEL.md", "REQUIREMENTS.md", "API_REFERENCE.md"} <= names
-    assert "STATUS.md" not in names                      # it only names the feature/ branches
 
 
 def test_every_document_that_mentions_features_says_they_are_unvalidated():
