@@ -203,6 +203,17 @@ def test_screened_view_flags_but_never_changes_values(store):
                      (-5521.8, "pass")]   # tidal reversal at Port Westward is real
 
 
+def test_site_range_flags_ocean_buoy_salinity_that_the_general_range_allows(store):
+    rows = [Observation("cmop_saturn", ds, "saturn02", f"2026-01-0{i}T00:00:00Z", "instant_utc", "salinity",
+                        "instantaneous", val, "PSU", None, None)
+            for i, (ds, val) in enumerate([("saturn02_3500_P_CT", 0.0), ("saturn02_3500_P_CT", 33.6),
+                                           ("saturn02_100_P_CT", 0.0), ("saturn02_100_P_CT", 14.8),
+                                           ("saturn04_30_B_CT", 0.0)], start=1)]   # the last is in the river
+    store.upsert_observations(rows, "run")
+    flags = [f for (f,) in store.db.execute("SELECT screen_flag FROM observations_screened ORDER BY timestamp_utc")]
+    assert flags == ["out_of_plausible_range", "pass", "out_of_plausible_range", "pass", "pass"]
+
+
 def test_every_canonical_variable_has_a_plausible_range_or_is_a_count():
     from estuary_intelligence.ingest.units import CANONICAL_UNITS, PLAUSIBLE_RANGES
     missing = [v for v, u in CANONICAL_UNITS.items() if v not in PLAUSIBLE_RANGES and u != "count"]
