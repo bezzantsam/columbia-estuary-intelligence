@@ -1,6 +1,12 @@
 """Plume viewer: true-colour and water-colour images of the Columbia River mouth.
 
     python -m estuary_intelligence.plume_view            # outputs/plume/index.html
+    python -m estuary_intelligence.plume_view --video outputs/plume/plume.mp4
+
+The video shows the same passes in date order, true colour beside water colour,
+each held still for a moment. The passes are days to months apart, so it is a
+sequence of separate pictures: nothing is blended or drawn in between them.
+Writing it needs the ``video`` extra (``pip install -e '.[video]'``).
 
 For each scene already recorded under ``results/first_scenes`` this reads the
 same Sentinel-2 L2A acquisition from the public Earth Search catalog, over a
@@ -141,6 +147,66 @@ def jpeg_data_uri(img: np.ndarray, quality: int = 84) -> str:
     return "data:image/jpeg;base64," + base64.b64encode(buf.getvalue()).decode("ascii")
 
 
+VIDEO_PANEL = (960, 648)                       # each picture in the video frame, px
+VIDEO_CAPTION_H = 112
+VIDEO_HOLD_S = 1.5                             # seconds each pass stays on screen
+VIDEO_FPS = 10
+
+
+def caption_text(acquired_utc: str, context: dict) -> tuple[str, str]:
+    """Date line and conditions line for a video frame; a missing reading is said, not filled."""
+    from datetime import datetime
+    when = datetime.fromisoformat(acquired_utc).strftime("%-d %B %Y")
+    flow = context.get("flow_ft3s")
+    tide = context.get("tide_direction")
+    parts = [f"River flow {flow:,.0f} cubic feet per second" if flow is not None else "River flow: no reading",
+             f"{tide.capitalize()} tide at Astoria" if tide else "Tide: no reading"]
+    return when, "  ·  ".join(parts)
+
+
+def video_frame(base: np.ndarray, proxy: np.ndarray, acquired_utc: str, context: dict):
+    """One still: true colour left, water colour right, caption strip underneath."""
+    from PIL import Image, ImageDraw, ImageFont
+    w, h = VIDEO_PANEL
+    frame = Image.new("RGB", (w * 2, h + VIDEO_CAPTION_H), (12, 14, 18))
+    for k, img in enumerate((base, proxy)):
+        frame.paste(Image.fromarray(img).resize((w, h), Image.LANCZOS), (k * w, 0))
+    draw = ImageDraw.Draw(frame)
+    big, mid, small = (ImageFont.load_default(size=n) for n in (40, 24, 18))
+    for k, label in enumerate(("True colour", "Water colour (red reflectance)")):
+        box = draw.textbbox((0, 0), label, font=small)
+        draw.rectangle((k * w + 12, 12, k * w + 28 + box[2], 44), fill=(12, 14, 18))
+        draw.text((k * w + 20, 17), label, font=small, fill=(232, 236, 240))
+    when, conditions = caption_text(acquired_utc, context)
+    draw.text((24, h + 10), when, font=big, fill=(240, 243, 246))
+    draw.text((24, h + 66), conditions, font=mid, fill=(170, 180, 190))
+    note = "Uncalibrated optical proxy, not measured turbidity. Separate passes, nothing drawn in between."
+    credit = "Contains modified Copernicus Sentinel data. Flow: USGS Port Westward. Tide: NOAA."
+    for row, text in enumerate((note, credit)):
+        box = draw.textbbox((0, 0), text, font=small)
+        draw.text((w * 2 - 24 - box[2], h + 22 + row * 34), text, font=small, fill=(140, 150, 160))
+    return frame
+
+
+def write_video(frames: list, output: Path) -> None:
+    """Encode the stills as H.264 MP4, each held VIDEO_HOLD_S seconds, hard cuts between."""
+    try:
+        import imageio_ffmpeg
+    except ImportError as exc:   # the page itself does not need it
+        raise RuntimeError("writing the video needs imageio-ffmpeg: pip install -e '.[video]'") from exc
+    output.parent.mkdir(parents=True, exist_ok=True)
+    writer = imageio_ffmpeg.write_frames(str(output), frames[0].size, fps=VIDEO_FPS, codec="libx264",
+                                         pix_fmt_out="yuv420p", quality=8, macro_block_size=8)
+    writer.send(None)
+    try:
+        for frame in frames:
+            data = frame.tobytes()
+            for _ in range(round(VIDEO_HOLD_S * VIDEO_FPS)):
+                writer.send(data)
+    finally:
+        writer.close()
+
+
 def place_fractions(grid: dict) -> list[dict]:
     from rasterio.warp import transform
     left, bottom, right, top = grid["bounds"]
@@ -190,9 +256,9 @@ def same_pass(items: list[dict], scene_id: str) -> list[dict]:
     return sorted(keep, key=lambda i: i["id"] != scene_id)
 
 
-def build(results_dir: Path, output: Path, *, session=None, log=print) -> dict[str, Any]:
+def build(results_dir: Path, output: Path, *, video: Path | None = None, session=None, log=print) -> dict[str, Any]:
     grid = target_grid()
-    scenes = []
+    scenes, frames = [], []
     for scene in recorded_scenes(results_dir):
         day = date.fromisoformat(scene["acquired_utc"][:10])
         items = same_pass(search_scenes(box_polygon(), day, day, 100, session=session), scene["scene_id"])
@@ -203,6 +269,8 @@ def build(results_dir: Path, output: Path, *, session=None, log=print) -> dict[s
         bands = mosaic(items, grid)
         base = true_colour(bands)
         proxy, stats = water_colour(bands, base)
+        if video is not None:
+            frames.append(video_frame(base, proxy, scene["acquired_utc"], scene_context(scene["record"])))
         scenes.append({
             "scene_id": scene["scene_id"], "acquired_utc": scene["acquired_utc"],
             "tiles": [i["id"] for i in items],
@@ -225,6 +293,8 @@ def build(results_dir: Path, output: Path, *, session=None, log=print) -> dict[s
     output.parent.mkdir(parents=True, exist_ok=True)
     output.write_text(template.replace(DATA_MARKER, json.dumps(payload, separators=(",", ":")).replace("</", "<\\/")),
                       encoding="utf-8")
+    if video is not None:
+        write_video(frames, video)
     return payload
 
 
@@ -232,8 +302,11 @@ def main(argv: list[str] | None = None) -> int:
     p = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     p.add_argument("--results-dir", type=Path, default=Path("results/first_scenes"))
     p.add_argument("--output", type=Path, default=Path("outputs/plume/index.html"))
+    p.add_argument("--video", type=Path, default=None, help="also write the passes as an MP4, e.g. outputs/plume/plume.mp4")
     args = p.parse_args(argv)
-    payload = build(args.results_dir, args.output)
+    payload = build(args.results_dir, args.output, video=args.video)
+    if args.video:
+        print(f"wrote {args.video}")
     print(f"wrote {args.output} ({len(payload['scenes'])} scenes, {payload['width']}x{payload['height']} px)")
     return 0
 

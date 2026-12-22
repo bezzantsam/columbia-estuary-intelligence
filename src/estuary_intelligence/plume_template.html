@@ -50,6 +50,9 @@
                    justify-content: space-between; align-items: baseline; gap: 10px; }
   .scenes button:hover { border-color: rgba(255,255,255,0.28); }
   .scenes button[aria-pressed="true"] { border-color: var(--accent); background: #16222a; }
+  .scenes { position: relative; max-height: 300px; overflow-y: auto; padding-right: 2px; }
+  .play { width: 100%; margin-bottom: 8px; border: 1px solid var(--accent); background: #16222a; color: var(--ink);
+          border-radius: 8px; padding: 9px 12px; font: inherit; font-weight: 600; cursor: pointer; }
   .scenes small { color: var(--ink-2); font-variant-numeric: tabular-nums; }
   .card { background: var(--panel); border: 1px solid var(--line); border-radius: 10px; padding: 12px 14px; }
   .card h2 { font-size: 12px; text-transform: uppercase; letter-spacing: 0.07em; color: var(--ink-2); font-weight: 600; margin: 0 0 8px; }
@@ -89,6 +92,7 @@
       <div class="legend" id="legend"></div>
     </div>
     <aside>
+      <button type="button" id="play" class="play" aria-pressed="false">▶ Play passes in order</button>
       <div class="scenes" id="scenes" role="group" aria-label="Satellite pass"></div>
       <div class="card">
         <h2>At the moment of the image</h2>
@@ -138,7 +142,7 @@ const sceneBtns = DATA.scenes.map((s, i) => {
   const c = s.context;
   b.append($('small', {}, [c.tide_direction ? `${c.tide_direction} tide` : null,
     c.flow_m3s !== null ? `${num(c.flow_m3s)} m³/s` : null].filter(Boolean).join(' · ')));
-  b.addEventListener('click', () => { STATE.scene = i; render(); });
+  b.addEventListener('click', () => { stopPlay(); STATE.scene = i; render(); });
   el('scenes').append(b);
   return b;
 });
@@ -155,6 +159,9 @@ const compass = d => ['N','NNE','NE','ENE','E','ESE','SE','SSE','S','SSW','SW','
 function render() {
   const s = DATA.scenes[STATE.scene], c = s.context;
   sceneBtns.forEach((b, i) => b.setAttribute('aria-pressed', String(i === STATE.scene)));
+  const list = el('scenes'), cur = sceneBtns[STATE.scene];
+  if (cur.offsetTop < list.scrollTop || cur.offsetTop + cur.offsetHeight > list.scrollTop + list.clientHeight)
+    list.scrollTop = cur.offsetTop - list.clientHeight / 2;
   document.querySelectorAll('#mode button').forEach(b => b.setAttribute('aria-pressed', String(b.dataset.mode === STATE.mode)));
   const when = fmt(s.acquired_utc, { month: 'long', day: 'numeric', year: 'numeric' });
   el('imgBase').src = s.water_colour; el('imgBase').alt = `Water-colour layer, ${when}`;
@@ -218,6 +225,17 @@ document.addEventListener('keydown', ev => {
   if (ev.key === 'ArrowDown' || ev.key === 'ArrowRight') { STATE.scene = Math.min(DATA.scenes.length - 1, STATE.scene + 1); render(); }
   if (ev.key === 'ArrowUp' || ev.key === 'ArrowLeft') { STATE.scene = Math.max(0, STATE.scene - 1); render(); }
 });
+/* play the passes in date order; they are separate pictures, so each one is held and then cut to the next */
+let timer = null;
+function stopPlay() { if (timer) clearInterval(timer); timer = null;
+  el('play').textContent = '▶ Play passes in order'; el('play').setAttribute('aria-pressed', 'false'); }
+function startPlay() {
+  if (STATE.scene >= DATA.scenes.length - 1) STATE.scene = 0; else STATE.scene += 1;
+  render();
+  timer = setInterval(() => { STATE.scene = (STATE.scene + 1) % DATA.scenes.length; render(); }, 1500);
+  el('play').textContent = '❚❚ Pause'; el('play').setAttribute('aria-pressed', 'true');
+}
+el('play').addEventListener('click', () => timer ? stopPlay() : startPlay());
 const q = new URLSearchParams(location.search);
 if (q.has('scene')) STATE.scene = Math.max(0, Math.min(DATA.scenes.length - 1, +q.get('scene')));
 if (q.has('mode')) STATE.mode = q.get('mode');

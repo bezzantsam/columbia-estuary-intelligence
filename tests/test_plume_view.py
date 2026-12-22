@@ -61,3 +61,31 @@ def test_recorded_scenes_reads_the_committed_records_in_time_order():
     assert len(scenes) >= 5
     stamps = [s["acquired_utc"] for s in scenes]
     assert stamps == sorted(stamps) and all("T10TDS" in s["scene_id"] for s in scenes)
+
+
+def test_video_caption_states_missing_readings_instead_of_filling_them():
+    when, conditions = pv.caption_text("2025-04-14T19:22:02.954000+00:00", {"flow_ft3s": 310000.0, "tide_direction": "rising"})
+    assert when == "14 April 2025"
+    assert conditions == "River flow 310,000 cubic feet per second  ·  Rising tide at Astoria"
+    _, blank = pv.caption_text("2025-04-14T19:22:02+00:00", {"flow_ft3s": None, "tide_direction": None})
+    assert blank == "River flow: no reading  ·  Tide: no reading"
+
+
+def test_video_frame_has_both_pictures_and_an_even_size_for_the_encoder():
+    bands = _bands()
+    base = pv.true_colour(bands)
+    proxy, _ = pv.water_colour(bands, base)
+    frame = pv.video_frame(base, proxy, "2025-04-14T19:22:02+00:00", {"flow_ft3s": 1.0, "tide_direction": "falling"})
+    w, h = pv.VIDEO_PANEL
+    assert frame.size == (2 * w, h + pv.VIDEO_CAPTION_H) and frame.size[0] % 8 == 0 and frame.size[1] % 8 == 0
+    assert frame.getpixel((w + w // 4, h // 8)) == pv.PROXY_RAMP[1][1] or frame.getpixel((w + 10, h - 10)) != (12, 14, 18)
+
+
+def test_video_holds_each_pass_and_writes_a_playable_file(tmp_path):
+    import pytest
+    pytest.importorskip("imageio_ffmpeg")
+    from PIL import Image
+    frames = [Image.new("RGB", (64, 48), c) for c in ((200, 0, 0), (0, 0, 200))]
+    out = tmp_path / "v" / "plume.mp4"
+    pv.write_video(frames, out)
+    assert out.stat().st_size > 500 and out.read_bytes()[4:8] == b"ftyp"

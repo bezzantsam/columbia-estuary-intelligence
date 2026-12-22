@@ -1,0 +1,293 @@
+{
+  "schema_version": "1.1",
+  "created_at_utc": "2026-12-22T03:56:50.669658+00:00",
+  "mode": "live",
+  "provider": "sentinel-2-l2a",
+  "data_origin": "Sentinel-2 L2A scene from the public Earth Search STAC catalog (AOI window of public cloud-optimized GeoTIFFs); NOAA CO-OPS and USGS station observations.",
+  "request": {
+    "start": "2026-01-19",
+    "end_exclusive": "2026-01-20",
+    "max_cloud": 0.25,
+    "candidate_limit": 10,
+    "requested_scene_id": null,
+    "aoi": {
+      "type": "Polygon",
+      "coordinates": [
+        [
+          [
+            -124.17,
+            46.175
+          ],
+          [
+            -123.91,
+            46.175
+          ],
+          [
+            -123.91,
+            46.345
+          ],
+          [
+            -124.17,
+            46.345
+          ],
+          [
+            -124.17,
+            46.175
+          ]
+        ]
+      ]
+    }
+  },
+  "catalog": {
+    "endpoint": "https://earth-search.aws.element84.com/v1/search",
+    "collection": "sentinel-2-c1-l2a",
+    "returned_count": 2
+  },
+  "selection": {
+    "rule": "latest scene whose footprint covers the AOI centre, then lowest catalog cloud cover",
+    "considered": [
+      {
+        "id": "S2C_T10TCS_20260119T192057_L2A",
+        "acquired": "2026-01-19T19:21:46.146000Z",
+        "cloud_cover_percent": 2.7e-05
+      },
+      {
+        "id": "S2C_T10TDS_20260119T192057_L2A",
+        "acquired": "2026-01-19T19:21:42.256000Z",
+        "cloud_cover_percent": 1.901095
+      }
+    ],
+    "scene": {
+      "id": "S2C_T10TDS_20260119T192057_L2A",
+      "acquired": "2026-01-19T19:21:42.256000+00:00",
+      "platform": "sentinel-2c",
+      "tile": "MGRS-10TDS",
+      "cloud_cover_percent": 1.901095,
+      "processing_baseline": "05.11",
+      "sun_elevation_degrees": 21.8081097015055
+    }
+  },
+  "station_context": {
+    "noaa_water_level": {
+      "matched": true,
+      "tolerance_minutes": 10,
+      "records_returned": 240,
+      "non_null_records": 240,
+      "nearest_offset_minutes": 2.3,
+      "observation": {
+        "timestamp_utc": "2026-01-19T19:24:00+00:00",
+        "source": "NOAA CO-OPS",
+        "station": "9439040",
+        "quality": "0,0,0,0",
+        "variable": "water_level_mllw",
+        "value": 2.32,
+        "units": "m",
+        "datum": "MLLW",
+        "quality_level": "v",
+        "wind_direction_degrees": null,
+        "wind_gust": null
+      }
+    },
+    "noaa_wind": {
+      "matched": true,
+      "tolerance_minutes": 60,
+      "records_returned": 24,
+      "non_null_records": 24,
+      "nearest_offset_minutes": 21.7,
+      "observation": {
+        "timestamp_utc": "2026-01-19T19:00:00+00:00",
+        "source": "NOAA CO-OPS",
+        "station": "9439040",
+        "quality": "0,0",
+        "variable": "wind_speed",
+        "value": 5.1,
+        "units": "m/s",
+        "wind_direction_degrees": 65.0,
+        "wind_gust": 7.2
+      }
+    },
+    "usgs_tidally_filtered_discharge": {
+      "matched": true,
+      "tolerance_minutes": 60,
+      "records_returned": 24,
+      "non_null_records": 24,
+      "nearest_offset_minutes": 21.7,
+      "observation": {
+        "timestamp_utc": "2026-01-19T19:00:00+00:00",
+        "source": "USGS",
+        "station": "USGS-14246900",
+        "variable": "tidally_filtered_discharge",
+        "value": 242000.0,
+        "units": "ft^3/s",
+        "quality": "Provisional",
+        "qualifier": null,
+        "timeseries_id": "af26c2e227a34fc898a501b17b409989"
+      }
+    },
+    "usgs_instantaneous_discharge": {
+      "matched": true,
+      "tolerance_minutes": 60,
+      "records_returned": 288,
+      "non_null_records": 288,
+      "nearest_offset_minutes": 1.7,
+      "observation": {
+        "timestamp_utc": "2026-01-19T19:20:00+00:00",
+        "source": "USGS",
+        "station": "USGS-14246900",
+        "variable": "instantaneous_discharge",
+        "value": 232000.0,
+        "units": "ft^3/s",
+        "quality": "Provisional",
+        "qualifier": null,
+        "timeseries_id": "94e23e3ff66c4a03bac2bd11acb8e7a8"
+      }
+    },
+    "stations": {
+      "noaa": "9439040",
+      "usgs": "USGS-14246900"
+    }
+  },
+  "tide_context": {
+    "astoria_9439040": {
+      "lookback_hours": 3,
+      "match_tolerance_minutes": 10,
+      "at_overpass": {
+        "timestamp_utc": "2026-01-19T19:24:00+00:00",
+        "source": "NOAA CO-OPS",
+        "station": "9439040",
+        "quality": "0,0,0,0",
+        "variable": "water_level_mllw",
+        "value": 2.32,
+        "units": "m",
+        "datum": "MLLW",
+        "quality_level": "v",
+        "wind_direction_degrees": null,
+        "wind_gust": null
+      },
+      "before": {
+        "timestamp_utc": "2026-01-19T16:24:00+00:00",
+        "source": "NOAA CO-OPS",
+        "station": "9439040",
+        "quality": "0,0,0,0",
+        "variable": "water_level_mllw",
+        "value": 1.0,
+        "units": "m",
+        "datum": "MLLW",
+        "quality_level": "v",
+        "wind_direction_degrees": null,
+        "wind_gust": null
+      },
+      "change_m": 1.32,
+      "direction": "rising"
+    },
+    "cape_disappointment_9440581": {
+      "lookback_hours": 3,
+      "match_tolerance_minutes": 10,
+      "at_overpass": {
+        "timestamp_utc": "2026-01-19T19:24:00+00:00",
+        "source": "NOAA CO-OPS",
+        "station": "9440581",
+        "quality": "0,0,0,0",
+        "variable": "water_level_mllw",
+        "value": 2.422,
+        "units": "m",
+        "datum": "MLLW",
+        "quality_level": "v",
+        "wind_direction_degrees": null,
+        "wind_gust": null
+      },
+      "before": {
+        "timestamp_utc": "2026-01-19T16:24:00+00:00",
+        "source": "NOAA CO-OPS",
+        "station": "9440581",
+        "quality": "0,0,0,0",
+        "variable": "water_level_mllw",
+        "value": 1.327,
+        "units": "m",
+        "datum": "MLLW",
+        "quality_level": "v",
+        "wind_direction_degrees": null,
+        "wind_gust": null
+      },
+      "change_m": 1.095,
+      "direction": "rising"
+    }
+  },
+  "quality_mask": {
+    "aoi_pixels_full": 3785537,
+    "source": "Sentinel-2 L2A Scene Classification Layer (20 m, nearest neighbour on the 10 m grid)",
+    "kept_classes": [
+      "vegetation",
+      "not_vegetated",
+      "water"
+    ],
+    "pixels_in_aoi": 3785537,
+    "scl_class_pixel_counts_in_aoi": {
+      "no_data": 0,
+      "saturated_or_defective": 0,
+      "dark_area": 42971,
+      "cloud_shadow": 0,
+      "vegetation": 777585,
+      "not_vegetated": 168306,
+      "water": 2787997,
+      "unclassified": 586,
+      "cloud_medium_probability": 252,
+      "cloud_high_probability": 4,
+      "thin_cirrus": 8,
+      "snow_or_ice": 7828,
+      "unknown_class": 0
+    },
+    "clear_valid_pixels": 2136240,
+    "excluded_pixels": 1649297,
+    "excluded_by_scene_classification": 51649,
+    "excluded_by_band_presence_or_reflectance_range": 1597648,
+    "clear_ndwi_water_pixels": 1224188,
+    "pixel_size_m": 10
+  },
+  "features": {
+    "scene_id": "S2C_T10TDS_20260119T192057_L2A",
+    "acquired_utc": "2026-01-19T19:21:42.256000Z",
+    "collection": "sentinel-2-c1-l2a",
+    "tile": "MGRS-10TDS",
+    "catalog_cloud_cover_percent": 1.901095,
+    "pixel_count_in_aoi": 3785537,
+    "aoi_pixels_full": 3785537,
+    "tile_coverage_of_aoi": 1.0,
+    "clear_valid_pixel_fraction": 0.5643162383566718,
+    "scl_water_pixel_count": 1239771,
+    "ndwi_water_pixel_count": 1224188,
+    "scl_water_pixels_ndwi_would_exclude": 17476,
+    "median_ndwi_ndwi_water": 0.9370079636573792,
+    "median_red_reflectance_ndwi_water": 0.012199997901916504,
+    "median_green_reflectance_ndwi_water": 0.03279999643564224,
+    "median_red_green_ratio_ndwi_water": 0.3515980839729309,
+    "reflectance_scale_offset_source": "STAC raster:bands scale/offset, band-specific",
+    "quality_mask": "SCL classes 4/5/6; class 2, clouds, shadow, cirrus, snow, defective excluded",
+    "interpretation": "exploratory optical proxies only; not calibrated turbidity, plume extent, or fishing prediction"
+  },
+  "usability": {
+    "clear_water_fraction": 0.32338555930109786,
+    "min_clear_water_fraction": 0.05,
+    "min_water_pixels": 50000,
+    "checks": {
+      "clear_water_fraction_at_least_minimum": true,
+      "water_pixels_at_least_minimum": true,
+      "red_and_green_medians_present": true,
+      "water_level_matched": true,
+      "wind_matched": true,
+      "discharge_matched": true,
+      "tile_covers_aoi": true
+    },
+    "failed_checks": [],
+    "usable_by_automated_criteria": true,
+    "manual_review": "pending: inspect the preview for cloud, haze, glint and footprint before using this scene",
+    "tile_coverage_of_aoi": 1.0
+  },
+  "outputs": [
+    "scene_features.csv",
+    "scene_preview.png",
+    "quality_mask.png"
+  ],
+  "attribution": "Contains modified Copernicus Sentinel data 2026. Station data: NOAA CO-OPS and USGS.",
+  "scientific_caveat": "Unvalidated reflectance proxies over AOI pixels that pass the scene-classification mask and NDWI > 0. Not turbidity, not plume extent. Station values are context from fixed instruments, not measurements at the pixels; Port Westward is about 56 km upstream of the AOI."
+}
