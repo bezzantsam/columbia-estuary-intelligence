@@ -2,8 +2,9 @@
 
 Date: 2026-12-22. Branch: `feature/iee505-information-system`, based on `feature/dashboard` at
 `1df29c7`. Code and tests are at commit `47095eb`; this file and the regenerated
-`TEST_RESULTS.md` are in the commit after it. **Nothing has been pushed, merged, deployed or
-published. No pull request exists.**
+`TEST_RESULTS.md` are in the commit after it. The branch was pushed to
+GitHub on 2026-12-22 with the owner's approval. **Nothing has been merged or deployed, and no pull
+request exists.** The report draft, `STATUS.md` and this file were revised after that push.
 
 ## 1. What was built
 
@@ -86,8 +87,8 @@ re-verified**):
 
 ## 4. Decisions needed from the owner
 
-1. **Push and pull request.** The branch is local only. The repository is public, so pushing
-   publishes it. It is stacked on `feature/dashboard`, which is itself unmerged.
+1. **Pull request and merge.** The branch is pushed (the repository is public) but has no pull request.
+   It is stacked on `feature/dashboard`, which is itself unmerged and has to merge first.
 2. **Planet.** Whether to run one real PlanetScope scene (uses quota; licensed, noncommercial terms).
    The account's quota, expiry, download and publication terms are not recorded in the repository.
 3. **Supabase.** Whether a hosted project is wanted for the submission.
@@ -143,9 +144,9 @@ b37b0b8e3b9cf8c4f7d69c2bc8a5be12fa0770a8d7a6fe97ad6c4285d618c4c6  docs/iee505/ar
 0601c7be068bb5c0fa9e1e4b423cbb9629c6b576011ce2f21e60907cb73ef70b  docs/iee505/er_diagram.png
 a7802fd8411916ae8d41d4fbc2554c1aeb91ddbd7be8f441d257c36a1ababdfb  docs/iee505/er_diagram.svg
 a3a4a374a7d29dbeaa1962fd3d52abbf810d62b014fe45b0ba9812b43a080341  docs/iee505/README.md
-c9b741419d04d3602a4931cf22b4a264d1e9ceef89e675379c42d4d20bb602af  docs/iee505/REPORT_DRAFT.md
+c53339dc295d7bb9f0529eaad454aae3a726b14b108620c6222c7e52876b2399  docs/iee505/REPORT_DRAFT.md
 00f20e0ad9e262de8a3928ccaab0f1a9aea099527d4e80946858bafb2342b2cd  docs/iee505/REQUIREMENTS.md
-be76f6bb0aaada647afb008fd192163b92ddaf1c91ea0f037eec8dc89ea7b7cc  docs/iee505/STATUS.md
+b12e22b1272c274e6cb820454d649cae9388eb9c1903051868e1d05a4f4d9b77  docs/iee505/STATUS.md
 bf1b0f28ea6c31578b7d52e498bec0aac68cb562e562ccb244fda5428aa99655  docs/iee505/TEST_RESULTS.md
 51712facce0ce196c599f81b13c0b3fb603f1c1a3768d657c0bba876ca6d6722  docs/iee505/TRACEABILITY.md
 c5b5ae1b8befcfb532e579d916bde96e072ad7966fa7489fea6b894b1c04f511  docs/iee505/VALIDATION_CHECKLIST.md

@@ -1,6 +1,6 @@
 # STATUS — IEE 505 information-system build
 
-Branch: `feature/iee505-information-system` (worktree `Developer/workspaces/cei-iee505`), based on `origin/feature/dashboard` at `1df29c7`. Nothing pushed.
+Branch: `feature/iee505-information-system` (worktree `Developer/workspaces/cei-iee505`), based on `origin/feature/dashboard` at `1df29c7`. Pushed to GitHub on 2026-12-22 with the owner's approval; no pull request.
 
 ## Decisions (principal)
 - Build inside the existing repo `columbia-estuary-intelligence`; no parallel codebase. Reason: it already has tested parsers, 16 ingestion sources and a SQLite store.
@@ -23,5 +23,5 @@ Branch: `feature/iee505-information-system` (worktree `Developer/workspaces/cei-
 ## Not done (see HANDOFF.md when written)
 - No real PlanetScope scene processed; the Planet path has only run on synthetic data.
 - Live provider ingest has not been run into PostgreSQL (offline fixtures only).
-- No Supabase project connected. Nothing pushed.
+- No Supabase project connected.
 - Scene features are unvalidated reflectance proxies; no finding is claimed.

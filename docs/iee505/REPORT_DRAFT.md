@@ -160,8 +160,9 @@ usability result, failed checks, manual review status, origin label, attribution
 | Local database script | `scripts/pg_local.sh` |
 
 The work reused the existing fetcher, parsers, unit conversions and scene record files; none was
-rebuilt. One change was made to existing code: fetch error messages now have credential parameters
-removed (`src/estuary_intelligence/ingest/core.py`, `redact_text`). Setup and run commands, with
+rebuilt. Changes to existing code were limited to removing credential parameters from error text, in
+the fetcher and SQLite store (`src/estuary_intelligence/ingest/core.py`), the ingest command
+(`ingest/cli.py`) and the scene-time station reader (`insitu.py`). Setup and run commands, with
 captured output, are in `docs/iee505/README.md`.
 
 ## 6. Verification and validation
@@ -180,7 +181,13 @@ mean scientific validation of the features, which has not been done (section 8).
   JSON, read independently of the loader (`API_REFERENCE.md` §5).
 - **Requirement coverage.** `TRACEABILITY.md` maps each requirement to its design element and its
   test; `VALIDATION_CHECKLIST.md` records each acceptance check.
-- **Independent re-run.** `[owner to confirm — to be completed from the verifier's report in HANDOFF.md]`
+- **Independent re-run.** A separate AI agent that had not built the system cloned commit `c80ee9f`,
+  used its own database and followed the README. The documented numbers reproduced, and the README
+  path and test suite also passed with non-loopback network access denied (DNS was not blocked). It
+  judged 42 of the 45 requirements met and three partly met (FR-11, FR-23, NFR-05), and reported no
+  blocker, seven should-fix defects and nine minor ones (`VERIFICATION.md`). All but two minor items
+  were then fixed; the fixes are covered by tests but have not been independently re-verified
+  (`HANDOFF.md` §2). This was not a review by a person outside the project.
 
 ## 7. Results
 
@@ -247,8 +254,10 @@ a fresh local PostgreSQL 17.12 database (`docs/iee505/README.md` §5–§7).
 - **Honesty of labelling.** Synthetic rows are labelled in the data and excluded from API responses
   by default. The project does not predict fish location and is not a commercial service
   (`docs/PROJECT_CHARTER.md`).
-- `[owner to supply]` Statement on the use of AI engineering assistance in producing this system
-  and report, in the form the course requires.
+- **Use of AI assistance.** The code, tests and documents added on this branch, including this draft
+  and the independent re-run in section 6, were produced by AI agents (Claude, through Claude Code)
+  working from the owner's written brief. `[owner to supply]` The owner's own contribution and
+  review, and any wording the course requires.
 
 ## 10. Future work
 
@@ -268,7 +277,8 @@ a fresh local PostgreSQL 17.12 database (`docs/iee505/README.md` §5–§7).
 Repository documents (branch `feature/iee505-information-system`):
 
 - `docs/iee505/REQUIREMENTS.md`, `DATA_MODEL.md`, `API_ACCESS.md`, `API_REFERENCE.md`,
-  `ARCHITECTURE.md`, `README.md`, `TEST_RESULTS.md`, `VALIDATION_CHECKLIST.md`, `TRACEABILITY.md`
+  `ARCHITECTURE.md`, `README.md`, `TEST_RESULTS.md`, `VALIDATION_CHECKLIST.md`, `TRACEABILITY.md`,
+  `VERIFICATION.md`, `HANDOFF.md`
 - `README.md`, `docs/PROJECT_CHARTER.md`, `docs/ACCESS_AND_ETHICS.md`, `docs/FIRST_SCENE.md`,
   `docs/VALIDATION_TARGET.md`, `docs/MODELING_ROADMAP.md`, `results/first_scenes/README.md`
 
