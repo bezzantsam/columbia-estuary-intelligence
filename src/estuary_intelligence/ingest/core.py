@@ -524,8 +524,12 @@ LEFT JOIN catch_years y ON y.yr = substr(t.tow_date, 1, 4);
         screen_flag = 'null_value' | 'out_of_plausible_range' | 'no_range_defined' | 'pass'.
         The view only adds a flag; stored values are never altered or removed.
         """
-        from .units import PLAUSIBLE_RANGES
-        cases = " ".join(
+        from .units import PLAUSIBLE_RANGES, SITE_RANGES
+        site = " ".join(
+            f"WHEN source_id = '{src}' AND dataset = '{ds}' AND variable = '{v}' THEN CASE WHEN value BETWEEN "
+            f"{lo!r} AND {hi!r} THEN 'pass' ELSE 'out_of_plausible_range' END"
+            for (src, ds, v), (lo, hi) in sorted(SITE_RANGES.items()))
+        cases = site + " " + " ".join(
             f"WHEN variable = '{v}' THEN CASE WHEN value BETWEEN {lo!r} AND {hi!r} "
             f"THEN 'pass' ELSE 'out_of_plausible_range' END"
             for v, (lo, hi) in sorted(PLAUSIBLE_RANGES.items()))

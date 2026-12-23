@@ -152,6 +152,18 @@ def to_canonical(variable: str, value: float | None, unit: str) -> tuple[float |
 # ``observations_screened`` view. A value outside them is flagged, never
 # deleted or changed. Bounds are generous: they catch sensor faults (e.g.
 # negative oxygen) and unit mistakes, not unusual-but-real events.
+# Tighter bounds for one dataset, checked before the general ones, keyed by
+# (source_id, dataset, variable). SATURN-02 is an ocean buoy about 9 km off
+# the river mouth: its sensors at 6 m and deeper sit in sea water (about 32-34),
+# and river water at 1 m is diluted long before it gets there. The readings
+# these bounds flag (0 to about 16 on 2024-06-07, in December 2024 and on
+# 2025-07-10 to 07-18, at every depth at once) are the sensors out of the water.
+SITE_RANGES: dict[tuple[str, str, str], tuple[float, float]] = {
+    ("cmop_saturn", "saturn02_100_P_CT", "salinity"): (5.0, 42.0),
+    **{("cmop_saturn", f"saturn02_{depth}_P_CT", "salinity"): (25.0, 42.0)
+       for depth in ("600", "1100", "1600", "2100", "3500")},
+}
+
 PLAUSIBLE_RANGES: dict[str, tuple[float, float]] = {
     "water_level": (-3.0, 6.0),                  # m relative to MLLW, Astoria-scale tides
     "water_level_predicted": (-3.0, 6.0),
