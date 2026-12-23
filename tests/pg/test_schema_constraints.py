@@ -409,13 +409,13 @@ def test_migrations_and_seed_apply_as_a_role_that_is_not_a_superuser():
     connected AS that role, and both are dropped. Skipped with the reason if the test
     connection may not create a role or the server does not let the new role log in.
     """
+    from .conftest import _admin_connection, _where, _with_database, load_seed
+
+    admin_url, admin = _admin_connection()         # first: skips when the driver or server is missing
     import psycopg
     from psycopg import sql
     from estuary_intelligence.pg.migrate import migrate
 
-    from .conftest import _admin_connection, _where, _with_database, load_seed
-
-    admin_url, admin = _admin_connection()
     suffix = f"{os.getpid()}_{uuid.uuid4().hex[:8]}"
     role, database = f"cei_test_role_{suffix}", f"cei_test_{suffix}"
     try:

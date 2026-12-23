@@ -582,7 +582,9 @@ def test_database_tests_skip_with_a_reason_when_no_server_is_reachable():
     """NFR-09: ``tests/pg`` in a child process with the database URL pointing at a closed port.
 
     Nothing may error or fail; the database tests are skipped and each skip names the cause.
+    Without the driver every skip names the driver instead, so there is no server case to check.
     """
+    pytest.importorskip("psycopg", reason="psycopg is not installed (pip install '.[pg]')")
     env = {**os.environ, "CEI_TEST_DATABASE_URL": "postgresql://cei@127.0.0.1:1/postgres?connect_timeout=2",
            INNER_RUN_ENV: "1"}
     env.pop("CEI_DATABASE_URL", None)

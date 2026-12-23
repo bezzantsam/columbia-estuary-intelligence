@@ -27,3 +27,30 @@ jobs:
         run: python -m pytest -q
       - name: Rehearse the first-scene path on synthetic data
         run: python -m estuary_intelligence.first_scene --start 2026-07-01 --end 2026-08-01 --dry-run
+
+  # The job above has no PostgreSQL driver, so its database tests skip. This one runs them.
+  postgres-tests:
+    runs-on: ubuntu-latest
+    services:
+      postgres:
+        image: postgres:17
+        env:
+          POSTGRES_USER: cei
+          POSTGRES_HOST_AUTH_METHOD: trust    # throwaway server inside the job; no password exists
+        ports: ['55432:5432']
+        options: >-
+          --health-cmd "pg_isready -U cei" --health-interval 5s --health-timeout 5s --health-retries 10
+    env:
+      CEI_TEST_DATABASE_URL: postgresql://cei@127.0.0.1:55432/postgres
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+          cache: pip
+      - name: Install research package with the PostgreSQL extra
+        run: python -m pip install --upgrade pip && python -m pip install -e '.[pg]' pytest
+      - name: Check that the server answers, so the tests cannot skip silently
+        run: python -c "import os, psycopg; psycopg.connect(os.environ['CEI_TEST_DATABASE_URL']).close()"
+      - name: Run the PostgreSQL tests
+        run: python -m pytest tests/pg -q -rs

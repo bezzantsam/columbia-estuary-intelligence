@@ -99,12 +99,12 @@ class TwoLoads:
 @pytest.fixture(scope="module")
 def loaded():
     """One temporary database, empty at the start, with the complete load run twice."""
+    admin_url, admin = _admin_connection()         # first: skips when the driver or server is missing
     import psycopg
     from psycopg import sql
     import os
     import uuid
 
-    admin_url, admin = _admin_connection()
     name = f"cei_test_{os.getpid()}_{uuid.uuid4().hex[:8]}"
     try:
         admin.execute(sql.SQL("CREATE DATABASE {}").format(sql.Identifier(name)))

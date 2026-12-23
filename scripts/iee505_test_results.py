@@ -227,8 +227,8 @@ nested copy of this same check). The same behaviour is asserted on every normal 
 `tests/pg/test_repo_hygiene.py::test_database_tests_skip_with_a_reason_when_no_server_is_reachable`.
 
 Not covered by this run: the absence of network access is not enforced, and the case "psycopg is
-not installed" was not run (only the import of the package without the driver is tested, by
-`tests/pg/test_store.py::test_package_imports_without_psycopg_installed`).
+not installed" was not run here. The `tests` job of `.github/workflows/ci.yml` runs the suite without
+the driver; its `postgres-tests` job runs `tests/pg` against a PostgreSQL 17 server.
 
 ## 5. Test counts per file (this project's tests)
 

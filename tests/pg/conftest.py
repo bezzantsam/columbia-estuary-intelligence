@@ -147,11 +147,11 @@ def _admin_connection():
 @pytest.fixture
 def database_factory():
     """``make(migrated=False) -> url`` of a new temporary database; every one is dropped afterwards."""
+    admin_url, admin = _admin_connection()         # first: skips when the driver or server is missing
     import psycopg
     from psycopg import sql
     from estuary_intelligence.pg.migrate import migrate
 
-    admin_url, admin = _admin_connection()
     names: list[str] = []
 
     def make(migrated: bool = False) -> str:
