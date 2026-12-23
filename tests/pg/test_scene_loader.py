@@ -1,6 +1,6 @@
 """Scene loader: ``first_scene_record.json`` files into the ``cei.scene*`` tables.
 
-Offline. The 25 records under ``results/first_scenes`` are real Sentinel-2 L2A records and are
+Offline. The records under ``results/first_scenes`` are real Sentinel-2 L2A records and are
 read, never modified. Every altered record lives in ``tmp_path`` and is a test input only: a
 real record deliberately damaged, or the SYNTHETIC PlanetScope dry-run record, which the
 existing ``--dry-run`` path produces from fabricated responses with no network call.
@@ -27,6 +27,7 @@ from .conftest import REPO_ROOT, counts
 
 REAL_DIR = REPO_ROOT / "results" / "first_scenes"
 REAL_RECORDS = sorted(REAL_DIR.glob("*/first_scene_record.json"))
+N_REAL = len(REAL_RECORDS)
 FT3S_TO_M3S = 0.028316846592          # written out here on purpose: an independent check of the conversion
 SCENE_TABLES = ("scene", "scene_feature", "scene_check", "scene_condition", "scene_tide_change")
 WIND_UNMATCHED = "S2A_T10TDS_20250416T191827_L2A"      # noaa_wind: matched false, error ValueError
@@ -69,24 +70,25 @@ def _scene_id(conn, provider_scene_id: str) -> int | None:
 
 @pytest.fixture
 def loaded(pg_store):
-    """The 25 real records loaded once."""
+    """The real records loaded once."""
     return load_scene_records(REAL_DIR, pg_store)
 
 
-def test_there_are_25_real_records_to_load():
-    assert len(REAL_RECORDS) == 25
+def test_the_real_records_to_load_are_present():
+    assert N_REAL >= 30        # 30 on 2026-12-22; more may be added
     assert all(_json(p)["mode"] == "live" and _json(p)["provider"] == "sentinel-2-l2a" for p in REAL_RECORDS)
 
 
-# --- FR-13, FR-33: the 25 real records ------------------------------------------
+# --- FR-13, FR-33: the real records ------------------------------------------
 
-def test_real_records_load_as_25_scenes_with_lineage(pg_store, loaded):
-    assert loaded.ok and loaded.status == "succeeded" and loaded.files_read == 25 and len(loaded.loaded) == 25
+def test_real_records_load_as_one_scene_each_with_lineage(pg_store, loaded):
+    assert loaded.ok and loaded.status == "succeeded" and loaded.files_read == N_REAL and len(loaded.loaded) == N_REAL
     assert counts(pg_store.db, *SCENE_TABLES) == {
-        "scene": 25, "scene_feature": 25, "scene_check": 175, "scene_condition": 150, "scene_tide_change": 50}
+        "scene": N_REAL, "scene_feature": N_REAL, "scene_check": 7 * N_REAL, "scene_condition": 6 * N_REAL,
+        "scene_tide_change": 2 * N_REAL}
     run = pg_store.db.execute("SELECT run_id, source_id, mode, status, requests, observations, error, data_origin,"
                               " finished_at_utc >= started_at_utc FROM cei.ingest_run").fetchall()
-    assert run == [(loaded.run_id, "scene_records", "scene_load", "succeeded", 25, 25, None, "real", True)]
+    assert run == [(loaded.run_id, "scene_records", "scene_load", "succeeded", N_REAL, N_REAL, None, "real", True)]
     rows = pg_store.db.execute(
         "SELECT provider_scene_id, provider, data_origin, record_mode, record_path, record_sha256,"
         " record_schema_version, load_run_id, season, acquired_utc, manual_review_status FROM cei.scene").fetchall()
@@ -207,7 +209,7 @@ def test_conditions_equal_the_json_after_the_documented_unit_conversion(pg_store
             if want["original_unit"] == "ft^3/s":
                 converted += 1
                 assert got["unit"] == "m3/s" and got["original_value"] == record["station_context"][want["record_key"]]["observation"]["value"]
-    assert converted == 49        # 25 instantaneous + 24 tidally filtered discharge values, ft^3/s -> m3/s
+    assert converted >= 49        # instantaneous and tidally filtered discharge, ft^3/s -> m3/s; 49 on the first 25 records
 
 
 def test_tide_changes_equal_the_json(pg_store, loaded):
@@ -241,7 +243,7 @@ def test_reload_is_idempotent(pg_store, loaded):
     before = _snapshot(pg_store.db)
     ids = dict(pg_store.db.execute("SELECT provider_scene_id, scene_id FROM cei.scene").fetchall())
     again = load_scene_records(REAL_DIR, pg_store)
-    assert again.ok and len(again.loaded) == 25 and again.run_id != loaded.run_id
+    assert again.ok and len(again.loaded) == N_REAL and again.run_id != loaded.run_id
     assert _snapshot(pg_store.db) == before
     assert dict(pg_store.db.execute("SELECT provider_scene_id, scene_id FROM cei.scene").fetchall()) == ids
     assert pg_store.db.execute("SELECT DISTINCT load_run_id FROM cei.scene").fetchall() == [(again.run_id,)]

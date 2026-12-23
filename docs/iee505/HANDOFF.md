@@ -3,8 +3,11 @@
 Date: 2026-12-22. Branch: `feature/iee505-information-system`, based on `feature/dashboard` at
 `1df29c7`. Code and tests are at commit `47095eb`; this file and the regenerated
 `TEST_RESULTS.md` are in the commit after it. The branch was pushed to
-GitHub on 2026-12-22 with the owner's approval. **Nothing has been merged or deployed, and no pull
-request exists.** The report draft, `STATUS.md` and this file were revised after that push.
+GitHub on 2026-12-22 with the owner's approval, and the owner then asked for it to be merged:
+`feature/dashboard` first, then this branch, each by pull request into `main` (GitHub holds the
+merge record). **Nothing has been deployed.** Before the merge the branch took in
+`feature/dashboard` at `30e17ee`, which has 30 scene records instead of 25; the tests now count the
+record files, and `TEST_RESULTS.md` was regenerated. The table in section 2 is the earlier run.
 
 ## 1. What was built
 
@@ -69,7 +72,7 @@ re-verified**):
 
 - **No real PlanetScope scene has been processed.** The Planet path has only run against the
   synthetic session. No Planet key was present, no Planet request was made, and nothing was downloaded.
-- **Scene features are unvalidated reflectance proxies.** The 25 Sentinel-2 records are real, manual
+- **Scene features are unvalidated reflectance proxies.** The 30 Sentinel-2 records are real, manual
   review is pending on all of them, and no analysis result, pattern or finding is claimed anywhere.
 - **Live provider ingest into PostgreSQL has not been run.** The `ingest` command is tested only with
   recorded responses, and only for NOAA CO-OPS and USGS; the other 14 sources have no PostgreSQL test.
@@ -87,8 +90,8 @@ re-verified**):
 
 ## 4. Decisions needed from the owner
 
-1. **Pull request and merge.** The branch is pushed (the repository is public) but has no pull request.
-   It is stacked on `feature/dashboard`, which is itself unmerged and has to merge first.
+1. **SATURN-02 salinity bounds.** The SQLite screen has tighter bounds for this buoy; the PostgreSQL
+   screen does not (`DATA_MODEL.md` §4.1). Closing the gap needs a new migration.
 2. **Planet.** Whether to run one real PlanetScope scene (uses quota; licensed, noncommercial terms).
    The account's quota, expiry, download and publication terms are not recorded in the repository.
 3. **Supabase.** Whether a hosted project is wanted for the submission.

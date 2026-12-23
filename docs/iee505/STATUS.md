@@ -1,6 +1,6 @@
 # STATUS — IEE 505 information-system build
 
-Branch: `feature/iee505-information-system` (worktree `Developer/workspaces/cei-iee505`), based on `origin/feature/dashboard` at `1df29c7`. Pushed to GitHub on 2026-12-22 with the owner's approval; no pull request.
+Branch: `feature/iee505-information-system` (worktree `Developer/workspaces/cei-iee505`), based on `origin/feature/dashboard` at `1df29c7`. Pushed to GitHub on 2026-12-22 with the owner's approval. The owner then asked for the merge: `feature/dashboard` first, then this branch, each by pull request into `main` (GitHub holds the merge record).
 
 ## Decisions (principal)
 - Build inside the existing repo `columbia-estuary-intelligence`; no parallel codebase. Reason: it already has tested parsers, 16 ingestion sources and a SQLite store.
@@ -19,6 +19,7 @@ Branch: `feature/iee505-information-system` (worktree `Developer/workspaces/cei-
 - [x] Independent verification on a fresh clone at `c80ee9f`: no blocker, 7 should-fix and 9 minor defects (`VERIFICATION.md`)
 - [x] Fixes for the verifier's findings: migration `0006`, API input limits, documentation corrections (not independently re-verified)
 - [x] HANDOFF with hashes (`HANDOFF.md`)
+- [x] Pre-merge: took in `feature/dashboard` at `30e17ee` (30 scene records, was 25); tests now count the record files instead of expecting 25
 
 ## Not done (see HANDOFF.md when written)
 - No real PlanetScope scene processed; the Planet path has only run on synthetic data.

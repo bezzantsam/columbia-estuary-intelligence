@@ -552,6 +552,10 @@ Every column of `observation` plus `screen_flag`: `null_value` when `value` is N
 (bounds inclusive). Port of `Store._create_screen_view` in **core**; the SQLite view inlined the
 ranges, this one joins `variable`.
 
+Known difference: on 2026-12-22 the SQLite view gained tighter salinity bounds for one buoy
+(**units** `SITE_RANGES`, `cmop_saturn` SATURN-02). This view does not have them, so out-of-water
+SATURN-02 salinity that SQLite flags can still show as `pass` here.
+
 ### 4.2 `cei.nearest_observation(p_variable text, p_station_id text, p_at timestamptz, p_tolerance interval, p_source_id text DEFAULT NULL)`
 
 Returns zero rows or one row: `source_id, dataset, station_id, variable, aggregation, timestamp_utc,
@@ -746,7 +750,7 @@ text directly. Clients should run with `TIME ZONE 'UTC'` so values print as they
 | `ingest_runs` | `ingest_run` | window TEXT → `date`; times → `timestamptz`; CHECK on `mode`, `status`, ordering; adds `data_origin`, modes `scene_load` and `sqlite_copy` |
 | `schema_info` (key/value, `schema_version`) | `schema_migrations` | one row per applied file with its SHA-256 |
 | — | `source`, `variable` | new lookup tables (SQLite had the vocabulary only in Python) |
-| view `observations_screened` | view `observations_screened` | same flags; ranges come from `variable` |
+| view `observations_screened` | view `observations_screened` | same flags except the SATURN-02 salinity bounds (§4.1); ranges come from `variable` |
 | view `nwfsc_dungeness_per_tow` | not ported | fishery trawl view, outside this information system's questions |
 | `bathymetry_assets` | not ported | bathymetry catalog is outside scope; its runs (`mode = 'catalog'`) can still be recorded |
 | `INSERT OR REPLACE` | `INSERT … ON CONFLICT … DO UPDATE` | same latest-wins result without deleting the row |

@@ -6,7 +6,11 @@ branch `feature/iee505-information-system`.
 **Read this first.**
 
 - The scene features this system stores are **unvalidated reflectance proxies**. Manual review is
-  `pending` on all 25 scene records. Nothing here is an analysis result or a finding.
+  `pending` on every scene record. Nothing here is an analysis result or a finding.
+- **The outputs below were captured with 25 scene records.** Five more came in from
+  `feature/dashboard` later on 2026-12-22. A fresh load of all 30 gave 30 loaded, 0 rejected; 180
+  condition rows (161 matched, 19 unmatched); `/scenes` 30, `?usable=true` 24, `?usable=false` 6; and
+  17 of 17 validation checks passed.
 - **No real PlanetScope scene has been processed.** The only PlanetScope-shaped rows are synthetic.
 - Every command in sections 2–8 was run on 2026-12-22 on the development machine (macOS, Homebrew
   PostgreSQL 17.12, Python 3.14). The output shown is real and trimmed where marked `…`. The runs
@@ -128,7 +132,7 @@ Every seed row is fabricated and labelled `data_origin = 'synthetic'` with ids s
 `SYNTHETIC_SEED_` (`DATA_MODEL.md` §9). Loading it again replaces its own rows. The API hides
 synthetic rows unless `include_synthetic=true` is given.
 
-### 5.3 Load the 25 real Sentinel-2 scene records
+### 5.3 Load the real Sentinel-2 scene records
 
 ```bash
 .venv/bin/python -m estuary_intelligence.pg load-scenes

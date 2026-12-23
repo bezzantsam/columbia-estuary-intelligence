@@ -157,7 +157,7 @@ databases (`cei_test_…`), apply the migrations, and drop them afterwards. They
 development databases.
 
 What the runs used as data: the synthetic seed (`db/seeds/synthetic_seed.sql`), recorded provider
-responses in `tests/ingest/fixtures`, and the 25 real Sentinel-2 L2A record files in
+responses in `tests/ingest/fixtures`, and the real Sentinel-2 L2A record files in
 `results/first_scenes/`. No request was made to NOAA, USGS, Planet or any other provider. The
 features in the scene records are unvalidated reflectance proxies; these runs check storage and
 retrieval, not what the values mean.

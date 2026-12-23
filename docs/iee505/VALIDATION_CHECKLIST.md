@@ -14,7 +14,7 @@ Result values, used strictly:
   scan does not replace the manual check.
 
 Scope of every "Pass" below: PostgreSQL 17.12 on the development machine, offline, with the
-synthetic seed, recorded provider responses and the 25 real Sentinel-2 record files. Nothing here
+synthetic seed, recorded provider responses and the real Sentinel-2 record files. Nothing here
 was run against a live provider or a hosted Supabase project. A "Pass" says the system stores and
 returns records as specified. It says nothing about what the stored features mean: they are
 unvalidated reflectance proxies, and manual review is pending on every scene record.
@@ -26,7 +26,7 @@ unvalidated reflectance proxies, and manual review is pending on every scene rec
 | AC-03 | A second write to an observation key leaves one row with the new value | `tests/pg/test_store.py::test_latest_write_wins_including_a_later_null`, `tests/pg/test_store.py::test_duplicate_keys_inside_one_batch_keep_the_last`, `tests/pg/test_schema_constraints.py::test_second_write_to_an_observation_key_needs_an_upsert_and_leaves_one_row` | Pass | TEST_RESULTS.md §3 |
 | AC-04 | Unknown provider, cloud fraction outside 0–1, tide direction outside the set, feature row for a missing scene are rejected | `tests/pg/test_schema_constraints.py::test_invalid_row_is_refused_by_the_named_constraint` (66 cases, each asserting the constraint name; the four AC-04 cases are `scene_unknown_provider_landsat`, `scene_cloud_cover_fraction_1_5`, `tide_direction_outside_the_allowed_set`, `feature_for_a_scene_that_does_not_exist`), with the positive control `tests/pg/test_schema_constraints.py::test_the_baseline_rows_used_by_the_rejection_tests_are_accepted` | Pass | TEST_RESULTS.md §3 |
 | AC-05 | A blank provider value is stored as NULL with its original text | `tests/pg/test_seed_and_end_to_end.py::test_a_blank_provider_value_is_stored_as_null_with_its_original_text` (recorded NOAA response with one value blanked by the test, labelled synthetic) | Pass | TEST_RESULTS.md §3 |
-| AC-06 | Each record gives one scene, one feature row, its condition rows; stored values equal the JSON | `tests/pg/test_scene_loader.py::test_real_records_load_as_25_scenes_with_lineage`, `tests/pg/test_scene_loader.py::test_scene_metadata_and_features_equal_the_json`, `tests/pg/test_scene_loader.py::test_conditions_equal_the_json_after_the_documented_unit_conversion`, `tests/pg/test_scene_loader.py::test_tide_changes_equal_the_json` | Pass | TEST_RESULTS.md §3 |
+| AC-06 | Each record gives one scene, one feature row, its condition rows; stored values equal the JSON | `tests/pg/test_scene_loader.py::test_real_records_load_as_one_scene_each_with_lineage`, `tests/pg/test_scene_loader.py::test_scene_metadata_and_features_equal_the_json`, `tests/pg/test_scene_loader.py::test_conditions_equal_the_json_after_the_documented_unit_conversion`, `tests/pg/test_scene_loader.py::test_tide_changes_equal_the_json` | Pass | TEST_RESULTS.md §3 |
 | AC-07 | Loading the same files again leaves the counts unchanged | `tests/pg/test_scene_loader.py::test_reload_is_idempotent` | Pass | TEST_RESULTS.md §3 |
 | AC-08 | One malformed record: the others load, it leaves no rows, path and reason reported, exit non-zero | `tests/pg/test_scene_loader.py::test_one_malformed_record_is_rejected_whole_and_the_others_load`, `tests/pg/test_scene_loader.py::test_cli_exits_non_zero_when_a_record_is_rejected` | Pass | TEST_RESULTS.md §3 |
 | AC-09 | A record whose wind match is false is stored as unmatched with a NULL value | `tests/pg/test_scene_loader.py::test_unmatched_wind_is_stored_as_unmatched_null_rows` | Pass | TEST_RESULTS.md §3 |
@@ -67,7 +67,7 @@ reason.
 - Docker: not installed on the development machine; no container path was tested.
 - A clean-machine, network-off run (AC-23): pending.
 - The meaning of any stored feature: the features are unvalidated reflectance proxies, manual review
-  is pending on all 25 scene records, and no test examines the values for patterns.
+  is pending on every scene record, and no test examines the values for patterns.
 
 ## Independent verification (added 2026-12-22)
 

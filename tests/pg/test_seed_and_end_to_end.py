@@ -9,7 +9,7 @@ It is offline: provider responses are files in ``tests/ingest/fixtures`` served 
 session. Live ingest from the providers into PostgreSQL has not been run and is not run here.
 
 What the rows are: the seed is SYNTHETIC; the fixture observations are trimmed captures of
-real provider responses; the 25 scene records are real Sentinel-2 L2A records whose features
+real provider responses; the scene records are real Sentinel-2 L2A records whose features
 are unvalidated reflectance proxies (manual review pending on all). No test here states or
 checks anything about what those values mean.
 """
@@ -28,6 +28,7 @@ from ._readlayer_fixtures import call
 
 RECORDS_DIR = REPO_ROOT / "results" / "first_scenes"
 RECORD_FILES = sorted(RECORDS_DIR.glob("*/first_scene_record.json"))
+N_REAL = len(RECORD_FILES)
 SEED_PREFIX = "SYNTHETIC_SEED_"
 
 # Columns left out of the content digest (AC-22: "excluding ingest timestamps and run rows").
@@ -142,7 +143,7 @@ def _one(conn, sql: str, params=()):
 # --------------------------------------------------------------------------- the load itself
 
 def test_the_inputs_of_the_complete_load_are_present():
-    assert len(RECORD_FILES) == 25
+    assert N_REAL >= 30        # 30 on 2026-12-22; more may be added
     assert (REPO_ROOT / "db" / "seeds" / "synthetic_seed.sql").is_file()
 
 
@@ -153,7 +154,7 @@ def test_first_load_starts_from_an_empty_database_and_every_step_succeeds(loaded
         {case: "succeeded" for case in FIXTURE_INGEST_CASES}
     assert all(r.observations > 0 for r in loaded.first["ingest"].values())
     scenes = loaded.first["scenes"]
-    assert (scenes.status, scenes.files_read, len(scenes.loaded), scenes.rejected) == ("succeeded", 25, 25, [])
+    assert (scenes.status, scenes.files_read, len(scenes.loaded), scenes.rejected) == ("succeeded", N_REAL, N_REAL, [])
 
 
 def test_second_load_applies_no_migration_and_every_step_succeeds_again(loaded):
@@ -162,7 +163,7 @@ def test_second_load_applies_no_migration_and_every_step_succeeds_again(loaded):
     assert {c: r.observations for c, r in loaded.second["ingest"].items()} == \
         {c: r.observations for c, r in loaded.first["ingest"].items()}
     scenes = loaded.second["scenes"]
-    assert (scenes.status, len(scenes.loaded), scenes.rejected) == ("succeeded", 25, [])
+    assert (scenes.status, len(scenes.loaded), scenes.rejected) == ("succeeded", N_REAL, [])
 
 
 # --------------------------------------------------------------------------- AC-22 / NFR-01
@@ -221,9 +222,9 @@ def test_loaded_row_counts_match_what_the_steps_reported(loaded, conn):
     reported = sum(r.observations for r in loaded.first["ingest"].values())
     stored = _one(conn, "SELECT count(*) FROM cei.observation WHERE left(source_id, 15) <> %s", (SEED_PREFIX,))
     assert stored == reported > 0
-    assert _one(conn, "SELECT count(*) FROM cei.scene WHERE record_sha256 IS NOT NULL") == 25
+    assert _one(conn, "SELECT count(*) FROM cei.scene WHERE record_sha256 IS NOT NULL") == N_REAL
     assert _one(conn, "SELECT count(*) FROM cei.scene_feature f JOIN cei.scene s USING (scene_id) "
-                      "WHERE s.record_sha256 IS NOT NULL") == 25
+                      "WHERE s.record_sha256 IS NOT NULL") == N_REAL
     assert _one(conn, "SELECT count(*) FROM cei.scene_condition c JOIN cei.scene s USING (scene_id) "
                       "WHERE s.record_sha256 IS NOT NULL") == sum(s.conditions for s in loaded.first["scenes"].loaded)
 
@@ -281,17 +282,17 @@ def test_seed_file_says_it_is_synthetic_on_every_inserted_id():
 
 
 def test_nothing_loaded_from_first_scenes_is_labelled_synthetic(loaded, conn):
-    """AC-10, second half: the 25 real records, next to the seed in the same database."""
+    """AC-10, second half: the real records, next to the seed in the same database."""
     rows = conn.execute("SELECT provider, provider_scene_id, data_origin, record_mode, record_path FROM cei.scene "
                         "WHERE record_path LIKE 'results/first_scenes/%%' ORDER BY 2").fetchall()
-    assert len(rows) == 25
+    assert len(rows) == N_REAL
     assert {(provider, origin, mode) for provider, _, origin, mode, _ in rows} == {("sentinel-2-l2a", "real", "live")}
     assert not any(scene_id.startswith("SYNTHETIC_") for _, scene_id, *_ in rows)
     assert {scene_id for _, scene_id, *_ in rows} == {path.parent.name for path in RECORD_FILES}
     # ... and the synthetic rows in the same database are exactly the seed's.
     synthetic = [r[0] for r in conn.execute("SELECT provider_scene_id FROM cei.scene WHERE data_origin = 'synthetic'")]
     assert len(synthetic) == 4 and all(s.startswith(SEED_PREFIX) for s in synthetic)
-    assert _one(conn, "SELECT count(*) FROM cei.scene") == 29
+    assert _one(conn, "SELECT count(*) FROM cei.scene") == N_REAL + 4
     # The run that loaded the real records, and the stations it referenced, are not synthetic either.
     assert {r[0] for r in conn.execute(
         "SELECT g.data_origin FROM cei.scene s JOIN cei.ingest_run g ON g.run_id = s.load_run_id "
@@ -371,15 +372,15 @@ def test_every_scene_record_hash_equals_the_file_and_the_path_is_relative(loaded
         "SELECT s.provider_scene_id, s.record_path, s.record_sha256, s.record_schema_version, g.mode, g.source_id, "
         "g.status, g.requests, g.observations FROM cei.scene s JOIN cei.ingest_run g ON g.run_id = s.load_run_id "
         "WHERE s.data_origin = 'real' ORDER BY 1").fetchall()
-    assert len(rows) == 25
+    assert len(rows) == N_REAL
     for scene_id, record_path, record_sha, version, mode, source, status, requests, written in rows:
         path = Path(record_path)
         assert not path.is_absolute() and ".." not in path.parts and not record_path.startswith(("/", "~"))
         assert record_path == f"results/first_scenes/{scene_id}/first_scene_record.json"
         assert hashlib.sha256((REPO_ROOT / path).read_bytes()).hexdigest() == record_sha
         assert version == json.loads((REPO_ROOT / path).read_text(encoding="utf-8"))["schema_version"] == "1.1"
-        assert (mode, source, status, requests, written) == ("scene_load", "scene_records", "succeeded", 25, 25)
-    # All 25 point at the run of the latest load, which exists once.
+        assert (mode, source, status, requests, written) == ("scene_load", "scene_records", "succeeded", N_REAL, N_REAL)
+    # All point at the run of the latest load, which exists once.
     assert _one(conn, "SELECT count(DISTINCT load_run_id) FROM cei.scene WHERE data_origin = 'real'") == 1
     assert _one(conn, "SELECT load_run_id FROM cei.scene WHERE data_origin = 'real' LIMIT 1") == \
         loaded.second["scenes"].run_id
@@ -424,7 +425,7 @@ def test_validation_checks_report_no_failure_on_the_loaded_database(loaded):
     by_name = {r.name: r for r in results}
     for name in ("record_files_vs_scenes", "record_scene_fields", "record_feature_values", "record_condition_values"):
         assert by_name[name].offending == 0
-    assert "25 record file(s) read, 25 scene row(s) loaded from a record" in by_name["record_files_vs_scenes"].description
+    assert f"{N_REAL} record file(s) read, {N_REAL} scene row(s) loaded from a record" in by_name["record_files_vs_scenes"].description
 
 
 def test_validation_command_exits_zero_on_the_loaded_database(loaded, capsys):
@@ -441,21 +442,21 @@ def test_validation_changes_nothing(loaded):
     assert snapshot(loaded.url) == loaded.after_second
 
 
-def test_api_lists_the_25_real_scenes_by_default_and_more_with_include_synthetic(loaded):
+def test_api_lists_the_real_scenes_by_default_and_more_with_include_synthetic(loaded):
     from estuary_intelligence.pg.api import create_app
 
     app = create_app(loaded.url)
     default = call(app, "/scenes", "limit=200")
     assert default.status == 200 and default.headers["content-type"].startswith("application/json")
     body = default.json()
-    assert body["total"] == 25 and len(body["items"]) == 25
+    assert body["total"] == N_REAL and len(body["items"]) == N_REAL
     assert {item["provider_scene_id"] for item in body["items"]} == {path.parent.name for path in RECORD_FILES}
     assert {item["data_origin"] for item in body["items"]} == {"real"}
     stamps = [(item["acquired_utc"], item["provider_scene_id"]) for item in body["items"]]
     assert stamps == sorted(stamps)
 
     everything = call(app, "/scenes", "limit=200&include_synthetic=true").json()
-    assert everything["total"] == 29 > body["total"]
+    assert everything["total"] == N_REAL + 4
     synthetic = [item for item in everything["items"] if item["data_origin"] == "synthetic"]
     assert len(synthetic) == 4 and all(item["provider_scene_id"].startswith(SEED_PREFIX) for item in synthetic)
 
@@ -566,6 +567,6 @@ def test_filtered_scene_list_on_the_loaded_database_completes_within_one_second(
         conn.rollback()
         conn.close()
     assert elapsed < 1.0
-    assert result["total"] == len(result["items"]) <= 25
+    assert result["total"] == len(result["items"]) <= N_REAL
     for item in result["items"]:
         assert item["provider"] == "sentinel-2-l2a" and item["data_origin"] == "real"

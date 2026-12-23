@@ -192,7 +192,11 @@ mean scientific validation of the features, which has not been done (section 8).
 ## 7. Results
 
 Only system-level facts: what loads, how many rows, which checks pass. Reproduced on 2026-12-22 on
-a fresh local PostgreSQL 17.12 database (`docs/iee505/README.md` §5–§7).
+a fresh local PostgreSQL 17.12 database (`docs/iee505/README.md` §5–§7). The counts are for the 25
+scene records present at that time. Five more records were added later the same day; a fresh load of
+all 30 gave 30 loaded and 0 rejected, 180 condition rows (161 matched, 19 unmatched), 24 usable and 6
+not usable by the automated minimums, and 17 of 17 validation checks passed. Manual review is pending
+on all 30.
 
 | Fact | Value |
 |---|---|
