@@ -9,14 +9,14 @@ IDs are those of `docs/iee505/REQUIREMENTS.md`; the per-criterion verdicts are i
 
 | Item | Value (command output) |
 |---|---|
-| Date of the runs (UTC) | 2026-12-23T01:00Z |
+| Date of the runs (UTC) | 2026-12-23T03:27Z |
 | Machine | Darwin 25.2.0 arm64 |
 | Python | Python 3.14.7 (`.venv/bin/python --version`) |
 | Test and driver libraries | psycopg 3.3.10; pytest 9.2.0 |
 | PostgreSQL server | PostgreSQL 17.12 (Homebrew) on aarch64-apple-darwin25.6.0, compiled by Apple clang version 21.0.0 (clang-2100.4.1.1), 64-bit |
-| Server address | 127.0.0.1:55432; taken from `CEI_TEST_DATABASE_URL` (the connection string is not recorded). On the default address this is the local cluster started by `scripts/pg_local.sh` (trust authentication, no password) |
-| Branch | `feature/iee505-information-system` |
-| Commit under test (`git rev-parse HEAD`) | `e7861604526cdd9a5bdb46c7926cb5faae6bdb2b` |
+| Server address | 127.0.0.1:55432; `CEI_TEST_DATABASE_URL` was not set, so the default `postgresql://cei@127.0.0.1:55432/postgres` was used. On the default address this is the local cluster started by `scripts/pg_local.sh` (trust authentication, no password) |
+| Branch | `feature/pg-dataset-screening-ranges` |
+| Commit under test (`git rev-parse HEAD`) | `c93736e5c0216340312da81b8d132747342019da` |
 
 The runs were made on a clean working tree of that commit: the script that writes this file
 (`scripts/iee505_test_results.py`) refuses to run when `git status --short` lists anything other
@@ -53,18 +53,18 @@ First run (exit status 0):
 ........................................................................ [  6%]
 ........................sss.................................s........... [ 13%]
 .......s......s...........................s............................. [ 20%]
-....................................................................s... [ 27%]
+....................................................................s... [ 26%]
 ................sss..................................................... [ 33%]
 ........................................................................ [ 40%]
 ........................................................................ [ 47%]
-....................................................s................... [ 54%]
+....................................................s................... [ 53%]
 ........................................................................ [ 60%]
 ........................................................................ [ 67%]
-........................................................................ [ 74%]
-........................................................................ [ 81%]
-........................................................................ [ 88%]
-...............................s........................................ [ 94%]
-.......................................................                  [100%]
+........................................................................ [ 73%]
+........................................................................ [ 80%]
+........................................................................ [ 87%]
+........................................s............................... [ 94%]
+................................................................         [100%]
 =========================== short test summary info ============================
 SKIPPED [1] tests/ingest/test_odfw_ocean_sport.py:22: could not import 'pypdf': No module named 'pypdf'
 SKIPPED [1] tests/ingest/test_odfw_buoy10.py:142: could not import 'pypdf': No module named 'pypdf'
@@ -78,7 +78,7 @@ SKIPPED [1] tests/ingest/test_wdfw_crc.py:282: could not import 'pypdf': No modu
 SKIPPED [3] tests/ingest/test_wdfw_crc.py:568: could not import 'pypdf': No module named 'pypdf'
 SKIPPED [1] tests/pg/test_repo_hygiene.py:185: none of PLANET_API_KEY, PL_API_KEY, USGS_API_KEY, CEI_DATABASE_URL, CEI_TEST_DATABASE_URL holds a secret in this environment (the local database uses trust authentication), so there is no value to search for; the pattern scan above still ran
 SKIPPED [1] tests/test_plume_view.py:86: could not import 'imageio_ffmpeg': No module named 'imageio_ffmpeg'
-1050 passed, 14 skipped in 23.20s
+1059 passed, 14 skipped in 42.18s
 ```
 
 Second run (exit status 0):
@@ -87,25 +87,25 @@ Second run (exit status 0):
 ........................................................................ [  6%]
 ........................sss.................................s........... [ 13%]
 .......s......s...........................s............................. [ 20%]
-....................................................................s... [ 27%]
+....................................................................s... [ 26%]
 ................sss..................................................... [ 33%]
 ........................................................................ [ 40%]
 ........................................................................ [ 47%]
-....................................................s................... [ 54%]
+....................................................s................... [ 53%]
 ........................................................................ [ 60%]
 ........................................................................ [ 67%]
-........................................................................ [ 74%]
-........................................................................ [ 81%]
-........................................................................ [ 88%]
-...............................s........................................ [ 94%]
-.......................................................                  [100%]
-1050 passed, 14 skipped in 22.91s
+........................................................................ [ 73%]
+........................................................................ [ 80%]
+........................................................................ [ 87%]
+........................................s............................... [ 94%]
+................................................................         [100%]
+1059 passed, 14 skipped in 39.91s
 ```
 
 `.venv/bin/python -m pytest --collect-only -q | tail -1` prints:
 
 ```text
-1063 tests collected in 0.48s
+1072 tests collected in 0.88s
 ```
 
 The run reports one more result than the number of collected tests because
@@ -128,13 +128,13 @@ Exit status 0:
 ........................................................................ [ 25%]
 ........................................................................ [ 38%]
 ...............s........................................................ [ 51%]
-........................................................................ [ 64%]
-........................................................................ [ 77%]
-........................................................................ [ 90%]
-..................................................                       [100%]
+........................................................................ [ 63%]
+........................................................................ [ 76%]
+........................................................................ [ 89%]
+...........................................................              [100%]
 =========================== short test summary info ============================
 SKIPPED [1] tests/pg/test_repo_hygiene.py:185: none of PLANET_API_KEY, PL_API_KEY, USGS_API_KEY, CEI_DATABASE_URL, CEI_TEST_DATABASE_URL holds a secret in this environment (the local database uses trust authentication), so there is no value to search for; the pattern scan above still ran
-553 passed, 1 skipped in 18.68s
+562 passed, 1 skipped in 32.02s
 ```
 
 ## 4. No database reachable (NFR-09)
@@ -146,7 +146,7 @@ CEI_TEST_DATABASE_URL="postgresql://cei@127.0.0.1:1/postgres" .venv/bin/python -
 ```
 
 ```text
-78 passed, 476 skipped in 8.66s
+79 passed, 484 skipped in 15.55s
 ```
 
 Lines of that run beginning `FAILED` or `ERROR` (`… | grep -cE '^(FAILED|ERROR)'`):
@@ -166,7 +166,7 @@ reason; columns are count, file, reason:
 58 | tests/pg/test_query.py | no PostgreSQL server reachable through CEI_TEST_DATABASE_URL or the local default (OperationalError); start one with scripts/pg_local.sh start
 1 | tests/pg/test_repo_hygiene.py | none of PLANET_API_KEY, PL_API_KEY, USGS_API_KEY, CEI_DATABASE_URL, CEI_TEST_DATABASE_URL holds a secret in this environment (the local database uses trust authentication), so there is no value to search for; the pattern scan above still ran
 39 | tests/pg/test_scene_loader.py | no PostgreSQL server reachable at 127.0.0.1:1 (OperationalError); start one with scripts/pg_local.sh start or set CEI_TEST_DATABASE_URL
-134 | tests/pg/test_schema_constraints.py | no PostgreSQL server reachable at 127.0.0.1:1 (OperationalError); start one with scripts/pg_local.sh start or set CEI_TEST_DATABASE_URL
+142 | tests/pg/test_schema_constraints.py | no PostgreSQL server reachable at 127.0.0.1:1 (OperationalError); start one with scripts/pg_local.sh start or set CEI_TEST_DATABASE_URL
 26 | tests/pg/test_seed_and_end_to_end.py | no PostgreSQL server reachable at 127.0.0.1:1 (OperationalError); start one with scripts/pg_local.sh start or set CEI_TEST_DATABASE_URL
 25 | tests/pg/test_store.py | no PostgreSQL server reachable at 127.0.0.1:1 (OperationalError); start one with scripts/pg_local.sh start or set CEI_TEST_DATABASE_URL
 34 | tests/pg/test_validate.py | no PostgreSQL server reachable through CEI_TEST_DATABASE_URL or the local default (OperationalError); start one with scripts/pg_local.sh start
@@ -199,11 +199,11 @@ counted per file with `awk` over the `PASSED` / `SKIPPED` / `FAILED` / `ERROR` r
 | `tests/pg/test_repo_hygiene.py` | 24 | 23 | 1 | 0 |
 | `tests/pg/test_results_script.py` | 16 | 16 | 0 | 0 |
 | `tests/pg/test_scene_loader.py` | 42 | 42 | 0 | 0 |
-| `tests/pg/test_schema_constraints.py` | 145 | 145 | 0 | 0 |
+| `tests/pg/test_schema_constraints.py` | 154 | 154 | 0 | 0 |
 | `tests/pg/test_seed_and_end_to_end.py` | 28 | 28 | 0 | 0 |
 | `tests/pg/test_store.py` | 34 | 34 | 0 | 0 |
 | `tests/pg/test_validate.py` | 37 | 37 | 0 | 0 |
-| **Total** | 562 | 561 | 1 | 0 |
+| **Total** | 571 | 570 | 1 | 0 |
 
 Written for the test deliverable: `tests/pg/test_schema_constraints.py`,
 `tests/pg/test_seed_and_end_to_end.py`, `tests/pg/test_repo_hygiene.py`, and new fixtures in
@@ -238,7 +238,6 @@ run on the server above (127.0.0.1:55432) through the same connection the tests 
 
 ```text
 cei
-cei_merge30
 postgres
 template0
 template1
