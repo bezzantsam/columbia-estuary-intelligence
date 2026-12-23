@@ -9,14 +9,14 @@ IDs are those of `docs/iee505/REQUIREMENTS.md`; the per-criterion verdicts are i
 
 | Item | Value (command output) |
 |---|---|
-| Date of the runs (UTC) | 2026-12-23T00:53Z |
+| Date of the runs (UTC) | 2026-12-23T01:00Z |
 | Machine | Darwin 25.2.0 arm64 |
 | Python | Python 3.14.7 (`.venv/bin/python --version`) |
 | Test and driver libraries | psycopg 3.3.10; pytest 9.2.0 |
 | PostgreSQL server | PostgreSQL 17.12 (Homebrew) on aarch64-apple-darwin25.6.0, compiled by Apple clang version 21.0.0 (clang-2100.4.1.1), 64-bit |
 | Server address | 127.0.0.1:55432; taken from `CEI_TEST_DATABASE_URL` (the connection string is not recorded). On the default address this is the local cluster started by `scripts/pg_local.sh` (trust authentication, no password) |
 | Branch | `feature/iee505-information-system` |
-| Commit under test (`git rev-parse HEAD`) | `eb1f3421c0702c60388e0ea213c15ce3594441b4` |
+| Commit under test (`git rev-parse HEAD`) | `e7861604526cdd9a5bdb46c7926cb5faae6bdb2b` |
 
 The runs were made on a clean working tree of that commit: the script that writes this file
 (`scripts/iee505_test_results.py`) refuses to run when `git status --short` lists anything other
@@ -78,7 +78,7 @@ SKIPPED [1] tests/ingest/test_wdfw_crc.py:282: could not import 'pypdf': No modu
 SKIPPED [3] tests/ingest/test_wdfw_crc.py:568: could not import 'pypdf': No module named 'pypdf'
 SKIPPED [1] tests/pg/test_repo_hygiene.py:185: none of PLANET_API_KEY, PL_API_KEY, USGS_API_KEY, CEI_DATABASE_URL, CEI_TEST_DATABASE_URL holds a secret in this environment (the local database uses trust authentication), so there is no value to search for; the pattern scan above still ran
 SKIPPED [1] tests/test_plume_view.py:86: could not import 'imageio_ffmpeg': No module named 'imageio_ffmpeg'
-1050 passed, 14 skipped in 23.32s
+1050 passed, 14 skipped in 23.20s
 ```
 
 Second run (exit status 0):
@@ -99,13 +99,13 @@ Second run (exit status 0):
 ........................................................................ [ 88%]
 ...............................s........................................ [ 94%]
 .......................................................                  [100%]
-1050 passed, 14 skipped in 23.41s
+1050 passed, 14 skipped in 22.91s
 ```
 
 `.venv/bin/python -m pytest --collect-only -q | tail -1` prints:
 
 ```text
-1063 tests collected in 0.47s
+1063 tests collected in 0.48s
 ```
 
 The run reports one more result than the number of collected tests because
@@ -134,7 +134,7 @@ Exit status 0:
 ..................................................                       [100%]
 =========================== short test summary info ============================
 SKIPPED [1] tests/pg/test_repo_hygiene.py:185: none of PLANET_API_KEY, PL_API_KEY, USGS_API_KEY, CEI_DATABASE_URL, CEI_TEST_DATABASE_URL holds a secret in this environment (the local database uses trust authentication), so there is no value to search for; the pattern scan above still ran
-553 passed, 1 skipped in 18.94s
+553 passed, 1 skipped in 18.68s
 ```
 
 ## 4. No database reachable (NFR-09)
@@ -146,7 +146,7 @@ CEI_TEST_DATABASE_URL="postgresql://cei@127.0.0.1:1/postgres" .venv/bin/python -
 ```
 
 ```text
-78 passed, 476 skipped in 8.73s
+78 passed, 476 skipped in 8.66s
 ```
 
 Lines of that run beginning `FAILED` or `ERROR` (`… | grep -cE '^(FAILED|ERROR)'`):
@@ -179,8 +179,8 @@ nested copy of this same check). The same behaviour is asserted on every normal 
 `tests/pg/test_repo_hygiene.py::test_database_tests_skip_with_a_reason_when_no_server_is_reachable`.
 
 Not covered by this run: the absence of network access is not enforced, and the case "psycopg is
-not installed" was not run (only the import of the package without the driver is tested, by
-`tests/pg/test_store.py::test_package_imports_without_psycopg_installed`).
+not installed" was not run here. The `tests` job of `.github/workflows/ci.yml` runs the suite without
+the driver; its `postgres-tests` job runs `tests/pg` against a PostgreSQL 17 server.
 
 ## 5. Test counts per file (this project's tests)
 
