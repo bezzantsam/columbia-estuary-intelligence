@@ -33,7 +33,8 @@ Checks marked *error* fail the command; checks marked *warning* are reported and
   and observations may be labelled synthetic without a prefix, as the schema allows.
 * ``observation_values_outside_plausible_range`` and
   ``condition_values_outside_plausible_range`` (**warning**): values outside the
-  ``cei.variable`` plausible bounds. A warning by design: the store *screens* such values
+  plausible bounds (observations: as flagged by the view, which uses ``cei.dataset_range``
+  before ``cei.variable``; conditions: ``cei.variable``). A warning by design: the store *screens* such values
   (``cei.observations_screened.screen_flag``) and never rejects or alters what a provider
   reported, so their presence is information for a reader, not a loading defect.
 

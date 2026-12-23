@@ -35,7 +35,7 @@ flowchart LR
         RS["run_source()<br/>run lineage, commit per window"]
         IS["insitu.py<br/>station values at the overpass"]
         FS["first_scene.py (Planet)<br/>first_scene_sentinel.py"]
-        REC[/"first_scene_record.json<br/>25 real Sentinel-2 records<br/>results/first_scenes/"/]
+        REC[/"first_scene_record.json<br/>30 real Sentinel-2 records<br/>results/first_scenes/"/]
         F --> RS
         IS --> FS --> REC
     end
@@ -51,8 +51,8 @@ flowchart LR
 
     subgraph PG["4 PostgreSQL, schema cei (new)"]
         direction TB
-        MIG["migrate.py<br/>db/migrations/0001-0006, seed"]
-        T1[("source, variable, station,<br/>ingest_run, raw_file, observation")]
+        MIG["migrate.py<br/>db/migrations/0001-0007, seed"]
+        T1[("source, variable, dataset_range,<br/>station, ingest_run, raw_file, observation")]
         T2[("scene, scene_check, scene_feature,<br/>scene_condition, scene_tide_change,<br/>season")]
         V["Views<br/>v_scene_conditions<br/>v_scene_nearest_observation<br/>observations_screened"]
         MIG -. "creates" .-> T1
@@ -115,7 +115,7 @@ All paths are relative to the repository root; `pg/` is `src/estuary_intelligenc
 | Scene producers (existing) | Select one scene, read station values at the overpass, compute masked features, write one record file | `src/estuary_intelligence/first_scene.py`, `first_scene_sentinel.py`, `insitu.py` | CLI `python -m estuary_intelligence.first_scene`; output `first_scene_record.json` |
 | Scene loader (new) | Parse a record file, convert to canonical units, write scene, checks, features, conditions, tide changes | `pg/scenes.py` | `load_scene_records(paths, store) -> SceneLoadReport`; CLI `load-scenes` |
 | SQLite copy (new) | Copy stations, a window of observations and their raw-file rows from a SQLite store opened read-only | `pg/cli.py` (`copy_sqlite`) | CLI `copy-sqlite --sqlite PATH --source ID --start D --end D` |
-| Migration runner (new) | Apply `db/migrations/*.sql` in name order, once each, recording file hashes; optional synthetic seed | `pg/migrate.py`, `db/migrations/0001…0006`, `db/seeds/synthetic_seed.sql` | CLI `migrate [--status] [--seed]` |
+| Migration runner (new) | Apply `db/migrations/*.sql` in name order, once each, recording file hashes; optional synthetic seed | `pg/migrate.py`, `db/migrations/0001…0007`, `db/seeds/synthetic_seed.sql` | CLI `migrate [--status] [--seed]` |
 | Query module (new) | Filtered, paged, read-only queries returning JSON-ready dictionaries | `pg/query.py` | `list_scenes`, `get_scene`, `list_stations`, `list_variables`, `list_observations`, `migration_status` |
 | HTTP API (new) | Route GET/HEAD requests to the query module; validate parameters; JSON errors | `pg/api.py` | `GET /health`, `/scenes`, `/scenes/{provider}/{provider_scene_id}`, `/stations`, `/variables`, `/observations`, `/openapi.json` (`API_REFERENCE.md`) |
 | Validation command (new) | Count offending rows per data-quality rule; compare the database with the record files | `pg/validate.py` | CLI `validate [--records-dir DIR]`; exit 0, 1 or 2 |
@@ -314,8 +314,8 @@ flowchart LR
    that owns the tables, kept out of files and browsers.
 3. `python -m estuary_intelligence.pg migrate` against it. The migrations use no extension and no
    superuser-only statement, but this has been verified on local PostgreSQL only.
-4. A decision on whether to expose schema `cei` through Supabase's REST API. Migrations 0005 and
-   0006 are written to limit `anon` and `authenticated` to `SELECT`; those statements have never
+4. A decision on whether to expose schema `cei` through Supabase's REST API. Migrations 0005,
+   0006 and 0007 are written to limit `anon` and `authenticated` to `SELECT`; those statements have never
    executed, because the roles do not exist on the local cluster.
 5. A host for the read API if the project's own API is wanted rather than Supabase's REST layer:
    a production WSGI server instead of `wsgiref`, TLS, and authentication or a rate limit.
@@ -327,7 +327,7 @@ A summary only; the full matrix is `TRACEABILITY.md`.
 
 | Requirements | Component |
 |---|---|
-| FR-01 – FR-10 | `db/migrations/0001…0006`, `pg/migrate.py` |
+| FR-01 – FR-10 | `db/migrations/0001…0007`, `pg/migrate.py` |
 | FR-11, FR-12, FR-18, FR-30 – FR-32 | `pg/store.py`, `ingest/core.py` `run_source` |
 | FR-13 – FR-17, FR-33 | `pg/scenes.py` |
 | FR-19, FR-20, FR-24, FR-25, FR-29 | `pg/query.py` |
