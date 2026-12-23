@@ -9,13 +9,17 @@ merge record). **Nothing has been deployed.** Before the merge the branch took i
 `feature/dashboard` at `30e17ee`, which has 30 scene records instead of 25; the tests now count the
 record files, and `TEST_RESULTS.md` was regenerated. The table in section 2 is the earlier run.
 
+**Added after the merge** on branch `feature/pg-dataset-screening-ranges`: migration `0007`, which gives
+the PostgreSQL screen the SATURN-02 salinity bounds SQLite already had (`DATA_MODEL.md` §4.1). It was
+not part of the independent verification.
+
 ## 1. What was built
 
 | # | Deliverable | Where |
 |---|---|---|
 | 1 | Requirements: stakeholders, questions, 33 functional and 12 non-functional requirements, user stories, 30 acceptance criteria, scope, risks | `docs/iee505/REQUIREMENTS.md` |
 | 2 | Data model: ER diagram (Mermaid source and rendered images) and data dictionary | `docs/iee505/DATA_MODEL.md`, `er_diagram.mmd`, `er_diagram.svg`, `er_diagram.png` |
-| 3 | Database: six PostgreSQL migrations for schema `cei`, a seed whose rows are all labelled synthetic, a migration runner and a local cluster script | `db/migrations/`, `db/seeds/synthetic_seed.sql`, `src/estuary_intelligence/pg/migrate.py`, `scripts/pg_local.sh` |
+| 3 | Database: seven PostgreSQL migrations for schema `cei`, a seed whose rows are all labelled synthetic, a migration runner and a local cluster script | `db/migrations/`, `db/seeds/synthetic_seed.sql`, `src/estuary_intelligence/pg/migrate.py`, `scripts/pg_local.sh` |
 | 4 | External API access: Planet, Sentinel-2 STAC, NOAA CO-OPS, USGS, NDBC, NCEI, OISST, CMOP; mapping into the model | `docs/iee505/API_ACCESS.md` |
 | 5 | Ingestion: a PostgreSQL store the existing parsers write to unchanged, a scene-record loader, a bounded copy from the existing SQLite store | `src/estuary_intelligence/pg/store.py`, `scenes.py`, `cli.py` |
 | 6 | Read layer: query module, read-only JSON API, validation command | `src/estuary_intelligence/pg/query.py`, `api.py`, `validate.py`; `docs/iee505/API_REFERENCE.md` |
@@ -90,8 +94,8 @@ re-verified**):
 
 ## 4. Decisions needed from the owner
 
-1. **SATURN-02 salinity bounds.** The SQLite screen has tighter bounds for this buoy; the PostgreSQL
-   screen does not (`DATA_MODEL.md` §4.1). Closing the gap needs a new migration.
+1. **SATURN-02 salinity bounds.** Decided: the owner asked for the gap to be closed, and migration
+   `0007` does it (`DATA_MODEL.md` §4.1). An existing database needs `pg migrate` once.
 2. **Planet.** Whether to run one real PlanetScope scene (uses quota; licensed, noncommercial terms).
    The account's quota, expiry, download and publication terms are not recorded in the repository.
 3. **Supabase.** Whether a hosted project is wanted for the submission.

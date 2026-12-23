@@ -98,8 +98,9 @@ Design decisions and the alternatives rejected are in `ARCHITECTURE.md` §5. The
 
 ### 4.2 Data model
 
-Thirteen tables in schema `cei` (`DATA_MODEL.md` §2). Reference data: `source`, `variable` (88
-variables with one canonical unit each), `season`. Bulk data: `station`, `ingest_run`, `raw_file`,
+Fourteen tables in schema `cei` (`DATA_MODEL.md` §2). Reference data: `source`, `variable` (88
+variables with one canonical unit each), `dataset_range` (tighter screening bounds for single
+datasets), `season`. Bulk data: `station`, `ingest_run`, `raw_file`,
 `observation`. Scene data: `scene`, `scene_check`, `scene_feature`, `scene_condition`,
 `scene_tide_change`. Bookkeeping: `schema_migrations`.
 

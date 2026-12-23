@@ -17,6 +17,8 @@ erDiagram
     variable ||--o{ scene_condition : "is a value of"
     station ||--o{ scene_condition : "read at"
     station ||--o{ scene_tide_change : "read at"
+    source ||--o{ dataset_range : "has"
+    variable ||--o{ dataset_range : "narrowed by"
 
     source {
         text source_id PK
@@ -29,6 +31,14 @@ erDiagram
         text canonical_unit "unique with variable"
         float8 plausible_min
         float8 plausible_max
+    }
+    dataset_range {
+        text source_id PK, FK
+        text dataset PK
+        text variable PK, FK
+        float8 plausible_min "used before the variable's own"
+        float8 plausible_max
+        text reason
     }
     ingest_run {
         text run_id PK

@@ -13,7 +13,7 @@ flowchart LR
         RS["run_source()<br/>run lineage, commit per window"]
         IS["insitu.py<br/>station values at the overpass"]
         FS["first_scene.py (Planet)<br/>first_scene_sentinel.py"]
-        REC[/"first_scene_record.json<br/>25 real Sentinel-2 records<br/>results/first_scenes/"/]
+        REC[/"first_scene_record.json<br/>30 real Sentinel-2 records<br/>results/first_scenes/"/]
         F --> RS
         IS --> FS --> REC
     end
@@ -29,8 +29,8 @@ flowchart LR
 
     subgraph PG["4 PostgreSQL, schema cei (new)"]
         direction TB
-        MIG["migrate.py<br/>db/migrations/0001-0006, seed"]
-        T1[("source, variable, station,<br/>ingest_run, raw_file, observation")]
+        MIG["migrate.py<br/>db/migrations/0001-0007, seed"]
+        T1[("source, variable, dataset_range,<br/>station, ingest_run, raw_file, observation")]
         T2[("scene, scene_check, scene_feature,<br/>scene_condition, scene_tide_change,<br/>season")]
         V["Views<br/>v_scene_conditions<br/>v_scene_nearest_observation<br/>observations_screened"]
         MIG -. "creates" .-> T1

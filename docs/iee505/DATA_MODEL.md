@@ -11,6 +11,7 @@ Schema `cei`, PostgreSQL 15+ (developed on 17.12), Supabase-compatible. Defined 
 | `db/migrations/0004_views_functions.sql` | `observations_screened`, `nearest_observation()`, `v_scene_conditions`, `v_scene_nearest_observation` |
 | `db/migrations/0005_row_level_security.sql` | row-level security, read-only policies, guarded Supabase grants |
 | `db/migrations/0006_revoke_truncate_and_sqlite_copy_mode.sql` | no new object: revokes every table privilege except `SELECT` from `PUBLIC` (and from `anon` / `authenticated` where they exist), corrects the header comment of 0005 (section 7), and adds `sqlite_copy` to the `ingest_run.mode` CHECK |
+| `db/migrations/0007_dataset_screening_ranges.sql` | `dataset_range` with six reference rows (SATURN-02 salinity), its read-only policy and grants; replaces the view `observations_screened` so that it uses them |
 | `db/seeds/synthetic_seed.sql` | optional fixture rows, all synthetic (section 9) |
 
 **What is and is not in the database.** The migrations create an empty schema plus vocabulary rows;
@@ -24,7 +25,7 @@ features are **unvalidated reflectance proxies**; no table, view or column here 
 
 Source: `docs/iee505/er_diagram.mmd` (identical to the block below). Rendered with
 `@mermaid-js/mermaid-cli` 12.2.0 to `docs/iee505/er_diagram.svg` and `docs/iee505/er_diagram.png`.
-The diagram shows every column of eight tables and abridges four: `scene` (28 of 47 columns),
+The diagram shows every column of nine tables and abridges four: `scene` (28 of 47 columns),
 `scene_feature` (12 of 24), `scene_condition` (14 of 19) and `scene_tide_change` (11 of 14), which
 keep their keys and main columns. `schema_migrations` is not drawn. The dictionary in section 3
 lists every column.
@@ -51,6 +52,8 @@ erDiagram
     variable ||--o{ scene_condition : "is a value of"
     station ||--o{ scene_condition : "read at"
     station ||--o{ scene_tide_change : "read at"
+    source ||--o{ dataset_range : "has"
+    variable ||--o{ dataset_range : "narrowed by"
 
     source {
         text source_id PK
@@ -63,6 +66,14 @@ erDiagram
         text canonical_unit "unique with variable"
         float8 plausible_min
         float8 plausible_max
+    }
+    dataset_range {
+        text source_id PK, FK
+        text dataset PK
+        text variable PK, FK
+        float8 plausible_min "used before the variable's own"
+        float8 plausible_max
+        text reason
     }
     ingest_run {
         text run_id PK
@@ -222,6 +233,7 @@ erDiagram
 |---|---|---|---|
 | `source` | `source_id` | | |
 | `variable` | `variable` | `(variable, canonical_unit)` | |
+| `dataset_range` | `(source_id, dataset, variable)` | | `source_id` → `source`; `variable` → `variable` |
 | `ingest_run` | `run_id` | `(run_id, data_origin)` | `source_id` → `source` |
 | `station` | `(source_id, station_id)` | | `source_id` → `source` |
 | `raw_file` | `raw_file_id` (identity) | | `source_id` → `source`; `run_id` → `ingest_run` |
@@ -280,6 +292,20 @@ Seeded rows: the 16 ids of `REGISTRY` (0002) and `scene_records` (0003), the lin
 88 variables, 57 with a range, generated from **units** at commit `1df29c7` by a script, not typed.
 Verified equal to the two dictionaries after migration (section 10). Bounds only *flag* observations
 (`observations_screened`); they never reject one.
+
+#### `dataset_range` — bounds for one dataset (migration 0007)
+
+| Column | Type | Null? | Unit | Constraint | Meaning | Maps from |
+|---|---|---|---|---|---|---|
+| `source_id` | text | no | | PK; FK `source` | pipeline | **units** `SITE_RANGES` key, part 1 |
+| `dataset` | text | no | | PK; not empty | dataset, as in `observation.dataset` | **units** `SITE_RANGES` key, part 2 |
+| `variable` | text | no | | PK; FK `variable` | canonical variable name | **units** `SITE_RANGES` key, part 3 |
+| `plausible_min` | float8 | no | canonical | min ≤ max | inclusive lower bound, used instead of the variable's | **units** `SITE_RANGES[…][0]` |
+| `plausible_max` | float8 | no | canonical | | inclusive upper bound, used instead of the variable's | **units** `SITE_RANGES[…][1]` |
+| `reason` | text | no | | not empty | why this dataset has its own bounds | comment above **units** `SITE_RANGES` |
+
+Six rows: salinity of the SATURN-02 buoy at 1 m (5 to 42) and at 6, 11, 16, 21 and 35 m (25 to 42).
+A test compares them with `SITE_RANGES`, so a change in the code needs a new migration.
 
 ### 3.3 `ingest_run` — one run of one source
 
@@ -548,13 +574,19 @@ Rules enforced by CHECK constraints:
 ### 4.1 `cei.observations_screened` (view)
 
 Every column of `observation` plus `screen_flag`: `null_value` when `value` is NULL; otherwise
-`no_range_defined` when the variable has no range; otherwise `pass` or `out_of_plausible_range`
-(bounds inclusive). Port of `Store._create_screen_view` in **core**; the SQLite view inlined the
-ranges, this one joins `variable`.
+`no_range_defined` when neither its dataset nor its variable has a range; otherwise `pass` or
+`out_of_plausible_range` (bounds inclusive). The range in `dataset_range` is used where there is one,
+else the range in `variable`. Port of `Store._create_screen_view` in **core**; the SQLite view inlines
+the ranges, this one joins the two tables.
 
-Known difference: on 2026-12-22 the SQLite view gained tighter salinity bounds for one buoy
-(**units** `SITE_RANGES`, `cmop_saturn` SATURN-02). This view does not have them, so out-of-water
-SATURN-02 salinity that SQLite flags can still show as `pass` here.
+Before migration 0007 the view had only the general ranges, so SATURN-02 salinity read while the
+sensors were out of the water was flagged in SQLite and passed here. Both views now give the same
+flags (`tests/pg/test_schema_constraints.py::test_observations_screened_gives_the_flags_of_the_sqlite_view`,
+SYNTHETIC values at the bounds). Also checked once by hand on 2026-12-22 with real rows: `cmop_saturn`,
+2025-07-09 to 2025-07-19, copied with `copy-sqlite` to a scratch database. All 44,686 rows had the
+same flag in both stores; 306 SATURN-02 salinity rows that the general range passes were flagged.
+Scene conditions record a station but no dataset, so the validation
+check on them uses the general ranges only; salinity is not a scene condition.
 
 ### 4.2 `cei.nearest_observation(p_variable text, p_station_id text, p_at timestamptz, p_tolerance interval, p_source_id text DEFAULT NULL)`
 
@@ -749,8 +781,8 @@ text directly. Clients should run with `TIME ZONE 'UTC'` so values print as they
 | `raw_files` | `raw_file` | adds identity PK `raw_file_id`; `request_params_json` TEXT → `request_params` jsonb; FKs to `source`, `ingest_run` |
 | `ingest_runs` | `ingest_run` | window TEXT → `date`; times → `timestamptz`; CHECK on `mode`, `status`, ordering; adds `data_origin`, modes `scene_load` and `sqlite_copy` |
 | `schema_info` (key/value, `schema_version`) | `schema_migrations` | one row per applied file with its SHA-256 |
-| — | `source`, `variable` | new lookup tables (SQLite had the vocabulary only in Python) |
-| view `observations_screened` | view `observations_screened` | same flags except the SATURN-02 salinity bounds (§4.1); ranges come from `variable` |
+| — | `source`, `variable`, `dataset_range` | new lookup tables (SQLite had the vocabulary only in Python) |
+| view `observations_screened` | view `observations_screened` | same flags; ranges come from `dataset_range`, then `variable` (§4.1) |
 | view `nwfsc_dungeness_per_tow` | not ported | fishery trawl view, outside this information system's questions |
 | `bathymetry_assets` | not ported | bathymetry catalog is outside scope; its runs (`mode = 'catalog'`) can still be recorded |
 | `INSERT OR REPLACE` | `INSERT … ON CONFLICT … DO UPDATE` | same latest-wins result without deleting the row |
@@ -775,7 +807,7 @@ Nothing in this deliverable has been run against a Supabase project.
   later. The header comment of `0005_row_level_security.sql` says a non-owner role "can never
   write, even if it is later granted write privileges by mistake"; that sentence is wrong for
   `TRUNCATE` and is **superseded by the header comment of 0006** (an applied migration file is
-  never edited). Tested locally: a role with only `SELECT` is refused `TRUNCATE` on all 13 tables;
+  never edited). Tested locally: a role with only `SELECT` is refused `TRUNCATE` on all 14 tables;
   a role granted `TRUNCATE` by mistake does empty a table while its `INSERT` and `DELETE` are still
   stopped; a mistaken grant to `PUBLIC` made before 0006 is gone after it
   (`tests/pg/test_schema_constraints.py`: `test_a_role_with_only_what_the_migrations_grant_cannot_truncate_or_write`,
@@ -790,7 +822,9 @@ Nothing in this deliverable has been run against a Supabase project.
 - `cei` is not exposed through Supabase's REST API unless it is added to the project's exposed
   schemas. That is a project setting and is left for the owner to decide.
 - A table added by a later migration must enable RLS and add its read policy in that migration,
-  and repeat the revoke of 0006; 0005 and 0006 cover only the tables that exist when they run.
+  and repeat the revoke of 0006; 0005 and 0006 cover only the tables that exist when they run. If a view reads the table, every
+  role that can read the view needs `SELECT` on it too, because the views use the caller's rights:
+  0007 grants it to the roles that hold `SELECT` on `variable`.
 - The `postgresql://…` pooler URL in transaction mode does not support session features; the
   migration runner uses one advisory transaction lock and plain statements, which is compatible,
   but this is untested.

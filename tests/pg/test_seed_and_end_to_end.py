@@ -171,15 +171,15 @@ def test_second_load_applies_no_migration_and_every_step_succeeds_again(loaded):
 def test_every_table_has_the_same_row_count_and_content_digest_after_the_second_load(loaded):
     """AC-22. Run tables are compared in the next test; every other table must be identical."""
     tables = set(loaded.after_first)
-    assert tables == set(loaded.after_second) and len(tables) == 13
+    assert tables == set(loaded.after_second) and len(tables) == 14
     compared = sorted(tables - RUN_TABLES)
-    assert len(compared) == 11
+    assert len(compared) == 12
     different = {t: (loaded.after_first[t], loaded.after_second[t]) for t in compared
                  if loaded.after_first[t] != loaded.after_second[t]}
     assert different == {}
     # The digest is of real content: the loaded tables are not empty.
     for table in ("observation", "station", "scene", "scene_feature", "scene_condition", "scene_tide_change",
-                  "scene_check", "variable", "source", "season", "schema_migrations"):
+                  "scene_check", "variable", "dataset_range", "source", "season", "schema_migrations"):
         assert loaded.after_first[table][0] > 0, table
 
 

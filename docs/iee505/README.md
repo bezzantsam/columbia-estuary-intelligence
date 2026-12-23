@@ -100,7 +100,8 @@ They read the connection from `CEI_DATABASE_URL` and print only `host:port/dbnam
   applied 0004_views_functions.sql  sha256 ddd4a7be…
   applied 0005_row_level_security.sql  sha256 8eb310d3…
   applied 0006_revoke_truncate_and_sqlite_copy_mode.sql  sha256 c2b78b4d…
-6 migration(s) applied, 0 already applied; schema is up to date
+  applied 0007_dataset_screening_ranges.sql  sha256 0ae51326…
+7 migration(s) applied, 0 already applied; schema is up to date
 ```
 
 The trimmed first line is `database: host:port/dbname`, naming the database of `CEI_DATABASE_URL`
@@ -111,7 +112,7 @@ Run it again and it changes nothing:
 
 ```text
 …
-nothing to do: all 6 migration(s) already applied
+nothing to do: all 7 migration(s) already applied
 ```
 
 `migrate --status` lists applied and pending files without changing anything.
@@ -185,13 +186,15 @@ now recorded is checked by
 ### 5.5 Row counts after 5.1–5.4
 
 Counted with `psql "$CEI_DATABASE_URL"` on the scratch database. The counts that do not depend on
-step 5.4 were counted again after migration 0006 (`schema_migrations` 6; `station` 6, `ingest_run`
+step 5.4 were counted again after migration 0006 (which `schema_migrations` then showed as 6; it and
+`dataset_range` are as of migration 0007; `station` 6, `ingest_run`
 5, `observation` 2,004 and `raw_file` 2 before the copy); the rows that include copied data are
 from the earlier run, reproduced by the verifier (`VERIFICATION.md` §3.2):
 
 | Table | Rows | Of which |
 |---|---:|---|
-| `schema_migrations` | 6 | |
+| `schema_migrations` | 7 | |
+| `dataset_range` | 6 | seeded by migration 0007 |
 | `variable` | 88 | seeded by migration 0002 |
 | `source` | 20 | 16 pipelines + `scene_records` (migrations) + 3 synthetic seed sources |
 | `season` | 4 | |
@@ -251,7 +254,7 @@ curl -s http://127.0.0.1:8765/health
 ```
 
 ```json
-{"status":"ok","api_version":"1.0.0","read_only":true,"database":{"reachable":true,"migrations_applied":6,"latest_migration":"0006_revoke_truncate_and_sqlite_copy_mode.sql"}}
+{"status":"ok","api_version":"1.0.0","read_only":true,"database":{"reachable":true,"migrations_applied":7,"latest_migration":"0007_dataset_screening_ranges.sql"}}
 ```
 
 **Scenes in a date range, filtered by a recorded condition**
@@ -426,7 +429,7 @@ run. The others are taken from `scripts/pg_local.sh`, `pg/migrate.py` and `pg/st
 | Requirements, user stories, acceptance criteria | `docs/iee505/REQUIREMENTS.md` |
 | Data model, data dictionary | `docs/iee505/DATA_MODEL.md` |
 | ER diagram | `docs/iee505/er_diagram.mmd`, `.svg`, `.png` |
-| Migrations and synthetic seed | `db/migrations/0001…0006_*.sql`, `db/seeds/synthetic_seed.sql` |
+| Migrations and synthetic seed | `db/migrations/0001…0007_*.sql`, `db/seeds/synthetic_seed.sql` |
 | Local database script | `scripts/pg_local.sh` |
 | Access to external providers | `docs/iee505/API_ACCESS.md` |
 | Ingestion layer | `src/estuary_intelligence/pg/store.py`, `scenes.py`, `cli.py`, `migrate.py` |
