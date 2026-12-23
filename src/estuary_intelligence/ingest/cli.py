@@ -6,6 +6,7 @@
     python -m estuary_intelligence.ingest update --source all
     python -m estuary_intelligence.ingest export --source ndbc --output outputs/ndbc.csv
     python -m estuary_intelligence.ingest bathymetry-catalog
+    python -m estuary_intelligence.ingest dashboard
     python -m estuary_intelligence.ingest fetch-asset usace_ehydro:CL_07_PIL_20240917_CS
     python -m estuary_intelligence.ingest bathymetry-datum --limit 25
 
@@ -65,7 +66,15 @@ def main(argv: list[str] | None = None) -> int:
     d.add_argument("--redo", action="store_true", help="re-read surveys already read")
     d.add_argument("--pause", type=float, default=1.0, help="seconds between surveys")
     d.add_argument("--summary-only", action="store_true", help="print stored counts without fetching")
+    dash = sub.add_parser("dashboard", help="write the self-contained HTML dashboard")
+    dash.add_argument("--output", type=Path, default=Path("outputs/dashboard/index.html"))
     args = p.parse_args(argv)
+
+    if args.command == "dashboard":
+        from .dashboard import build_dashboard
+        payload = build_dashboard(args.data_dir / "processed" / "cei.sqlite", args.output)
+        print(f"wrote {args.output} ({payload['total_rows']} observations, {len(payload['health'])} sources)")
+        return 0
 
     if args.command == "sources":
         for sid, cls in sorted(REGISTRY.items()):

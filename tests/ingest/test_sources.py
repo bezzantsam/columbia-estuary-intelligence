@@ -1,10 +1,11 @@
 """Per-pipeline parser tests against real, trimmed provider responses."""
+import dataclasses
 from datetime import date
 import json
 
 import pytest
 
-from estuary_intelligence.ingest.core import Fetcher, Request, run_source
+from estuary_intelligence.ingest.core import Fetcher, Request, run_source, update_window
 from estuary_intelligence.ingest.sources import REGISTRY, get_source
 from estuary_intelligence.ingest.sources.erddap_oisst import ErddapOisst
 from estuary_intelligence.ingest.sources.ncei_ghcnd import NceiGhcnd
@@ -40,6 +41,13 @@ def test_coops_plan_uses_utc_metric_and_datum():
     assert wl.params["time_zone"] == "gmt" and wl.params["units"] == "metric"
     assert wl.params["datum"] == "MLLW" and wl.params["begin_date"] == "20261101"
     assert "datum" not in next(r for r in reqs if r.dataset == "wind").params
+
+
+def test_coops_predictions_reach_three_days_past_the_window():
+    reqs = {r.dataset: r for r in NoaaCoops().plan(date(2026, 12, 1), date(2026, 12, 21))
+            if r.station_id == "9439040"}
+    assert reqs["predictions"].params["end_date"] == "20261224"
+    assert reqs["water_level"].params["end_date"] == "20261221"   # observations stop at the window
 
 
 def test_coops_water_level_keeps_flags_datum_and_coordinates():
@@ -136,6 +144,9 @@ def test_ndbc_plan_mixes_annual_monthly_and_realtime_files():
     assert urls[0].endswith("realtime2/46029.txt")                 # first, so archives override it
     assert any(u.endswith("historical/stdmet/46029h2025.txt.gz") for u in urls)
     assert any(u.endswith("stdmet/Nov/46029.txt") for u in urls)
+    assert any(u.endswith("stdmet/Nov/46029b2026.txt.gz") for u in urls)
+    assert any(u.endswith("stdmet/Jun/4602962026.txt.gz") for u in urls)   # real file name seen 2026-12-21
+    assert any(u.endswith("stdmet/Oct/46029a2026.txt.gz") for u in urls)
     assert not any("stdmet/Dec/" in u for u in urls)               # current month: realtime only
     old = [r.url for r in src.plan(date(2010, 1, 1), date(2010, 12, 31))]
     assert old == ["https://www.ndbc.noaa.gov/data/historical/stdmet/46029h2010.txt.gz"]
@@ -208,28 +219,96 @@ def test_ncei_empty_window_is_a_note():
 
 # --- ERDDAP OISST ----------------------------------------------------------
 
-def test_oisst_plan_reads_coverage_end_and_clips_request():
-    session = FakeSession([("info/ncdcOisst21Agg_LonPM180", FakeResponse(
-        fixture_bytes("erddap_oisst_info_excerpt.csv"), ctype="text/csv"))])
+def _oisst_session():
+    return FakeSession([
+        ("info/ncdcOisst21Agg_LonPM180", FakeResponse(fixture_bytes("erddap_oisst_info_excerpt.csv"), ctype="text/csv")),
+        ("info/ncdcOisst21NrtAgg_LonPM180", FakeResponse(fixture_bytes("erddap_oisst_nrt_info_excerpt.csv"), ctype="text/csv")),
+    ])
+
+
+def _oisst_src():
+    return ErddapOisst(coverage_end=date(2026, 11, 28), prelim_coverage_end=date(2026, 12, 20),
+                       prelim_coverage_start=date(2020, 5, 4))
+
+
+def test_oisst_plan_reads_coverage_end_and_clips_each_product():
     src = ErddapOisst()
-    reqs = src.plan(date(2026, 11, 20), date(2026, 12, 15), Fetcher(None, session=session))
-    assert len(reqs) == 1 and "2026-11-28T12" in reqs[0].url and "2026-12-15" not in reqs[0].url
-    assert src.plan(date(2026, 12, 1), date(2026, 12, 15), None) == []
+    reqs = src.plan(date(2026, 11, 20), date(2026, 12, 15), Fetcher(None, session=_oisst_session()))
+    assert [r.dataset for r in reqs] == ["oisst_v21_daily", "oisst_v21_daily_preliminary"]
+    final, prelim = reqs
+    assert "griddap/ncdcOisst21Agg_LonPM180.csv" in final.url
+    assert "2026-11-28T12" in final.url and "2026-12-15" not in final.url
+    assert "griddap/ncdcOisst21NrtAgg_LonPM180.csv" in prelim.url
+    assert "2026-12-15T12" in prelim.url                       # preliminary reaches past the final's end
+    # a window entirely after the final's end only asks for the preliminary product
+    only = src.plan(date(2026, 12, 1), date(2026, 12, 15), None)
+    assert [r.dataset for r in only] == ["oisst_v21_daily_preliminary"]
+    # before the preliminary product starts (2020-05-04) only the final is requested
+    old = src.plan(date(2019, 1, 1), date(2019, 1, 31), None)
+    assert [r.dataset for r in old] == ["oisst_v21_daily"]
 
 
 def test_oisst_cells_become_stations_with_daily_utc_values():
-    src = ErddapOisst(coverage_end=date(2026, 11, 28))
+    src = _oisst_src()
     req = src.plan(date(2026, 11, 1), date(2026, 11, 1))[0]
     _, res = fetch_one(src, req, fixture_bytes("erddap_oisst_20261101.csv"), ctype="text/csv")
     assert len(res.observations) == 6 and len(res.stations) == 6
     assert res.observations[0].timestamp_utc == "2026-11-01T00:00:00Z"
     assert res.observations[0].time_basis == "utc_day"
     assert res.observations[0].station_id == "oisst_46.125_-124.625"
+    assert {o.dataset for o in res.observations} == {"oisst_v21_daily"}
     _check_common(res.observations)
 
 
+def test_oisst_preliminary_rows_parse_with_separate_dataset_key():
+    # Real ERDDAP response for ncdcOisst21NrtAgg_LonPM180, captured 2026-12-21.
+    src = _oisst_src()
+    req = src.plan(date(2026, 11, 1), date(2026, 11, 1))[1]
+    _, res = fetch_one(src, req, fixture_bytes("erddap_oisst_nrt_20261101.csv"), ctype="text/csv")
+    assert len(res.observations) == 6 and len(res.stations) == 6
+    assert {o.dataset for o in res.observations} == {"oisst_v21_daily_preliminary"}
+    assert {o.source_id for o in res.observations} == {"erddap_oisst"}
+    first = res.observations[0]
+    assert first.station_id == "oisst_46.125_-124.625" and first.timestamp_utc == "2026-11-01T00:00:00Z"
+    assert first.value == 12.58 and first.original_value == "12.58" and first.time_basis == "utc_day"
+    _check_common(res.observations)
+
+
+def test_oisst_preliminary_and_final_do_not_collide(store):
+    src = _oisst_src()
+    final_req, prelim_req = src.plan(date(2026, 11, 1), date(2026, 11, 1))
+    _, final = fetch_one(src, final_req, fixture_bytes("erddap_oisst_20261101.csv"), ctype="text/csv")
+    _, prelim = fetch_one(src, prelim_req, fixture_bytes("erddap_oisst_nrt_20261101.csv"), ctype="text/csv")
+    # same source, cell, variable, aggregation and day: only the dataset key tells them apart
+    f, p = final.observations[0], prelim.observations[0]
+    assert (f.source_id, f.station_id, f.variable, f.aggregation, f.timestamp_utc) == \
+           (p.source_id, p.station_id, p.variable, p.aggregation, p.timestamp_utc)
+    assert f.dataset != p.dataset and f.value != p.value
+    run_id = store.start_run("erddap_oisst", "backfill", date(2026, 11, 1), date(2026, 11, 1))
+    store.upsert_observations(final.observations + prelim.observations, run_id)
+    store.commit()
+    rows = store.db.execute("SELECT dataset, COUNT(*) FROM observations GROUP BY dataset ORDER BY dataset").fetchall()
+    assert [tuple(r) for r in rows] == [("oisst_v21_daily", 6), ("oisst_v21_daily_preliminary", 6)]
+
+
+def test_oisst_update_window_follows_final_not_preliminary(store):
+    src = _oisst_src()
+    run_id = store.start_run("erddap_oisst", "backfill", date(2026, 11, 1), date(2026, 11, 1))
+    prelim = dataclasses.replace(
+        fetch_one(src, src.plan(date(2026, 11, 1), date(2026, 11, 1))[1],
+                  fixture_bytes("erddap_oisst_nrt_20261101.csv"), ctype="text/csv")[1].observations[0],
+        timestamp_utc="2026-12-20T00:00:00Z")
+    final = fetch_one(src, src.plan(date(2026, 11, 1), date(2026, 11, 1))[0],
+                      fixture_bytes("erddap_oisst_20261101.csv"), ctype="text/csv")[1].observations[0]
+    final = dataclasses.replace(final, timestamp_utc="2026-11-28T00:00:00Z")
+    store.upsert_observations([prelim, final], run_id)
+    store.commit()
+    # newest stored day is 12-20 (preliminary) but updates must restart from the final's 11-28
+    assert update_window(store, src, today=date(2026, 12, 21)) == (date(2026, 11, 14), date(2026, 12, 21))
+
+
 def test_oisst_rejects_unexpected_columns():
-    src = ErddapOisst(coverage_end=date(2026, 11, 28))
+    src = _oisst_src()
     req = src.plan(date(2026, 11, 1), date(2026, 11, 1))[0]
     with pytest.raises(ValueError):
         fetch_one(src, req, b"time,sst\nUTC,K\n", ctype="text/csv")
@@ -241,7 +320,7 @@ def test_registry_has_every_pipeline():
     assert set(REGISTRY) == {"noaa_coops", "noaa_currents", "usgs_waterdata", "ndbc", "ncei_ghcnd",
                              "erddap_oisst", "cmop_saturn", "wdfw_creel", "wdfw_ocean_creel",
                              "nwfsc_trawl", "odfw_buoy10", "odfw_lcr_summary", "odfw_halibut",
-                             "wdfw_crc", "odfw_ocean_salmon"}
+                             "wdfw_crc", "odfw_ocean_salmon", "odfw_ocean_sport"}
     for sid in REGISTRY:
         assert get_source(sid).source_id == sid
 

@@ -28,7 +28,12 @@ def test_plan_encodes_time_constraints_and_skips_pre_coverage_windows():
     assert unquote(r.url).endswith("salinity,salinity_qc&time>=2025-07-01T00:00:00Z&time<2025-07-04T00:00:00Z")
     assert r.station_id == "saturn04" and 404 in r.allow_status
     old = src.plan(date(2010, 1, 1), date(2010, 1, 31))
-    assert [r.dataset for r in old] == ["saturn04_30_F_Oxygen"]   # only dataset reaching back to 2009
+    # datasets reaching back to 2009-2010: oxygen, chlorophyll fluorometer (both saturn04 30 cm)
+    # and saturn03's turbidity sensors
+    assert sorted(r.dataset for r in old) == sorted(
+        d for d, (_, _, first) in DATASETS.items() if first <= date(2010, 1, 31))
+    assert "saturn04_30_F_Oxygen" in {r.dataset for r in old}
+    assert "saturn04_30_B_CT" not in {r.dataset for r in old}
     with pytest.raises(KeyError):
         CmopSaturn(["saturn99_made_up"])
 
@@ -189,3 +194,88 @@ def test_30cm_pair_was_still_reporting_on_2026_12_19():
     do = [r for r in ox.observations if r.variable == "dissolved_oxygen"]
     assert len(do) == 8 and do[-1].timestamp_utc == "2026-12-19T23:43:00Z"
     assert do[-1].value == pytest.approx(6.40830386023757 * 1.42905)
+
+
+# --- Turbidity, chlorophyll fluorometer and extra depths. Real responses captured 2026-12-21
+# --- (fixtures/README.md); turbidity/fluorometer files keep the first 5 rows of the day.
+def _parse(dataset, day, fixture, **kw):
+    src = CmopSaturn()
+    return fetch_one(src, _req(src, dataset, day), fixture_bytes(fixture), ctype="text/csv", **kw)[1]
+
+
+def test_new_dataset_ids_are_the_verified_provider_ids():
+    new = {"saturn02_600_P_CT", "saturn02_1100_P_CT", "saturn02_1600_P_CT", "saturn02_2100_P_CT",
+           "saturn02_3500_P_CT", "saturn02_600_P_Oxygen", "saturn02_3500_P_Oxygen",
+           "saturn03_820_A_CT", "saturn03_820_A_Oxygen", "saturn04_30_F_Turbidity",
+           "saturn03_1300_R_Turbidity", "saturn07_100_F_Fluorometer", "saturn04_620_A_Fluorometer"}
+    assert new <= set(DATASETS)
+    assert all(DATASETS[d][1] in ("CT", "Oxygen", "Turbidity", "Fluorometer") for d in DATASETS)
+    # only sensors that reported in 2024 or later are in the pipeline
+    for gone in ("saturn09_50_F_Turbidity", "saturn03_240_Z_Turbidity", "saturn03_240_A_SUNA",
+                 "saturn04_30_B_Oxygen", "saturn04_860_R_Turbidity"):
+        assert gone not in DATASETS
+
+
+def test_turbidity_request_and_rows_are_ntu_and_keep_depth():
+    src = CmopSaturn(["saturn03_820_A_Turbidity"])
+    req = src.plan(date(2025, 7, 1), date(2025, 7, 1))[0]
+    assert unquote(req.url).endswith("saturn03_820_A_Turbidity.csv?time,latitude,longitude,depth2,"
+                                     "turbidity,turbidity_qc&time>=2025-07-01T00:00:00Z&time<2025-07-02T00:00:00Z")
+    res = _parse("saturn03_820_A_Turbidity", date(2025, 7, 1), "cmop_saturn03_820_A_Turbidity_20250701.csv")
+    assert len(res.observations) == 5
+    first = res.observations[0]
+    assert (first.variable, first.unit, first.original_unit) == ("turbidity_ntu", "NTU", "1")
+    assert first.timestamp_utc == "2025-07-01T00:03:59Z" and first.value == 8.4249
+    assert first.depth_m == pytest.approx(8.20) and first.station_id == "saturn03"
+    assert first.quality_flag == "0" and first.dataset == "saturn03_820_A_Turbidity"
+    assert CANONICAL_UNITS["turbidity_ntu"] == "NTU" and CANONICAL_UNITS["turbidity"] == "FNU"
+    sat07 = _parse("saturn07_100_F_Turbidity", date(2025, 7, 1), "cmop_saturn07_100_F_Turbidity_20250701.csv")
+    assert [r.value for r in sat07.observations][:2] == [42.708, 42.126]
+    assert {r.depth_m for r in sat07.observations} == {1.0}
+    assert {r.station_id for r in sat07.observations} == {"saturn07"}
+    sat04 = _parse("saturn04_30_F_Turbidity", date(2025, 7, 1), "cmop_saturn04_30_F_Turbidity_20250701.csv")
+    assert sat04.observations[0].value == 3.88278 and sat04.observations[0].depth_m == pytest.approx(0.30)
+
+
+def test_chlorophyll_fluorometer_ug_per_l_per_depth():
+    res = _parse("saturn03_820_A_Fluorometer", date(2025, 7, 1), "cmop_saturn03_820_A_Fluorometer_20250701.csv")
+    assert [r.value for r in res.observations] == [6.17, 7.44, 6.2, 5.48, 5.02]
+    r0 = res.observations[0]
+    assert (r0.variable, r0.unit, r0.original_unit, r0.original_value) == (
+        "chlorophyll_fluorescence", "ug/L", "microg/l", "6.17")
+    assert r0.depth_m == pytest.approx(8.20) and r0.station_id == "saturn03"
+    res04 = _parse("saturn04_30_F_Fluorometer", date(2025, 7, 1), "cmop_saturn04_30_F_Fluorometer_20250701.csv")
+    assert res04.observations[0].value == 0.63 and res04.observations[0].quality_flag == "2"
+    assert res04.observations[0].depth_m == pytest.approx(0.30)
+
+
+def test_saturn02_deep_ct_and_oxygen_keep_their_own_depth():
+    ct = _parse("saturn02_600_P_CT", date(2025, 9, 15), "cmop_saturn02_600_P_CT_20250915.csv")
+    assert len(ct.observations) == 6
+    assert {r.depth_m for r in ct.observations} == {6.0} and {r.station_id for r in ct.observations} == {"saturn02"}
+    sal = [r for r in ct.observations if r.variable == "salinity"]
+    assert [r.value for r in sal][:2] == [32.4384, 32.6699]
+    ox = _parse("saturn02_3500_P_Oxygen", date(2025, 9, 15), "cmop_saturn02_3500_P_Oxygen_20250915.csv")
+    do = [r for r in ox.observations if r.variable == "dissolved_oxygen"]
+    assert len(do) == 5 and {r.depth_m for r in ox.observations} == {35.0}
+    assert do[0].value == pytest.approx(3.86783097740841 * 1.42905) and do[0].unit == "mg/L"
+    assert (ct.observations[0].latitude, ct.observations[0].longitude) == (46.17345, -124.12717)
+
+
+def test_turbidity_no_data_window_and_wrong_units_fail_loudly():
+    src = CmopSaturn()
+    req = _req(src, "saturn04_620_A_Turbidity", date(2025, 7, 1))
+    _, res = fetch_one(src, req, fixture_bytes("cmop_nodata_404_saturn04_620_A_Turbidity_20250701.txt"),
+                       status=404, ctype="text/plain")
+    assert res.observations == [] and "no data" in res.note
+    # a provider unit change (here ug/l -> mg/l on the chlorophyll column) must not be stored
+    req = _req(src, "saturn03_820_A_Fluorometer", date(2025, 7, 1))
+    body = fixture_bytes("cmop_saturn03_820_A_Fluorometer_20250701.csv").replace(b"microg/l", b"mg/l", 1)
+    with pytest.raises(ValueError):
+        fetch_one(src, req, body, ctype="text/csv")
+
+
+def test_new_variables_have_plausible_ranges():
+    from estuary_intelligence.ingest.units import PLAUSIBLE_RANGES
+    for v in ("turbidity_ntu", "chlorophyll_fluorescence"):
+        assert v in PLAUSIBLE_RANGES and PLAUSIBLE_RANGES[v][0] <= 0.0 < PLAUSIBLE_RANGES[v][1]

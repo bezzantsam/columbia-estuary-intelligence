@@ -2,7 +2,8 @@
 
 Files (standard meteorological, whitespace text, UTC):
 * past years:      https://www.ndbc.noaa.gov/data/historical/stdmet/{station}h{year}.txt.gz
-* current year:    https://www.ndbc.noaa.gov/data/stdmet/{Mon}/{station}.txt  (only months NDBC has archived)
+* current year:    https://www.ndbc.noaa.gov/data/stdmet/{Mon}/{station}{code}{year}.txt.gz, or
+                   .../{Mon}/{station}.txt for the newest archived month
 * last ~45 days:   https://www.ndbc.noaa.gov/data/realtime2/{station}.txt     (not yet quality-controlled)
 
 Stations (coordinates from https://www.ndbc.noaa.gov/activestations.xml):
@@ -47,6 +48,8 @@ MONTHS = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", 
 REALTIME_DAYS = 45
 
 
+MONTH_CODES = "123456789abc"
+
 class Ndbc:
     source_id = SOURCE_ID
     title = "NOAA NDBC buoy sea-surface temperature, wind, waves and pressure"
@@ -75,8 +78,13 @@ class Ndbc:
                 first = start.month if year == start.year else 1
                 last = end.month if year == end.year else 12
                 for m in range(first, min(last, today.month - 1) + 1):  # completed months only
-                    out.append(Request(f"https://www.ndbc.noaa.gov/data/stdmet/{MONTHS[m - 1]}/{station}.txt",
-                                       None, "stdmet_monthly", station, ctx, allow_status=(404,)))
+                    # NDBC keeps the newest archived month as {station}.txt and renames
+                    # older months to {station}{code}{year}.txt.gz, code = 1-9 for
+                    # Jan-Sep and a/b/c for Oct/Nov/Dec (directory listings checked
+                    # 2026-12-21). Ask for both; whichever is absent answers 404.
+                    base = f"https://www.ndbc.noaa.gov/data/stdmet/{MONTHS[m - 1]}/{station}"
+                    for url in (f"{base}{MONTH_CODES[m - 1]}{year}.txt.gz", f"{base}.txt"):
+                        out.append(Request(url, None, "stdmet_monthly", station, ctx, allow_status=(404,)))
         return out
 
     def parse(self, payload: RawPayload) -> ParseResult:

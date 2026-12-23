@@ -401,6 +401,10 @@ def _main_sentinel(parser, args) -> None:
     except FirstSceneError as exc:
         parser.exit(1, f"FIRST SCENE RUN FAILED: {exc}\n")
     except (ValueError, OSError, RuntimeError) as exc:
+        # Run with ``python -m`` this module is ``__main__``, so the sentinel path raises the
+        # package's FirstSceneError, a different class object; its message is already safe to show.
+        if type(exc).__name__ == "FirstSceneError":
+            parser.exit(1, f"FIRST SCENE RUN FAILED: {exc}\n")
         parser.exit(1, f"FIRST SCENE RUN FAILED ({type(exc).__name__}). Check the AOI, dates and network; "
                        "see docs/FIRST_SCENE.md.\n")
     usability = record["usability"]

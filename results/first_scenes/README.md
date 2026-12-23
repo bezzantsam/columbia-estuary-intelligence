@@ -47,3 +47,11 @@ Reviewed by Claude (the project's AI engineer) on 2026-12-21 from the preview an
 - Tile-wide catalog cloud cover is not AOI cloud cover: 2026-04-24 is 3.9% in the catalog and 8.5% of AOI pixels excluded.
 - Three satellites (Sentinel-2A, 2B, 2C) are mixed; no cross-platform check has been done.
 - All overpasses are near 19:22 UTC, so tide and season are sampled in a structured way, not at random.
+
+## Added for the plume viewer and video (2026-12-21)
+
+The other 20 dates in the candidate list were processed the same way on 2026-12-21, so all 25 candidate dates now have a record here. The tables and the scene-by-scene review above cover only the first five; the 20 added scenes have had no review of their previews or masks, and several fail the automated wind check because Astoria reported no wind. They feed `python -m estuary_intelligence.plume_view --video outputs/plume/plume.mp4`, which shows the passes in date order as separate still pictures.
+
+## August passes with more cloud (2026-12-22)
+
+Five more scenes were added to look at late summer, when only one candidate date was under 10% cloud: 2025-08-02, 2025-08-07, 2026-08-02, 2026-08-29 and 2026-09-06. They were picked from passes with up to 80% catalog cloud because the ocean west of the mouth was mostly clear (0.2% to 21% of ocean pixels in the wider plume box classed as cloud or shadow). They are not in the candidate CSV, have had no mask review, and thin cloud edges that the scene classification misses show up bright in the water-colour layer.

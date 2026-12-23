@@ -133,6 +133,8 @@ def test_update_window_starts_from_latest_minus_overlap(store):
     run_source(src, date(2026, 1, 3), date(2026, 1, 3), store,
                Fetcher(None, session=_tiny_session(["2026-01-03"])))
     assert update_window(store, src, today=date(2026, 1, 10)) == (date(2026, 1, 2), date(2026, 1, 10))
+    # Stored predictions dated after today must not push the window forward.
+    assert update_window(store, src, today=date(2026, 1, 1)) == (date(2025, 12, 31), date(2026, 1, 1))
 
 
 def test_rate_limit_honours_retry_after_and_waits_at_least_a_minute():
@@ -199,6 +201,17 @@ def test_screened_view_flags_but_never_changes_values(store):
     flags = store.db.execute("SELECT value, screen_flag FROM observations_screened ORDER BY timestamp_utc").fetchall()
     assert flags == [(-1.93, "out_of_plausible_range"), (8.1, "pass"), (None, "null_value"),
                      (-5521.8, "pass")]   # tidal reversal at Port Westward is real
+
+
+def test_site_range_flags_ocean_buoy_salinity_that_the_general_range_allows(store):
+    rows = [Observation("cmop_saturn", ds, "saturn02", f"2026-01-0{i}T00:00:00Z", "instant_utc", "salinity",
+                        "instantaneous", val, "PSU", None, None)
+            for i, (ds, val) in enumerate([("saturn02_3500_P_CT", 0.0), ("saturn02_3500_P_CT", 33.6),
+                                           ("saturn02_100_P_CT", 0.0), ("saturn02_100_P_CT", 14.8),
+                                           ("saturn04_30_B_CT", 0.0)], start=1)]   # the last is in the river
+    store.upsert_observations(rows, "run")
+    flags = [f for (f,) in store.db.execute("SELECT screen_flag FROM observations_screened ORDER BY timestamp_utc")]
+    assert flags == ["out_of_plausible_range", "pass", "out_of_plausible_range", "pass", "pass"]
 
 
 def test_every_canonical_variable_has_a_plausible_range_or_is_a_count():

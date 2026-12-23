@@ -112,6 +112,8 @@ The synthetic files used by the satellite-side tests live in `tests/fixtures/` a
 | `ehydro_surveyjob_page1_20261220.json` | 8,354 | 2026-12-20 095b056 |
 | `erddap_oisst_20261101.csv` | 355 | 2026-12-19 9545f18 |
 | `erddap_oisst_info_excerpt.csv` | 188 | 2026-12-19 9545f18 |
+| `erddap_oisst_nrt_20261101.csv` | 355 | 2026-12-21 (preliminary dataset `ncdcOisst21NrtAgg_LonPM180`, same six cells) |
+| `erddap_oisst_nrt_info_excerpt.csv` | 188 | 2026-12-21 (`time_coverage_*` rows of the preliminary dataset info) |
 | `ncei_ghcnd_USW00094224_20261101.json` | 767 | 2026-12-19 9545f18 |
 | `ndbc_annual_46029_1995_excerpt.txt` | 316 | 2026-12-19 9545f18 |
 | `ndbc_monthly_46029_nov2026_excerpt.txt` | 534 | 2026-12-19 9545f18 |
@@ -241,3 +243,30 @@ unedited; the `.pdf` is the captured file, byte for byte. Source URLs are
 Week 17 was also requested by that capture (it is linked on the index) and answered HTTP 404, so
 there is no fixture for it; the test for that case uses a 404 written in the test.
 
+
+**ODFW Columbia River catch-area weekly salmon update** (`odfw_ocean_sport` tests). Downloaded 2026-12-21
+(about 21:06 UTC, direct `curl`/`pypdf` from the developer machine; no login).
+
+| file | bytes | source URL | sha256 | what it covers |
+|---|---:|---|---|---|
+| `odfw_ocean_nof_sport_update_2026_20261221.pdf` | 177,473 | https://dfw.state.or.us/MRP/salmon/docs/2026_NOF_Sport_Update.pdf (`Last-Modified` 2026-09-22 19:08 GMT; "Updated through September 13, 2026") | `9f11f7bff3f7b716445a258a9db963e08245a19300aa0b337a3c1a22c04e9d0b` | the whole file, byte for byte (3 pages): Oregon table with released fish, WA & OR table, landings block |
+| `odfw_ocean_nof_catchindex_excerpt_20261221.html` | | https://dfw.state.or.us/MRP/salmon/catchindex.asp, lines 424–433 verbatim after an added `<!-- excerpt -->` comment | page `643155d8b528d7c1a300d2aeb6f11f881c9783ee3e54666797e8e9614fa42f14` (same page as the `odfw_ocean_salmon` capture) | the NOF and SOF headline links |
+
+**CMOP turbidity, chlorophyll fluorometer and extra-depth CT/oxygen (captured 2026-12-21).** Real
+responses from `https://critfcweb.ohsu.edu/erddap/tabledap/<dataset>.csv?` with the columns and
+one-day window `cmop_saturn.plan` builds, fetched with curl on 2026-12-21. The `*_20250701.csv`
+turbidity/fluorometer files keep the first 5 data rows of the day (header and unit rows intact,
+no value edited); the two `20250915` files and the 404 file are the whole response. The 404 text
+is the provider's answer for a dataset with no rows that day (saturn04_620_A_Turbidity starts
+2023-09-01 but had none on 2025-07-01).
+
+| file | dataset | day | HTTP |
+|---|---|---|---:|
+| `cmop_saturn04_30_F_Turbidity_20250701.csv` | saturn04_30_F_Turbidity | 2025-07-01 | 200 |
+| `cmop_saturn03_820_A_Turbidity_20250701.csv` | saturn03_820_A_Turbidity | 2025-07-01 | 200 |
+| `cmop_saturn07_100_F_Turbidity_20250701.csv` | saturn07_100_F_Turbidity | 2025-07-01 | 200 |
+| `cmop_saturn04_30_F_Fluorometer_20250701.csv` | saturn04_30_F_Fluorometer | 2025-07-01 | 200 |
+| `cmop_saturn03_820_A_Fluorometer_20250701.csv` | saturn03_820_A_Fluorometer | 2025-07-01 | 200 |
+| `cmop_saturn02_600_P_CT_20250915.csv` | saturn02_600_P_CT | 2025-09-15 | 200 |
+| `cmop_saturn02_3500_P_Oxygen_20250915.csv` | saturn02_3500_P_Oxygen | 2025-09-15 | 200 |
+| `cmop_nodata_404_saturn04_620_A_Turbidity_20250701.txt` | saturn04_620_A_Turbidity | 2025-07-01 | 404 |

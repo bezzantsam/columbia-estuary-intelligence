@@ -12,7 +12,7 @@ Skamokawa and Wauna; water temperature is reported at Longview 9440422.
 """
 from __future__ import annotations
 
-from datetime import date, datetime, timezone
+from datetime import date, datetime, timedelta, timezone
 import json
 
 from ..core import INSTANT, Observation, ParseResult, RawPayload, Request, Station, iso_utc, parse_number
@@ -35,6 +35,8 @@ PROVIDER_UNITS = {"water_level": "m", "water_level_predicted": "m", "air_tempera
 DATUM = "MLLW"
 
 
+PREDICTION_DAYS_AHEAD = 3
+
 class NoaaCoops:
     source_id = SOURCE_ID
     title = "NOAA CO-OPS water level, tide predictions and meteorology"
@@ -56,6 +58,9 @@ class NoaaCoops:
                 params["datum"] = DATUM
             if product == "predictions":
                 params["interval"] = "6"
+                # Tide predictions exist ahead of time: fetch a few days past the window.
+                ahead = end + timedelta(days=PREDICTION_DAYS_AHEAD)
+                params["end_date"] = ahead.strftime("%Y%m%d")
             out.append(Request(URL, params, dataset=product, station_id=station))
         return out
 

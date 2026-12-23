@@ -5,6 +5,7 @@ extracted by pypdf 7.4.2 (B10_2023..2026, unedited), one real PDF (B10_2023,
 77 KB) for the end-to-end path, and an excerpt of the index page's link list.
 """
 from datetime import date
+import re
 
 import pytest
 
@@ -164,3 +165,35 @@ def test_non_pdf_and_image_only_raise():
     w.write(buf)
     with pytest.raises(ValueError, match="no text layer"):
         extract_text(buf.getvalue())
+
+
+def test_real_image_only_pdf_is_refused():
+    """Page 1 of ODFW's 2008 'Lower Columbia River and Buoy 10 Recreational Fisheries' report
+    (CRM/reports/08_reports/08_col_sport_report.pdf, 116-page scan, captured 2026-12-21): no text
+    layer, so it is skipped with an error instead of guessed (no OCR)."""
+    pytest.importorskip("pypdf")
+    with pytest.raises(ValueError, match="no text layer"):
+        extract_text(fixture_bytes("odfw_crm_2008_col_sport_report_page1_20261221.pdf"))
+
+
+@pytest.mark.parametrize("year", [2023, 2025, 2026])
+def test_daily_total_plus_clatsop_spit_equals_printed_combined_total(year):
+    parsed = parse_text(text(year), year)
+    assert len(parsed["season_extra"]) == 2          # the cross-check ran on both printed lines
+
+
+def test_combined_total_mismatch_raises():
+    t = text(2025)
+    line = next(l for l in t.splitlines() if re.match(r"Combined\s+Grand\s+Total", l.strip()))
+    bad = line.replace("67,784", "67,785")
+    assert bad != line
+    with pytest.raises(ValueError, match="Combined Grand Total column 1"):
+        parse_text(t.replace(line, bad), 2025)
+    with pytest.raises(ValueError, match="exactly one Clatsop"):
+        parse_text(t.replace(line, ""), 2025)
+
+
+def test_season_totals_from_rows_match_printed_combined_line():
+    rows = rows_for(2023).observations
+    trips = sum(r.value for r in rows if r.variable == "est_angler_trips")
+    assert trips == 56648 and trips + 2028 == 58676   # Combined Grand Total line, same PDF

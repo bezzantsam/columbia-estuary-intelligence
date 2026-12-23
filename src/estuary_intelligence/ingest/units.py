@@ -23,6 +23,8 @@ CANONICAL_UNITS: dict[str, str] = {
     "discharge": "m3/s",
     "discharge_tidally_filtered": "m3/s",
     "turbidity": "FNU",
+    "turbidity_ntu": "NTU",          # CMOP optical sensors report NTU; not interchangeable with FNU
+    "chlorophyll_fluorescence": "ug/L",  # CMOP fluorometer estimate, not lab chlorophyll-a
     "salinity": "PSU",              # practical salinity (dimensionless, PSS-78)
     "dissolved_oxygen": "mg/L",
     "dissolved_oxygen_saturation": "%",
@@ -127,7 +129,7 @@ _CONVERTERS = {
 _ALIASES = {"degC": "degC", "deg C": "degC", "C": "degC", "m": "m", "m/s": "m/s",
             "hPa": "hPa", "mb": "hPa", "s": "s", "sec": "s", "degT": "deg_true",
             "deg_true": "deg_true", "mm": "mm", "FNU": "FNU", "m3/s": "m3/s", "count": "count",
-            "PSU": "PSU", "mg/L": "mg/L", "%": "%", "kg": "kg", "kg/ha": "kg/ha", "d": "d"}
+            "PSU": "PSU", "NTU": "NTU", "ug/L": "ug/L", "mg/L": "mg/L", "%": "%", "kg": "kg", "kg/ha": "kg/ha", "d": "d"}
 
 
 def to_canonical(variable: str, value: float | None, unit: str) -> tuple[float | None, str]:
@@ -150,6 +152,18 @@ def to_canonical(variable: str, value: float | None, unit: str) -> tuple[float |
 # ``observations_screened`` view. A value outside them is flagged, never
 # deleted or changed. Bounds are generous: they catch sensor faults (e.g.
 # negative oxygen) and unit mistakes, not unusual-but-real events.
+# Tighter bounds for one dataset, checked before the general ones, keyed by
+# (source_id, dataset, variable). SATURN-02 is an ocean buoy about 9 km off
+# the river mouth: its sensors at 6 m and deeper sit in sea water (about 32-34),
+# and river water at 1 m is diluted long before it gets there. The readings
+# these bounds flag (0 to about 16 on 2024-06-07, in December 2024 and on
+# 2025-07-10 to 07-18, at every depth at once) are the sensors out of the water.
+SITE_RANGES: dict[tuple[str, str, str], tuple[float, float]] = {
+    ("cmop_saturn", "saturn02_100_P_CT", "salinity"): (5.0, 42.0),
+    **{("cmop_saturn", f"saturn02_{depth}_P_CT", "salinity"): (25.0, 42.0)
+       for depth in ("600", "1100", "1600", "2100", "3500")},
+}
+
 PLAUSIBLE_RANGES: dict[str, tuple[float, float]] = {
     "water_level": (-3.0, 6.0),                  # m relative to MLLW, Astoria-scale tides
     "water_level_predicted": (-3.0, 6.0),
@@ -167,6 +181,8 @@ PLAUSIBLE_RANGES: dict[str, tuple[float, float]] = {
     "discharge": (-30000.0, 60000.0),            # m3/s; negative = tidal reversal (real)
     "discharge_tidally_filtered": (0.0, 60000.0),
     "turbidity": (0.0, 4000.0),
+    "turbidity_ntu": (-1.0, 4000.0),             # NTU; clean-water baseline reads about -0.2 (seen 2025-09)
+    "chlorophyll_fluorescence": (0.0, 1000.0),   # ug/L fluorometer estimate; high bound catches faults
     "wave_height_significant": (0.0, 30.0),
     "wave_period_dominant": (0.0, 40.0),
     "wave_period_average": (0.0, 40.0),

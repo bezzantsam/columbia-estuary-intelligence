@@ -3,7 +3,12 @@
 Index page: https://dfw.state.or.us/fish/OSCRP/CRM/sport_fishery_updates/columbia.asp
 PDFs are discovered from the links on that page (``docs/B10_YYYY.pdf``); no
 URL is constructed for a year the page does not link. Verified live 2026-12-20:
-2023, 2024, 2025 and 2026 are linked, all with a real text layer (no OCR).
+2023, 2024, 2025 and 2026 are linked, all with a real text layer (no OCR). Re-checked
+2026-12-21: no earlier daily Buoy 10 PDF is linked from that page, the ODFW Columbia River
+(CRM) index or its reports / Joint Staff / action-notice / fact-sheet pages; earlier years are
+season totals in ``odfw_lcr_summary`` (2008-2022). The one earlier Buoy 10 document found,
+the 2008 "Lower Columbia River and Buoy 10 Recreational Fisheries" report, is a 116-page
+image-only scan (no text layer) and is not parsed (see docs/SOURCE_INVENTORY.md).
 
 Two table layouts were seen, detected from the title line and checked against
 the exact header text; anything else raises instead of being guessed:
@@ -26,7 +31,9 @@ column must sum exactly to the printed totals, except estimated boats, which
 ODFW rounds per day (allowed difference <= 0.5 per day summed). The per-angler
 rate columns are derived (retained / trips) and not stored. The season-only
 "Clatsop Spit" shore line and "Combined Grand Total" have no daily detail and
-are not stored (the raw PDF is archived).
+are not stored (the raw PDF is archived); where both are printed they are used as a
+cross-check: daily grand total + Clatsop Spit must equal the Combined Grand Total in the
+trips, retained and released columns (2023, 2025, 2026 all do, exactly).
 
 Missing is never zero: a day row with no numbers (e.g. "1-Nov" after the
 season) stores NULL, flag ``blank``. A day with zero boats/anglers (zero effort,
@@ -248,11 +255,42 @@ def parse_text(text: str, expected_year: int | None = None) -> dict:
         if kind_ == "total":
             check(rows, cells, "weekly total")
     check([d["cells"] for d in days if d["cells"]], grand, "grand total")
+    _check_combined(year, layout, grand, [t for k, t, _ in others if k == "season_extra"])
     dates = [d["date"] for d in days]
     if len(set(dates)) != len(dates) or dates != sorted(dates):
         raise ValueError(f"{year} day rows are duplicated or out of order")
     return {"year": year, "layout": layout, "days": days, "weeks": weeks_checked,
             "season_extra": [t for k, t, _ in others if k == "season_extra"]}
+
+
+# Count columns of the season-only "Clatsop Spit" and "Combined Grand Total" lines (12 cells: no
+# boats cell), as indices into the 13-cell grand-total row: trips, retained x4, released x3.
+_COMBINED_COLS = (1, 2, 3, 4, 5, 10, 11, 12)
+
+
+def _check_combined(year: int, layout: str, grand: list[str], extras: list[str]) -> None:
+    """Cross-check inside the document: daily grand total + Clatsop Spit = Combined Grand Total.
+
+    Only when both season-only lines are printed (catch_summary years); each line must have
+    12 numeric cells or the check raises instead of skipping.
+    """
+    spit = [t for t in extras if t.startswith("Clatsop Spit")]
+    comb = [t for t in extras if t.startswith("Combined Grand Total")]
+    if not spit and not comb:
+        return
+    if len(spit) != 1 or len(comb) != 1:
+        raise ValueError(f"{year} {layout}: need exactly one Clatsop Spit and one Combined Grand Total line")
+    rows = []
+    for label, line in (("Clatsop Spit", spit[0]), ("Combined Grand Total", comb[0])):
+        cells = _numbers(line[len(label):], f"{label} line {line!r}")
+        if len(cells) != 12:
+            raise ValueError(f"{year} {label} line has {len(cells)} cells, expected 12: {line!r}")
+        rows.append(cells)
+    for i in _COMBINED_COLS:
+        got, want = _num(grand[i]) + _num(rows[0][i - 1]), _num(rows[1][i - 1])
+        if abs(got - want) > 1e-9:
+            raise ValueError(f"{year} Combined Grand Total column {i}: daily grand total + Clatsop Spit "
+                             f"= {got:g}, printed {want:g}")
 
 
 def _season(year: int) -> tuple[date, date]:

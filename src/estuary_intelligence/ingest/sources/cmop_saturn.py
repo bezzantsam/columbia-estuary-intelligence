@@ -20,6 +20,13 @@ Verified 2026-12-19 from each dataset's ``/info/<id>/index.csv`` and live tabled
 * Oxygen datasets: ``oxygen`` (concentration, **ml/l**; stored as mg/L using
   1 ml/L O2 = 1.42905 mg/L, i.e. 31.9988 g/mol / 22.3916 L/mol ideal-gas molar
   volume at STP; original ml/l value kept) and ``oxygensat`` (percent saturation).
+* Turbidity datasets: ``turbidity`` (units "1"; the column ``comment`` says "reported as a
+  dimensionless value in Nephelometric Turbidity Units (NTU)"; stored as ``turbidity_ntu``,
+  NTU, deliberately separate from the USGS ``turbidity`` in FNU). Fluorometer datasets:
+  ``chlorophyll`` ("Chlorophyll fluorescence", ``microg/l``; stored as
+  ``chlorophyll_fluorescence``, ug/L: a sensor estimate, not a lab chlorophyll-a). The
+  provider's ``raw_*`` columns (pre-QC) are not requested. Column units verified live
+  2026-12-21 against each ``/info/<id>/index.csv`` and the CSV unit row.
 * Each value has a ``<var>_qc`` byte flag, kept raw in ``quality_flag``. ERDDAP
   metadata: flag_values 0..9 = no_qc_performed, good_data, probably_good_data,
   value_changed (sic "value_chaged"), bad_data_that_are_potentially_useful,
@@ -64,6 +71,8 @@ STATIONS = {
 }
 
 # dataset id -> (station, kind, verified time_coverage_start)
+# Ids are exactly the ERDDAP ``datasetID`` values listed by ``allDatasets`` on 2026-12-21;
+# the sensor letter (A/B/F/P/R) is the provider's, kept so no id is guessed.
 DATASETS = {
     "saturn04_30_B_CT": ("saturn04", "CT", date(2020, 10, 1)),
     "saturn04_30_F_Oxygen": ("saturn04", "Oxygen", date(2009, 9, 24)),
@@ -79,30 +88,62 @@ DATASETS = {
     "saturn07_100_F_Oxygen": ("saturn07", "Oxygen", date(2022, 1, 1)),
     "saturn09_50_F_CT": ("saturn09", "CT", date(2020, 12, 10)),
     "saturn09_50_F_Oxygen": ("saturn09", "Oxygen", date(2020, 12, 10)),
+    # added 2026-12-21: more depths of the same CT / Oxygen instruments (all end 2025-10-23
+    # for saturn02, 2025-11-14 for saturn03)
+    "saturn02_600_P_CT": ("saturn02", "CT", date(2016, 5, 27)),
+    "saturn02_1100_P_CT": ("saturn02", "CT", date(2016, 5, 27)),
+    "saturn02_1600_P_CT": ("saturn02", "CT", date(2016, 5, 27)),
+    "saturn02_2100_P_CT": ("saturn02", "CT", date(2016, 5, 27)),
+    "saturn02_3500_P_CT": ("saturn02", "CT", date(2016, 5, 27)),
+    "saturn02_600_P_Oxygen": ("saturn02", "Oxygen", date(2017, 5, 30)),
+    "saturn02_1100_P_Oxygen": ("saturn02", "Oxygen", date(2017, 5, 30)),
+    "saturn02_1600_P_Oxygen": ("saturn02", "Oxygen", date(2017, 5, 30)),
+    "saturn02_2100_P_Oxygen": ("saturn02", "Oxygen", date(2017, 5, 30)),
+    "saturn02_3500_P_Oxygen": ("saturn02", "Oxygen", date(2017, 5, 30)),
+    "saturn03_820_A_CT": ("saturn03", "CT", date(2020, 10, 1)),
+    "saturn03_820_A_Oxygen": ("saturn03", "Oxygen", date(2016, 1, 1)),
+    # added 2026-12-21: turbidity (NTU) and chlorophyll fluorometer (ug/l) datasets with
+    # rows in 2024 or later
+    "saturn04_30_F_Turbidity": ("saturn04", "Turbidity", date(2020, 10, 1)),
+    "saturn04_620_A_Turbidity": ("saturn04", "Turbidity", date(2023, 9, 1)),
+    "saturn03_240_A_Turbidity": ("saturn03", "Turbidity", date(2010, 7, 7)),
+    "saturn03_820_A_Turbidity": ("saturn03", "Turbidity", date(2010, 7, 7)),
+    "saturn03_1300_R_Turbidity": ("saturn03", "Turbidity", date(2010, 7, 7)),
+    "saturn07_100_F_Turbidity": ("saturn07", "Turbidity", date(2022, 1, 1)),
+    "saturn04_30_F_Fluorometer": ("saturn04", "Fluorometer", date(2009, 9, 24)),
+    "saturn04_620_A_Fluorometer": ("saturn04", "Fluorometer", date(2023, 6, 30)),
+    "saturn03_240_A_Fluorometer": ("saturn03", "Fluorometer", date(2020, 10, 1)),
+    "saturn03_820_A_Fluorometer": ("saturn03", "Fluorometer", date(2020, 10, 1)),
+    "saturn03_1300_R_Fluorometer": ("saturn03", "Fluorometer", date(2020, 10, 1)),
+    "saturn07_100_F_Fluorometer": ("saturn07", "Fluorometer", date(2021, 10, 1)),
 }
 
 _BASE = ["time", "latitude", "longitude", "depth2"]
 _BASE_UNITS = ["UTC", "degrees_north", "degrees_east", "cm"]
-# kind -> [(erddap column, erddap unit, our variable)]
+# kind -> [(erddap column, erddap unit, our variable, unit name given to to_canonical)]
+# The ERDDAP unit "1" is dimensionless and means different things per column, so the
+# conversion unit is stated per measure (salinity "1" = PSS-78; turbidity "1" = NTU, per the
+# column's ``comment``; reported as "Nephelometric Turbidity Units (NTU)").
 _MEASURES = {
-    "CT": [("temperature", "degree_C", "water_temperature"), ("salinity", "1", "salinity")],
-    "Oxygen": [("oxygen", "ml/l", "dissolved_oxygen"),
-               ("oxygensat", "percent", "dissolved_oxygen_saturation")],
+    "CT": [("temperature", "degree_C", "water_temperature", "degC"),
+           ("salinity", "1", "salinity", "PSU")],
+    "Oxygen": [("oxygen", "ml/l", "dissolved_oxygen", "ml/L"),
+               ("oxygensat", "percent", "dissolved_oxygen_saturation", "%")],
+    "Turbidity": [("turbidity", "1", "turbidity_ntu", "NTU")],
+    "Fluorometer": [("chlorophyll", "microg/l", "chlorophyll_fluorescence", "ug/L")],
 }
-# ERDDAP unit text -> unit name given to to_canonical
-_UNIT_FOR_CONVERSION = {"degree_C": "degC", "1": "PSU", "ml/l": "ml/L", "percent": "%"}
 
 
 def columns(kind: str) -> list[str]:
     cols = list(_BASE)
-    for name, _, _ in _MEASURES[kind]:
+    for name, _, _, _ in _MEASURES[kind]:
         cols += [name, f"{name}_qc"]
     return cols
 
 
 class CmopSaturn:
     source_id = SOURCE_ID
-    title = "CMOP SATURN estuary stations: temperature, salinity, dissolved oxygen (OHSU/CRITFC ERDDAP)"
+    title = "CMOP SATURN estuary stations: temperature, salinity, dissolved oxygen, turbidity, chlorophyll fluorescence (OHSU/CRITFC ERDDAP)"
     max_chunk_days = 31
     update_overlap_days = 3   # QC can revise recent values
 
@@ -137,7 +178,7 @@ class CmopSaturn:
         header, units = next(reader), next(reader)
         expected = columns(kind)
         expected_units = list(_BASE_UNITS)
-        for _, unit, _ in _MEASURES[kind]:
+        for _, unit, _, _ in _MEASURES[kind]:
             expected_units += [unit, ""]
         if header != expected or units != expected_units:
             raise ValueError(f"unexpected ERDDAP columns {header} / units {units} for {req.dataset}")
@@ -152,9 +193,9 @@ class CmopSaturn:
             depth_cm = parse_number(rec[3])
             depth_m = None if depth_cm is None else depth_cm / 100.0
             seen_pos = seen_pos or (lat, lon)
-            for i, (col, unit, variable) in enumerate(_MEASURES[kind]):
+            for i, (col, unit, variable, conv_unit) in enumerate(_MEASURES[kind]):
                 raw, qc = rec[4 + 2 * i], rec[5 + 2 * i]
-                value, canon = to_canonical(variable, parse_number(raw), _UNIT_FOR_CONVERSION[unit])
+                value, canon = to_canonical(variable, parse_number(raw), conv_unit)
                 rows.append(Observation(
                     source_id=SOURCE_ID, dataset=req.dataset, station_id=station,
                     timestamp_utc=iso_utc(stamp), time_basis=INSTANT, variable=variable,
