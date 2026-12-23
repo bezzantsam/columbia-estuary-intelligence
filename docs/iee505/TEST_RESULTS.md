@@ -9,14 +9,14 @@ IDs are those of `docs/iee505/REQUIREMENTS.md`; the per-criterion verdicts are i
 
 | Item | Value (command output) |
 |---|---|
-| Date of the runs (UTC) | 2026-12-22T19:52Z |
+| Date of the runs (UTC) | 2026-12-23T00:53Z |
 | Machine | Darwin 25.2.0 arm64 |
 | Python | Python 3.14.7 (`.venv/bin/python --version`) |
 | Test and driver libraries | psycopg 3.3.10; pytest 9.2.0 |
 | PostgreSQL server | PostgreSQL 17.12 (Homebrew) on aarch64-apple-darwin25.6.0, compiled by Apple clang version 21.0.0 (clang-2100.4.1.1), 64-bit |
-| Server address | 127.0.0.1:55432; `CEI_TEST_DATABASE_URL` was not set, so the default `postgresql://cei@127.0.0.1:55432/postgres` was used. On the default address this is the local cluster started by `scripts/pg_local.sh` (trust authentication, no password) |
+| Server address | 127.0.0.1:55432; taken from `CEI_TEST_DATABASE_URL` (the connection string is not recorded). On the default address this is the local cluster started by `scripts/pg_local.sh` (trust authentication, no password) |
 | Branch | `feature/iee505-information-system` |
-| Commit under test (`git rev-parse HEAD`) | `47095eb2abba3576243d34ccf53e29adca9215e2` |
+| Commit under test (`git rev-parse HEAD`) | `eb1f3421c0702c60388e0ea213c15ce3594441b4` |
 
 The runs were made on a clean working tree of that commit: the script that writes this file
 (`scripts/iee505_test_results.py`) refuses to run when `git status --short` lists anything other
@@ -33,7 +33,7 @@ databases (`cei_test_…`), apply the migrations, and drop them afterwards. They
 development databases.
 
 What the runs used as data: the synthetic seed (`db/seeds/synthetic_seed.sql`), recorded provider
-responses in `tests/ingest/fixtures`, and the 25 real Sentinel-2 L2A record files in
+responses in `tests/ingest/fixtures`, and the real Sentinel-2 L2A record files in
 `results/first_scenes/`. No request was made to NOAA, USGS, Planet or any other provider. The
 features in the scene records are unvalidated reflectance proxies; these runs check storage and
 retrieval, not what the values mean.
@@ -51,20 +51,20 @@ First run (exit status 0):
 
 ```text
 ........................................................................ [  6%]
-.......................sss.................................s............ [ 13%]
-......s......s...........................s.............................. [ 20%]
-...................................................................s.... [ 27%]
-...............sss...................................................... [ 33%]
+........................sss.................................s........... [ 13%]
+.......s......s...........................s............................. [ 20%]
+....................................................................s... [ 27%]
+................sss..................................................... [ 33%]
 ........................................................................ [ 40%]
 ........................................................................ [ 47%]
-...................................................s.................... [ 54%]
-........................................................................ [ 61%]
+....................................................s................... [ 54%]
+........................................................................ [ 60%]
 ........................................................................ [ 67%]
 ........................................................................ [ 74%]
 ........................................................................ [ 81%]
 ........................................................................ [ 88%]
-..............................s......................................... [ 94%]
-......................................................                   [100%]
+...............................s........................................ [ 94%]
+.......................................................                  [100%]
 =========================== short test summary info ============================
 SKIPPED [1] tests/ingest/test_odfw_ocean_sport.py:22: could not import 'pypdf': No module named 'pypdf'
 SKIPPED [1] tests/ingest/test_odfw_buoy10.py:142: could not import 'pypdf': No module named 'pypdf'
@@ -78,34 +78,34 @@ SKIPPED [1] tests/ingest/test_wdfw_crc.py:282: could not import 'pypdf': No modu
 SKIPPED [3] tests/ingest/test_wdfw_crc.py:568: could not import 'pypdf': No module named 'pypdf'
 SKIPPED [1] tests/pg/test_repo_hygiene.py:185: none of PLANET_API_KEY, PL_API_KEY, USGS_API_KEY, CEI_DATABASE_URL, CEI_TEST_DATABASE_URL holds a secret in this environment (the local database uses trust authentication), so there is no value to search for; the pattern scan above still ran
 SKIPPED [1] tests/test_plume_view.py:86: could not import 'imageio_ffmpeg': No module named 'imageio_ffmpeg'
-1049 passed, 14 skipped in 23.25s
+1050 passed, 14 skipped in 23.32s
 ```
 
 Second run (exit status 0):
 
 ```text
 ........................................................................ [  6%]
-.......................sss.................................s............ [ 13%]
-......s......s...........................s.............................. [ 20%]
-...................................................................s.... [ 27%]
-...............sss...................................................... [ 33%]
+........................sss.................................s........... [ 13%]
+.......s......s...........................s............................. [ 20%]
+....................................................................s... [ 27%]
+................sss..................................................... [ 33%]
 ........................................................................ [ 40%]
 ........................................................................ [ 47%]
-...................................................s.................... [ 54%]
-........................................................................ [ 61%]
+....................................................s................... [ 54%]
+........................................................................ [ 60%]
 ........................................................................ [ 67%]
 ........................................................................ [ 74%]
 ........................................................................ [ 81%]
 ........................................................................ [ 88%]
-..............................s......................................... [ 94%]
-......................................................                   [100%]
-1049 passed, 14 skipped in 23.69s
+...............................s........................................ [ 94%]
+.......................................................                  [100%]
+1050 passed, 14 skipped in 23.41s
 ```
 
 `.venv/bin/python -m pytest --collect-only -q | tail -1` prints:
 
 ```text
-1062 tests collected in 0.52s
+1063 tests collected in 0.47s
 ```
 
 The run reports one more result than the number of collected tests because
@@ -134,7 +134,7 @@ Exit status 0:
 ..................................................                       [100%]
 =========================== short test summary info ============================
 SKIPPED [1] tests/pg/test_repo_hygiene.py:185: none of PLANET_API_KEY, PL_API_KEY, USGS_API_KEY, CEI_DATABASE_URL, CEI_TEST_DATABASE_URL holds a secret in this environment (the local database uses trust authentication), so there is no value to search for; the pattern scan above still ran
-553 passed, 1 skipped in 19.02s
+553 passed, 1 skipped in 18.94s
 ```
 
 ## 4. No database reachable (NFR-09)
@@ -146,7 +146,7 @@ CEI_TEST_DATABASE_URL="postgresql://cei@127.0.0.1:1/postgres" .venv/bin/python -
 ```
 
 ```text
-78 passed, 476 skipped in 8.68s
+78 passed, 476 skipped in 8.73s
 ```
 
 Lines of that run beginning `FAILED` or `ERROR` (`… | grep -cE '^(FAILED|ERROR)'`):
@@ -238,6 +238,7 @@ run on the server above (127.0.0.1:55432) through the same connection the tests 
 
 ```text
 cei
+cei_merge30
 postgres
 template0
 template1
