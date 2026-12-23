@@ -1,0 +1,188 @@
+# HANDOFF — Columbia Estuary Intelligence information system (IEE 505 term project)
+
+Date: 2026-12-22. Branch: `feature/iee505-information-system`, based on `feature/dashboard` at
+`1df29c7`. Code and tests are at commit `47095eb`; this file and the regenerated
+`TEST_RESULTS.md` are in the commit after it. The branch was pushed to
+GitHub on 2026-12-22 with the owner's approval, and the owner then asked for it to be merged:
+`feature/dashboard` first, then this branch, each by pull request into `main` (GitHub holds the
+merge record). **Nothing has been deployed.** Before the merge the branch took in
+`feature/dashboard` at `30e17ee`, which has 30 scene records instead of 25; the tests now count the
+record files, and `TEST_RESULTS.md` was regenerated. The table in section 2 is the earlier run.
+
+## 1. What was built
+
+| # | Deliverable | Where |
+|---|---|---|
+| 1 | Requirements: stakeholders, questions, 33 functional and 12 non-functional requirements, user stories, 30 acceptance criteria, scope, risks | `docs/iee505/REQUIREMENTS.md` |
+| 2 | Data model: ER diagram (Mermaid source and rendered images) and data dictionary | `docs/iee505/DATA_MODEL.md`, `er_diagram.mmd`, `er_diagram.svg`, `er_diagram.png` |
+| 3 | Database: six PostgreSQL migrations for schema `cei`, a seed whose rows are all labelled synthetic, a migration runner and a local cluster script | `db/migrations/`, `db/seeds/synthetic_seed.sql`, `src/estuary_intelligence/pg/migrate.py`, `scripts/pg_local.sh` |
+| 4 | External API access: Planet, Sentinel-2 STAC, NOAA CO-OPS, USGS, NDBC, NCEI, OISST, CMOP; mapping into the model | `docs/iee505/API_ACCESS.md` |
+| 5 | Ingestion: a PostgreSQL store the existing parsers write to unchanged, a scene-record loader, a bounded copy from the existing SQLite store | `src/estuary_intelligence/pg/store.py`, `scenes.py`, `cli.py` |
+| 6 | Read layer: query module, read-only JSON API, validation command | `src/estuary_intelligence/pg/query.py`, `api.py`, `validate.py`; `docs/iee505/API_REFERENCE.md` |
+| 7 | Tests and recorded results | `tests/pg/`, `tests/ingest/test_fetcher_redaction.py`; `docs/iee505/TEST_RESULTS.md` |
+| 8 | Validation checklist and traceability matrix | `docs/iee505/VALIDATION_CHECKLIST.md`, `docs/iee505/TRACEABILITY.md` |
+| 9 | Architecture, setup README, report draft | `docs/iee505/ARCHITECTURE.md` (+ `architecture.mmd/.svg/.png`), `docs/iee505/README.md`, `docs/iee505/REPORT_DRAFT.md` |
+| 10 | This handoff, the status log and the independent verifier's report | `docs/iee505/HANDOFF.md`, `STATUS.md`, `VERIFICATION.md` |
+
+The work was done inside the existing repository rather than a new folder, because the
+repository already held tested parsers, 16 registered sources and a SQLite store
+(`src/estuary_intelligence/ingest/`). The SQLite store still works and is the documented fallback.
+
+Changes to pre-existing code are limited to credential redaction in error text
+(`ingest/core.py`, `ingest/cli.py`, `insitu.py`), an optional `pg` dependency group in
+`pyproject.toml`, and corrections to stale statements in `README.md` and `docs/NEXT_STEPS.md`.
+
+## 2. What was verified, and by whom
+
+Run by the lead at commit `47095eb` (commands and full output in `TEST_RESULTS.md`):
+
+| Command | Result |
+|---|---|
+| `.venv/bin/python -m pytest -q` | 1049 passed, 14 skipped |
+| `python -m estuary_intelligence.pg migrate` (twice, empty database) | 6 applied, then nothing to do |
+| `python -m estuary_intelligence.pg migrate --seed` | seed loaded |
+| `python -m estuary_intelligence.pg load-scenes` (twice) | 25 record files read, 25 scenes loaded, 0 rejected, both times |
+| `python -m estuary_intelligence.pg copy-sqlite … --source noaa_coops --source usgs_waterdata --start 2026-10-18 --end 2026-10-24` (twice) | 20,860 observations and 27 raw-file rows on the first run; 0 new on the second |
+| `python -m estuary_intelligence.pg validate --records-dir results/first_scenes` | 17 checks passed, exit 0 |
+| `python -m estuary_intelligence.pg serve` then `curl` | `/scenes` 200; `/scenes?end=9999-12-31` 400; `POST /scenes` 405; `/health` reports 6 migrations |
+
+The baseline before this work was 488 passed, 13 skipped at `1df29c7`.
+
+Run by an independent verifier on a fresh clone at the earlier commit `c80ee9f`, with its own
+database (`VERIFICATION.md`): the documented numbers reproduced; the README path and the test suite
+passed with non-loopback network denied; no blocker; 7 should-fix and 9 minor defects.
+
+Disposition of the verifier's defects (fixed at `47095eb`; **these fixes have not been independently
+re-verified**):
+
+| Defect | Disposition |
+|---|---|
+| S-1 stale test count in three documents | Fixed: the documents point to `TEST_RESULTS.md` |
+| S-2 results recorded at the wrong commit | Fixed: regenerated at `47095eb`; the generator refuses a changed tree |
+| S-3 API returned 500 for out-of-range input | Fixed, with tests in `tests/pg/test_api_contract.py` |
+| S-4 read-only guarantee did not cover TRUNCATE | Fixed by migration `0006` and corrected wording; tests in `tests/pg/test_schema_constraints.py` |
+| S-5 this file was referenced but missing | Fixed by this file |
+| S-6 README omitted `CEI_TEST_DATABASE_URL` for a non-default port | Fixed |
+| S-7 architecture document listed a fixed gap as open | Fixed |
+| M-1, M-2, M-3, M-4, M-5, M-7, M-8 | Fixed |
+| M-6 no automated guard against a stated relationship between features and conditions | Open: a text scan cannot detect it; manual review remains necessary |
+| M-9 two statements rest on the owner's word | Open: labelled as the owner's statement in `REPORT_DRAFT.md` and `REQUIREMENTS.md` |
+
+## 3. What is not done and not verified
+
+- **No real PlanetScope scene has been processed.** The Planet path has only run against the
+  synthetic session. No Planet key was present, no Planet request was made, and nothing was downloaded.
+- **Scene features are unvalidated reflectance proxies.** The 30 Sentinel-2 records are real, manual
+  review is pending on all of them, and no analysis result, pattern or finding is claimed anywhere.
+- **Live provider ingest into PostgreSQL has not been run.** The `ingest` command is tested only with
+  recorded responses, and only for NOAA CO-OPS and USGS; the other 14 sources have no PostgreSQL test.
+- **Supabase is untested.** No project was created or connected. The migrations were run on local
+  PostgreSQL 17.12 only; PostgreSQL 15 and 16 were not tried; the guarded grants for the `anon` and
+  `authenticated` roles have never executed.
+- **Docker is not installed**, so there is no container path.
+- **The full SQLite store has not been copied** (about 7.3 million rows by the discovery count); only
+  one week of two sources. The copy runs at roughly 2,000 rows per second.
+- **Performance** was timed on 29 scenes only.
+- **The API is local**: single-threaded, unauthenticated, no rate limit.
+- **Provider statements** in `API_ACCESS.md` that could not be confirmed from official pages are
+  marked "not verified" there; the verifier did not re-fetch the cited pages.
+- **The offline run did not block DNS**, and was done at `c80ee9f`, not at the final commit.
+
+## 4. Decisions needed from the owner
+
+1. **SATURN-02 salinity bounds.** The SQLite screen has tighter bounds for this buoy; the PostgreSQL
+   screen does not (`DATA_MODEL.md` §4.1). Closing the gap needs a new migration.
+2. **Planet.** Whether to run one real PlanetScope scene (uses quota; licensed, noncommercial terms).
+   The account's quota, expiry, download and publication terms are not recorded in the repository.
+3. **Supabase.** Whether a hosted project is wanted for the submission.
+4. **Season rule.** Meteorological seasons on the Pacific local date are used as a calendar
+   convention. A hydrological or fishery definition would be one more function.
+5. **Synthetic rows in the API.** Hidden unless `include_synthetic=true`; reversible.
+6. **Manual review vocabulary.** `pending`, `accepted`, `rejected` are proposed; the code has only
+   ever written `pending`.
+7. **Raw-file rows on re-fetch.** A second fetch appends a raw-file row by design, as in the SQLite
+   store; the idempotency test treats those as run rows.
+8. **Root `README.md` lines 100 and 110–112** (pre-existing, unchanged here) use wording that the
+   claim scan for `docs/iee505/` would flag. Reword or leave.
+9. **Existing daily job.** Discovery found `scripts/daily_update.sh` in the main checkout assigns to
+   `status`, which is read-only in zsh, so the script appears to stop before the dashboard rebuild.
+   Not changed; not confirmed by a run.
+10. **Report draft placeholders**: course section, rubric and format, AI-assistance statement,
+    literature citations, author details.
+
+## 5. Questions for the faculty client (via the owner; nobody was contacted)
+
+1. Is there a rubric, required report format, diagram notation, or minimum number of tables or endpoints?
+2. Is a locally run database and API acceptable, or is a hosted instance expected?
+
+## 6. How to reproduce
+
+Follow `docs/iee505/README.md`. In short: create the venv and install with the `pg` extra,
+`scripts/pg_local.sh start`, export `CEI_DATABASE_URL` from `scripts/pg_local.sh url`, then
+`python -m estuary_intelligence.pg migrate`, `migrate --seed`, `load-scenes`, `validate`, `serve`,
+and `python -m pytest -q`.
+
+## 7. SHA-256 of the deliverables
+
+Computed with `shasum -a 256` in the working tree that this file was committed from. This file
+cannot contain its own hash; take it from `git` (`git rev-parse HEAD:docs/iee505/HANDOFF.md` gives
+the blob id) or run `shasum -a 256 docs/iee505/HANDOFF.md`.
+
+```text
+b6c5a54439c8c550d02a15a419e1491d11b2d5d794ab51e5d42090e656d3ada3  db/migrations/0001_core_ingest.sql
+1e5ad517428245afdc7febd3c2cbb6678326353d19b3bcbf2d08803b4985e066  db/migrations/0002_seed_vocabulary.sql
+197e246d2bbd8e065638dea92627562372b55f3949b3164a30a388b48e99a818  db/migrations/0003_scenes.sql
+ddd4a7beeb3dc52aef87d780f2aecd698da195b329fc951c1bcd07c59355b791  db/migrations/0004_views_functions.sql
+8eb310d3226cafeb9b655bd799a71bc7db8e0f03adf2fbc42980acc82e00596b  db/migrations/0005_row_level_security.sql
+c2b78b4dcb75e90cc4fb70ccbf766c441807748cd3a23646e46a90305b423933  db/migrations/0006_revoke_truncate_and_sqlite_copy_mode.sql
+10ce14225305dda0207ca7361f96ada70153e6f7e224a26b1d6c31b95053c08a  db/seeds/synthetic_seed.sql
+9d9096308f6087c6cc9744cb4d505cfb820b5c6328f345e6e72e03d50c1a75d3  docs/iee505/API_ACCESS.md
+f0d781c96012aad4a381fc0352897f71df267ee687a119a3299811ad3fda829f  docs/iee505/API_REFERENCE.md
+54b8f5e9afec27e3c2496b03bb14e490176875a88f677b1af86457cfaa5b5eb4  docs/iee505/ARCHITECTURE.md
+8bd867ad4bb110109a56d8f8e5f331b04951133806e7a94ab917c6dedfa8edc2  docs/iee505/architecture.mmd
+cdbee4ac58178f06d839a9059d8c534e91f8e8038a73f814deb995dd2040e7b4  docs/iee505/architecture.png
+b37b0b8e3b9cf8c4f7d69c2bc8a5be12fa0770a8d7a6fe97ad6c4285d618c4c6  docs/iee505/architecture.svg
+c5c055239ddb44a4696fac99cfcfb05b5830b88fbca157da554f5dfafb87ef4c  docs/iee505/DATA_MODEL.md
+37c646c51c8b0e22a7e989052830c9831c0b9dfe65b88c32b2567a75d40e3a3e  docs/iee505/er_diagram.mmd
+0601c7be068bb5c0fa9e1e4b423cbb9629c6b576011ce2f21e60907cb73ef70b  docs/iee505/er_diagram.png
+a7802fd8411916ae8d41d4fbc2554c1aeb91ddbd7be8f441d257c36a1ababdfb  docs/iee505/er_diagram.svg
+05fa4e547192c3c645d525ffd6b66a97f49f2585767b3af60c9c1b12fbd79611  docs/iee505/README.md
+39f895432a78cd6f63290be06b03155e55ae34bf094f6073496d4bcd5031fc68  docs/iee505/REPORT_DRAFT.md
+00f20e0ad9e262de8a3928ccaab0f1a9aea099527d4e80946858bafb2342b2cd  docs/iee505/REQUIREMENTS.md
+54a9c8f29aaa9de149f1930edbe711fd2f85055ff8fdbe064bdc2bb6c4064609  docs/iee505/STATUS.md
+8e26e796382e0976ed0e2e30bf26eac5db9ae4c8ae68adbd8b24414b478b411e  docs/iee505/TEST_RESULTS.md
+e03b7f296a4e9427b49234140f824c580a405d1762f023e86e7acd8d3c6dd7e8  docs/iee505/TRACEABILITY.md
+7e5b764ef688b62ee5f228ceadfba9bca68bbbd2777d4a5a8c256fd2f6c8390e  docs/iee505/VALIDATION_CHECKLIST.md
+292d42127e4d7c3d7ed32ff58746a166af8757dc34b9901c492bb137c927eae2  docs/iee505/VERIFICATION.md
+40da808cba29e52c50ac0861d633ea8036c32c2d46f916f62ed6f02a581e8030  docs/NEXT_STEPS.md
+e9b939f92e098e3193f4f28d373e3071178b31810ff4382ccdf85a47852a116c  pyproject.toml
+52eb438417b008414092f1e75da9d6a76f96fe8312db1e7b53a4fe55a51fea89  README.md
+545698348b40d58596df235bb8ed5a0632b902d5ea232757fac10bd8f19ce47d  scripts/iee505_test_results.py
+3067325376c49b7834a5d1c0aa422befb77eae23ef7aa70bc4393264fce70aa1  scripts/pg_local.sh
+b363834034840434bf7499c1cc01cdfec84adc429885dcd1b21e6497067aa7f3  src/estuary_intelligence/ingest/cli.py
+9b4b9e9793de1cd5b440244c7fb61eed1b28aa8979c50e598b0817130c27d78b  src/estuary_intelligence/ingest/core.py
+0d78cace9016596a207ebabe1cee373c45a6d07702d4c82240b9f3b1252c073c  src/estuary_intelligence/insitu.py
+9700ef5702fc4292fbbae850d22b288ee82ae9b2564a59be096b492a03fcb22f  src/estuary_intelligence/pg/__init__.py
+13a1a5b340cdcfc1902b62be90e508c7c71886000d5bf087e7854aadf09fb35e  src/estuary_intelligence/pg/__main__.py
+13241550aab2b2cb567b6a7c5ad4a259671adc5716025741fe0fd94ac935a030  src/estuary_intelligence/pg/api.py
+226beea8bd9105de5ff6125b7f6a9c5e93dbff2293f3a0ecb9c5bc792f9e795f  src/estuary_intelligence/pg/cli.py
+17f0bb668e74b2712bc789bed2db0f804cfdbf0d81bf7fd0a74880f85671aa7c  src/estuary_intelligence/pg/migrate.py
+901bd1d362d1a23da7c203830c773dcbf9f9a58116fecbddd7a9d9322790f449  src/estuary_intelligence/pg/query.py
+0a8837a9687c891028e19104ce4f00586cabe3e104d6feaa6fdd7b2913a3cb74  src/estuary_intelligence/pg/scenes.py
+1c46704db051793a7b184e5a7ea072623187e956267dd6780f9463f99da93d22  src/estuary_intelligence/pg/store.py
+ce13bb5d77545c133564e7e0ce2cc3edfd35d20e880ba27972b3b76110fe6c51  src/estuary_intelligence/pg/validate.py
+ab97943a8e275044ff34b5b0981073b443d18abc8f757e1dffedc09c0bb9a5b2  tests/ingest/test_fetcher_redaction.py
+e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855  tests/pg/__init__.py
+7bdc0e5bfdba8032f826d935e9bae7853097ee422b743e2aadbee8c9fd7e2d07  tests/pg/_readlayer_fixtures.py
+86ef5b0bf3a181e2ba971819956ffcd5b0d45da631b00b1ded985a14ebc583d7  tests/pg/conftest.py
+7bb5289c1953600e6863c3cba0da169772c14924b82ebcc2ca529d79f2c69fa6  tests/pg/test_api_contract.py
+d46f5466bd444e1568ac48f22320388fefb311fc2c81234a476aa755355a1da8  tests/pg/test_copy_lineage.py
+ac5b7f4f7133206138f6c5b4cef0928375054f4fdc8e41f9cf0efbf68f42a217  tests/pg/test_query.py
+2b5349281c135d9923f62ffc6f26b6c17a8cc3bf68cc615bd646ab0d3fde5baa  tests/pg/test_repo_hygiene.py
+149630fff253acbb53169abb2cceebd9edb30692a8fae377cc2c2008e466cdb2  tests/pg/test_results_script.py
+807c86d898187188fe555c057b9e70a7a2f2c5551459a100536bb2a46c3a5903  tests/pg/test_scene_loader.py
+22de29fc7e5ece4f05337a8ef7e9ab6288460feafed9b57293f13f930b9df490  tests/pg/test_schema_constraints.py
+b040be0d65a4f8f4985afb6fa9d0ceedc767f6e954a59a405b1ca8e871f48993  tests/pg/test_seed_and_end_to_end.py
+138081bbf621287ad3429266a36b54f1cff08d1c34619fb0c03efc95c47a0b66  tests/pg/test_store.py
+9416a2db43ba13a5326a046f041d551cc585d36390e989e6cc9e5b9c08e70ae7  tests/pg/test_validate.py
+```

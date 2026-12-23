@@ -55,7 +55,7 @@ the stores were temporary and are not in the durable release):
 2. **Owner decisions that block analysis**: accept or change `docs/VALIDATION_TARGET.md`; the
    open choices listed under "Decisions waiting on the owner" below.
 3. **Planet first scene**: set `PL_API_KEY` locally, verify entitlements and quota, then run
-   `first_scene --provider planet` for one of the five Sentinel-2 dates.
+   `first_scene --provider planet` for one of the 25 Sentinel-2 dates in `results/first_scenes/`.
 4. **eHydro datums for 1981–2025**: `bathymetry-datum --limit 0` reads the other 3,455
    surveys (about 250 MB of range reads); explain the Tongue Point disagreement before any depth
    is converted.

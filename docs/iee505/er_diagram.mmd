@@ -1,0 +1,182 @@
+erDiagram
+    source ||--o{ station : "has"
+    source ||--o{ ingest_run : "is run as"
+    source ||--o{ raw_file : "fetched from"
+    source ||--o{ observation : "provides"
+    ingest_run ||--o{ raw_file : "fetched"
+    ingest_run ||--o{ observation : "wrote (last)"
+    ingest_run ||--o{ scene : "loaded (last)"
+    station ||--o{ observation : "measured at"
+    variable ||--o{ observation : "is a value of"
+    raw_file }o..o{ observation : "parsed from (sha256, no FK)"
+    season ||--o{ scene : "calendar season of"
+    scene ||--o| scene_feature : "has proxies"
+    scene ||--o{ scene_check : "passes or fails"
+    scene ||--o{ scene_condition : "matched to"
+    scene ||--o{ scene_tide_change : "tide before"
+    variable ||--o{ scene_condition : "is a value of"
+    station ||--o{ scene_condition : "read at"
+    station ||--o{ scene_tide_change : "read at"
+
+    source {
+        text source_id PK
+        text title
+        text data_origin "real or synthetic"
+        timestamptz created_at
+    }
+    variable {
+        text variable PK
+        text canonical_unit "unique with variable"
+        float8 plausible_min
+        float8 plausible_max
+    }
+    ingest_run {
+        text run_id PK
+        text source_id FK
+        text mode "backfill, update, catalog, scene_load, sqlite_copy"
+        date window_start
+        date window_end
+        timestamptz started_at_utc
+        timestamptz finished_at_utc
+        text status "running, succeeded, failed"
+        int requests
+        int observations
+        text error
+        text schema_version
+        text data_origin
+    }
+    station {
+        text source_id PK, FK
+        text station_id PK
+        text name
+        float8 latitude
+        float8 longitude
+        text horizontal_datum
+        jsonb extra
+        text metadata_status "provider or placeholder"
+        text data_origin
+        timestamptz updated_at_utc
+    }
+    raw_file {
+        bigint raw_file_id PK
+        text sha256 "not unique"
+        text source_id FK
+        text dataset
+        text station_id
+        text request_url
+        jsonb request_params
+        int http_status
+        timestamptz retrieved_at_utc
+        text archive_path
+        bigint bytes
+        text run_id FK
+        int observations
+        text note
+    }
+    observation {
+        text source_id PK, FK
+        text dataset PK
+        text station_id PK, FK
+        text variable PK, FK
+        text aggregation PK
+        timestamptz timestamp_utc PK
+        text time_basis "instant_utc or a date label"
+        float8 value "canonical unit, null if missing"
+        text unit FK
+        text original_value
+        text original_unit
+        float8 latitude
+        float8 longitude
+        text vertical_datum
+        float8 depth_m
+        text quality_flag
+        text qualifier
+        text raw_sha256
+        timestamptz ingested_at_utc
+        text run_id FK
+        text data_origin FK
+    }
+    season {
+        text season PK
+        smallint sort_order
+        smallint_array months
+        text description
+    }
+    scene {
+        bigint scene_id PK
+        text provider "planetscope or sentinel-2-l2a"
+        text provider_scene_id "unique with provider"
+        timestamptz acquired_utc
+        date acquired_local_date "generated"
+        text season FK "generated"
+        int season_start_year "generated"
+        text data_origin "real or synthetic"
+        text record_mode
+        float8 cloud_cover_fraction "0 to 1"
+        float8 cloud_cover_source_value
+        text cloud_cover_source_unit "fraction or percent"
+        float8 clear_fraction
+        jsonb aoi_geojson
+        jsonb footprint_geojson
+        float8 aoi_min_lon
+        float8 aoi_min_lat
+        float8 aoi_max_lon
+        float8 aoi_max_lat
+        float8 clear_water_fraction
+        boolean usable_by_automated_criteria
+        text manual_review_status "pending, accepted, rejected"
+        text record_schema_version
+        text record_sha256
+        text record_path
+        text software_git_commit
+        jsonb provider_metadata
+        text load_run_id FK
+    }
+    scene_feature {
+        bigint scene_id PK, FK
+        text feature_extent "aoi or full_raster"
+        bigint pixel_count
+        bigint water_pixel_count
+        float8 clear_valid_fraction
+        jsonb quality_mask
+        float8 median_ndwi_water
+        float8 median_red_reflectance_water
+        float8 median_green_reflectance_water
+        float8 median_red_green_ratio_water
+        text validation_status "always unvalidated"
+        jsonb provider_features
+    }
+    scene_check {
+        bigint scene_id PK, FK
+        text check_name PK
+        boolean passed
+    }
+    scene_condition {
+        bigint scene_id PK, FK
+        text variable PK, FK
+        text unit FK
+        text source_id FK
+        text station_id FK
+        text record_key
+        boolean matched
+        float8 tolerance_minutes
+        timestamptz matched_timestamp_utc
+        float8 offset_minutes
+        float8 value "canonical unit"
+        float8 original_value
+        text original_unit
+        text quality_flag
+    }
+    scene_tide_change {
+        bigint scene_id PK, FK
+        text source_id PK, FK
+        text station_id PK, FK
+        float8 lookback_hours
+        float8 tolerance_minutes
+        timestamptz at_timestamp_utc
+        float8 at_value_m
+        timestamptz before_timestamp_utc
+        float8 before_value_m
+        float8 change_m
+        text direction "rising, falling, steady"
+    }

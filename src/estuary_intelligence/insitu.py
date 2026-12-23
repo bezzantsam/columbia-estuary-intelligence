@@ -45,8 +45,23 @@ def _number(value: Any) -> float | None:
 
 def _request_json(url: str, params: dict, session: Any = None) -> dict:
     client = session if session is not None else requests
-    response = client.get(url, params=params, timeout=45)
-    response.raise_for_status()
+    try:
+        response = client.get(url, params=params, timeout=45)
+        response.raise_for_status()
+    except requests.RequestException as exc:
+        # requests puts the full URL, including any api_key parameter, in the message. Raise the
+        # same exception class with redacted text and no chained cause (the cause would print
+        # the original text in a traceback), but keep ``.response`` and ``.request`` so a caller
+        # can still read the status code. Those two objects keep the URL as it was sent:
+        # print ``str(exc)``, never ``exc.request.url`` or ``exc.response.url``.
+        from .ingest.core import redact_text
+        text = redact_text(str(exc))
+        kept = {"response": exc.response, "request": exc.request}
+        try:
+            redacted = type(exc)(text, **kept)
+        except TypeError:        # a subclass with another constructor signature
+            redacted = requests.RequestException(text, **kept)
+        raise redacted from None
     payload = response.json()
     if not isinstance(payload, dict):
         raise ValueError("Expected JSON object")

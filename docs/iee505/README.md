@@ -1,0 +1,447 @@
+# Columbia Estuary Intelligence — information system (IEE 505): setup and run
+
+How to build the PostgreSQL database, load it, check it and query it from a fresh checkout of
+branch `feature/iee505-information-system`.
+
+**Read this first.**
+
+- The scene features this system stores are **unvalidated reflectance proxies**. Manual review is
+  `pending` on every scene record. Nothing here is an analysis result or a finding.
+- **The outputs below were captured with 25 scene records.** Five more came in from
+  `feature/dashboard` later on 2026-12-22. A fresh load of all 30 gave 30 loaded, 0 rejected; 180
+  condition rows (161 matched, 19 unmatched); `/scenes` 30, `?usable=true` 24, `?usable=false` 6; and
+  17 of 17 validation checks passed.
+- **No real PlanetScope scene has been processed.** The only PlanetScope-shaped rows are synthetic.
+- Every command in sections 2–8 was run on 2026-12-22 on the development machine (macOS, Homebrew
+  PostgreSQL 17.12, Python 3.14). The output shown is real and trimmed where marked `…`. The runs
+  used a scratch database on the local cluster, dropped afterwards, so the one line that names the
+  database (`database: host:port/dbname`) is trimmed from the blocks; section 5 says what it reads
+  with the setup of section 4. Commands that were **not** re-run for this document are marked
+  *(not re-run)* with the reason.
+
+## 1. What needs the network
+
+| Step | Network | Licensed service |
+|---|---|---|
+| `pip install` (section 3) | yes, the Python package index | no |
+| Sections 4–9: local database, migrate, seed, `load-scenes`, `copy-sqlite`, `validate`, `serve`, `curl`, tests | **no** | no |
+| `python -m estuary_intelligence.pg ingest <source> …` | **yes**, contacts NOAA, USGS or another public provider | no (public data; `USGS_API_KEY` optional) |
+| `python -m estuary_intelligence.first_scene --provider sentinel …` | **yes**, Earth Search and public band files | no (open data) |
+| `python -m estuary_intelligence.first_scene …` **without** `--dry-run` | **yes**, Planet | **yes — downloads one PlanetScope scene and uses account quota** |
+
+**Do not run the Planet command without `--dry-run` unless the owner has approved it.** It needs
+`PLANET_API_KEY` (or `PL_API_KEY`), which is not set on the development machine, and it has never
+been run against Planet (`docs/FIRST_SCENE.md`, `API_ACCESS.md` §2). The live `ingest` command has
+not been run into PostgreSQL either; it is covered by offline tests with recorded responses.
+
+## 2. Prerequisites
+
+| Need | Version | Check |
+|---|---|---|
+| Python | 3.10 or newer (`pyproject.toml`) | `python3 --version` |
+| PostgreSQL server and client tools: `initdb`, `pg_ctl`, `psql`, `createdb` on `PATH` | 15 or newer; only 17.12 was tested | `psql --version` |
+| `curl` | any | for the API examples |
+
+Homebrew note (macOS): the development machine has Homebrew PostgreSQL 17.12 with the tools in
+`/opt/homebrew/bin`. `brew install postgresql@17` is the usual way to get it *(not re-run)*; if the
+tools are not on `PATH` afterwards, add Homebrew's `postgresql@17/bin` directory to it. The Homebrew
+background service does not need to be running: `scripts/pg_local.sh` starts its own cluster on
+port 55432.
+
+Docker is **not** required and is **not supported**: it is not installed on the development machine
+and no container file exists.
+
+## 3. Install
+
+```bash
+python3 -m venv .venv
+.venv/bin/python -m pip install -e ".[pg]" -r requirements.txt
+```
+
+*(Not re-run for this document: it needs the package index, and the existing `.venv` was used.
+`.venv/bin/python -m pip show psycopg` reports version 3.3.10 there. The independent verifier ran
+these two lines in a new clone, `VERIFICATION.md` §1.)* The extra `pg` adds `psycopg[binary]`; it is the
+only dependency this project added (`pyproject.toml`).
+
+## 4. Start the local database
+
+```bash
+scripts/pg_local.sh start
+export CEI_DATABASE_URL="$(scripts/pg_local.sh url)"
+```
+
+```text
+pg_local: already running
+postgresql://cei@127.0.0.1:55432/cei
+```
+
+On first use it prints `creating cluster in …/.pgdata`, `started on 127.0.0.1:55432` and
+`created database cei` instead. The cluster lives in `.pgdata/` (git-ignored), listens on
+`127.0.0.1` only and uses trust authentication: the URL has **no password and nothing secret in
+it**. For any other database, set `CEI_DATABASE_URL` yourself and never put its value in a file.
+`CEI_PG_PORT` changes the port.
+
+## 5. Build and load
+
+All commands are `python -m estuary_intelligence.pg <command>`; `--help` on each lists its options.
+They read the connection from `CEI_DATABASE_URL` and print only `host:port/dbname`.
+
+### 5.1 Migrate
+
+```bash
+.venv/bin/python -m estuary_intelligence.pg migrate
+```
+
+```text
+…
+  applied 0001_core_ingest.sql  sha256 b6c5a544…
+  applied 0002_seed_vocabulary.sql  sha256 1e5ad517…
+  applied 0003_scenes.sql  sha256 197e246d…
+  applied 0004_views_functions.sql  sha256 ddd4a7be…
+  applied 0005_row_level_security.sql  sha256 8eb310d3…
+  applied 0006_revoke_truncate_and_sqlite_copy_mode.sql  sha256 c2b78b4d…
+6 migration(s) applied, 0 already applied; schema is up to date
+```
+
+The trimmed first line is `database: host:port/dbname`, naming the database of `CEI_DATABASE_URL`
+and nothing else of the URL: `database: 127.0.0.1:55432/cei` with the setup of section 4. `migrate`,
+`load-scenes` and `copy-sqlite` print it. Each hash is printed in full (64 characters).
+
+Run it again and it changes nothing:
+
+```text
+…
+nothing to do: all 6 migration(s) already applied
+```
+
+`migrate --status` lists applied and pending files without changing anything.
+
+### 5.2 Synthetic seed (optional)
+
+```bash
+.venv/bin/python -m estuary_intelligence.pg migrate --seed
+```
+
+```text
+…
+nothing to do: all 6 migration(s) already applied
+seed loaded: synthetic_seed.sql
+```
+
+Every seed row is fabricated and labelled `data_origin = 'synthetic'` with ids starting
+`SYNTHETIC_SEED_` (`DATA_MODEL.md` §9). Loading it again replaces its own rows. The API hides
+synthetic rows unless `include_synthetic=true` is given.
+
+### 5.3 Load the real Sentinel-2 scene records
+
+```bash
+.venv/bin/python -m estuary_intelligence.pg load-scenes
+```
+
+```text
+…
+run c50d768e78174990bd8a40a3af6ade6b: 25 record file(s) read, 25 scene(s) loaded (0 synthetic), 0 rejected; run status succeeded
+```
+
+With no path it reads `results/first_scenes/`. A second run printed the same line with a new run id
+and left 25 scenes. It exits 1 if any record is rejected and prints `REJECTED <path>: <reason>`.
+
+### 5.4 Copy a week of station observations from the SQLite store (optional)
+
+This step needs an existing CEI SQLite store. **A fresh checkout does not have one** (`data/` is
+git-ignored); it is produced by the existing ingestion commands or restored from the project's
+data-store release (`docs/DATA_STORE.md`), both of which use the network. Skip this step if you have
+none: sections 6–8 work without it, except the `/observations` example.
+
+```bash
+.venv/bin/python -m estuary_intelligence.pg copy-sqlite --sqlite data/processed/cei.sqlite \
+    --source noaa_coops --source usgs_waterdata --start 2026-10-18 --end 2026-10-24 --quiet
+```
+
+Run here with `--sqlite` pointing at the store in the owner's main checkout (opened read-only, about
+3.3 GB; the command took about 5 seconds). Trimmed report:
+
+```text
+[
+  {"source_id": "noaa_coops", "status": "succeeded", "window_start": "2026-10-18", "window_end": "2026-10-24",
+   "stations_copied": 2, "rows_read": 11760, "rows_written": 11760, "rows_new": 11760,
+   "rows_skipped_unknown_vocabulary": 0, "rows_skipped_invalid": 0, "raw_files_copied": 5, … },
+  {"source_id": "usgs_waterdata", "status": "succeeded", "window_start": "2026-10-18", "window_end": "2026-10-24",
+   "stations_copied": 3, "rows_read": 9100, "rows_written": 9100, "rows_new": 9100,
+   "rows_skipped_unknown_vocabulary": 0, "rows_skipped_invalid": 0, "raw_files_copied": 22, … }
+]
+```
+
+11,760 + 9,100 = 20,860 observations. Each copy is recorded as one `cei.ingest_run` row per source
+with `mode = 'sqlite_copy'` (migration 0006), so it is told apart from a provider backfill. The full
+store (about 7.3 million observations) has **not** been copied.
+
+This step was not re-run after migration 0006 was added (the store is outside this checkout). The
+report above is from the earlier run; the independent verifier reproduced its numbers at commit
+`c80ee9f` (`VERIFICATION.md` §3.2), when the two runs were still recorded as `backfill`. The mode
+now recorded is checked by
+`tests/pg/test_copy_lineage.py::test_copy_runs_are_recorded_with_mode_sqlite_copy_not_backfill`.
+
+### 5.5 Row counts after 5.1–5.4
+
+Counted with `psql "$CEI_DATABASE_URL"` on the scratch database. The counts that do not depend on
+step 5.4 were counted again after migration 0006 (`schema_migrations` 6; `station` 6, `ingest_run`
+5, `observation` 2,004 and `raw_file` 2 before the copy); the rows that include copied data are
+from the earlier run, reproduced by the verifier (`VERIFICATION.md` §3.2):
+
+| Table | Rows | Of which |
+|---|---:|---|
+| `schema_migrations` | 6 | |
+| `variable` | 88 | seeded by migration 0002 |
+| `source` | 20 | 16 pipelines + `scene_records` (migrations) + 3 synthetic seed sources |
+| `season` | 4 | |
+| `station` | 9 | 3 synthetic; 5 with provider metadata; 1 placeholder (`noaa_coops`/`9440581`) |
+| `ingest_run` | 7 | 3 seed, 2 scene loads (5.3 run twice), 2 copies |
+| `observation` | 22,864 | 2,004 synthetic seed + 20,860 copied |
+| `raw_file` | 29 | 2 seed + 27 copied |
+| `scene` | 29 | 25 real Sentinel-2 + 4 synthetic seed |
+| `scene_feature` | 29 | one per scene |
+| `scene_check` | 200 | |
+| `scene_condition` | 174 | 150 on the real scenes: 131 matched, 19 unmatched (NULL value) |
+| `scene_tide_change` | 52 | |
+
+These are counts of what was loaded. They are not results about the estuary.
+
+## 6. Validate
+
+```bash
+.venv/bin/python -m estuary_intelligence.pg validate --records-dir results/first_scenes
+```
+
+```text
+PASS  scenes_without_features                        offending=0      scenes with no scene_feature row
+PASS  scenes_missing_expected_conditions             offending=0      scene x expected variable with no scene_condition row (…)
+PASS  matched_conditions_null_or_beyond_tolerance    offending=0      …
+…
+PASS  record_files_vs_scenes                         offending=0      record files vs scene rows (25 record file(s) read, 25 scene row(s) loaded from a record)
+PASS  record_scene_fields                            offending=0      stored scene fields that differ from the record JSON
+PASS  record_feature_values                          offending=0      stored feature values that differ from the record JSON
+PASS  record_condition_values                        offending=0      stored condition and tide-change values that differ from the record JSON
+17 checks: 17 passed, 0 warning(s), 0 failed
+```
+
+Exit status 0. It passed both before and after step 5.4. Without `--records-dir` only the 13
+database checks run. Exit 1 means a check failed; exit 2 means it could not run. The checks are
+listed in `API_REFERENCE.md` §5. "Passed" here means the stored rows are consistent with the
+schema's rules and equal to the record files; it says nothing about the scientific meaning of the
+values.
+
+## 7. Serve and query
+
+```bash
+.venv/bin/python -m estuary_intelligence.pg serve          # http://127.0.0.1:8765, Ctrl-C to stop
+```
+
+```text
+CEI read API on http://127.0.0.1:8765/ (read-only; Ctrl-C to stop)
+```
+
+(Run here with `--port 8791`; the default is 8765.) The server is local, single-threaded and
+**unauthenticated**; do not expose the port. In a second terminal:
+
+**Health**
+
+```bash
+curl -s http://127.0.0.1:8765/health
+```
+
+```json
+{"status":"ok","api_version":"1.0.0","read_only":true,"database":{"reachable":true,"migrations_applied":6,"latest_migration":"0006_revoke_truncate_and_sqlite_copy_mode.sql"}}
+```
+
+**Scenes in a date range, filtered by a recorded condition**
+
+```bash
+curl -s "http://127.0.0.1:8765/scenes?start=2025-08-01&end=2025-09-30&tide_direction=rising&limit=5"
+```
+
+```json
+{"total":2,"limit":5,"offset":0,"items":[
+ {"provider":"sentinel-2-l2a","provider_scene_id":"S2C_T10TDS_20250822T191956_L2A",
+  "acquired_utc":"2025-08-22T19:22:01.484Z","season":"summer","data_origin":"real","record_mode":"live",
+  "cloud_cover":{"value":2.0739999999999998e-05,"unit":"fraction","original_value":0.002074,"original_unit":"percent"},
+  "usable_by_automated_criteria":true,"failed_checks":[],"manual_review_status":"pending",
+  "attribution":"Contains modified Copernicus Sentinel data 2025. Station data: NOAA CO-OPS and USGS.",
+  "scientific_caveat":"Unvalidated reflectance proxies over AOI pixels that pass the scene-classification mask and NDWI > 0. Not turbidity, not plume extent. …",
+  "conditions_recorded":6,"conditions_matched":6,
+  "conditions":[
+   {"variable":"discharge_tidally_filtered","matched":true,"value":3539.605824,"unit":"m3/s",
+    "original_value":125000.0,"original_unit":"ft^3/s","source_id":"usgs_waterdata","station_id":"USGS-14246900",
+    "matched_timestamp_utc":"2025-08-22T19:00:00Z","offset_minutes":22.02,"tolerance_minutes":60.0,"quality_flag":"Provisional", …},
+   {"variable":"water_level","matched":true,"value":1.725,"unit":"m","vertical_datum":"MLLW",
+    "source_id":"noaa_coops","station_id":"9439040","matched_timestamp_utc":"2025-08-22T19:24:00Z",
+    "offset_minutes":1.98,"tolerance_minutes":10.0,"quality_flag":"v", …}, …],
+  "tide_changes":[
+   {"station_id":"9439040","lookback_hours":3.0,"at_overpass":{"timestamp_utc":"2025-08-22T19:24:00Z","value":1.725,"unit":"m"},
+    "before":{"timestamp_utc":"2025-08-22T16:24:00Z","value":-0.018,"unit":"m"},
+    "change":{"value":1.743,"unit":"m"},"direction":"rising", …}, …],
+  "features":{"validation_status":"unvalidated","note":"Unvalidated reflectance proxies, returned as stored. …", …}},
+ …]}
+```
+
+Other totals from the same database: `/scenes` 25; `/scenes?include_synthetic=true` 29;
+`/scenes?usable=true` 19 and `?usable=false` 6; `/scenes?manual_review_status=pending` 25;
+`/scenes?provider=planetscope` 0 (the only PlanetScope rows are synthetic and hidden by default).
+
+**Observations at one station (needs step 5.4)**
+
+```bash
+curl -s "http://127.0.0.1:8765/observations?station_id=9439040&variable=water_level&start=2026-10-20T19:00:00Z&end=2026-10-20T19:18:00Z"
+```
+
+```json
+{"station_id":"9439040","variable":"water_level","unit":"m","start":"2026-10-20T19:00:00Z","end":"2026-10-20T19:18:00Z",
+ "total":3,"limit":1000,"offset":0,"items":[
+ {"timestamp_utc":"2026-10-20T19:00:00Z","time_basis":"instant_utc","value":1.84,"unit":"m","original_value":"1.84","original_unit":"m",
+  "aggregation":"instantaneous","dataset":"water_level","source_id":"noaa_coops","vertical_datum":"MLLW",
+  "quality_flag":"v","qualifier":"0,0,0,0","screen_flag":"pass","data_origin":"real"}, …]}
+```
+
+**Errors are JSON too**
+
+```bash
+curl -s "http://127.0.0.1:8765/scenes?provider=landsat"      # HTTP 400
+curl -s -X POST http://127.0.0.1:8765/scenes                 # HTTP 405, Allow: GET, HEAD
+```
+
+```json
+{"error":{"code":"invalid_parameter","message":"expected one of: planetscope, sentinel-2-l2a","parameter":"provider"}}
+{"error":{"code":"method_not_allowed","message":"This API is read-only: use GET or HEAD."}}
+```
+
+A well-formed value that is out of range is a 400 as well, for example `/scenes?end=9999-12-31`
+(`"parameter":"end"`) and `/scenes?offset=99999999999999999999999` (`"parameter":"offset"`); the
+limits are in `API_REFERENCE.md` §2. An unknown scene (`/scenes/sentinel-2-l2a/NOPE`) answered 404.
+All endpoints and parameters:
+`API_REFERENCE.md`, or `GET /openapi.json`.
+
+## 8. Optional: a synthetic PlanetScope record
+
+This rehearses the PlanetScope path with built-in synthetic responses and rasters: no key, no
+network, no real data.
+
+```bash
+.venv/bin/python -m estuary_intelligence.first_scene --start 2026-07-01 --end 2026-08-01 --dry-run
+.venv/bin/python -m estuary_intelligence.pg load-scenes outputs/first_scene_dry_run
+```
+
+```text
+SYNTHETIC DRY RUN (no real data): scene SYNTHETIC_20260701_B processed. … Record: outputs/first_scene_dry_run/SYNTHETIC_20260701_B/first_scene_record.json. …
+run 863d3a4cdae54a7a9fdf0ebb3d041c88: 1 record file(s) read, 1 scene(s) loaded (1 synthetic), 0 rejected; run status succeeded
+```
+
+The row is stored as `provider = planetscope`, `data_origin = synthetic`,
+`record_mode = dry_run_synthetic`.
+
+**Consequence for section 6.** After this step, `validate --records-dir results/first_scenes` exits
+1 on `record_files_vs_scenes` ("SYNTHETIC_20260701_B has a scene row loaded from a record but no
+file was found"), because that record file is not under the directory given. This is the check
+working as written, not a data fault. Plain `validate` (13 database checks) still passed.
+
+## 9. Run the tests
+
+```bash
+.venv/bin/python -m pytest -q
+```
+
+The PostgreSQL tests create and drop their own uniquely named database on the server named by
+`CEI_TEST_DATABASE_URL` (default: `postgresql://cei@127.0.0.1:55432/postgres`, the local cluster's
+`postgres` database on port 55432); they never touch the `cei` database. If `psycopg` is missing or
+no server answers, they are skipped with the reason (`tests/pg/conftest.py`). No test uses the
+network.
+
+**If your cluster is not on port 55432** (you started it with `CEI_PG_PORT`, section 12), the tests
+do not follow `CEI_DATABASE_URL`: set the test variable too, or they look for a server on the
+default port. They would then all be skipped, or would create their temporary databases on whatever
+other server listens there.
+
+```bash
+export CEI_TEST_DATABASE_URL="postgresql://cei@127.0.0.1:<port>/postgres"
+.venv/bin/python -m pytest -q -rs          # -rs prints the reason for every skip
+```
+
+Test counts are recorded in one place only, `TEST_RESULTS.md`, with the commit they were measured
+at and the exact commands; this file does not repeat them. The baseline before this project was
+488 passed, 13 skipped at commit `1df29c7` (`STATUS.md`). The per-requirement checks are in
+`VALIDATION_CHECKLIST.md` and `TRACEABILITY.md`.
+
+## 10. Stop and reset
+
+```bash
+scripts/pg_local.sh status     # running or stopped
+scripts/pg_local.sh stop       # stop the server; data stays in .pgdata/
+scripts/pg_local.sh reset      # stop, DELETE .pgdata/, start again with an empty database
+```
+
+`status` was run (`pg_local: running on 127.0.0.1:55432 (data: …/.pgdata)`). `stop` and `reset`
+*(not re-run here: other work was using the same cluster; the independent verifier ran `start` and
+`stop` on a cluster of its own on another port, `VERIFICATION.md` §1 and §12, and did not run
+`reset`)*; `reset` is the command the data architect
+used for the clean-state checks in `DATA_MODEL.md` §10. `reset` deletes every database in the local
+cluster. After a reset, repeat sections 4–5.
+
+## 11. Without PostgreSQL: the SQLite fallback
+
+The SQLite store is the project's existing store and is unchanged by this work.
+
+| Works without PostgreSQL | Does not |
+|---|---|
+| `python -m estuary_intelligence.ingest sources`, `check`, `backfill`, `update`, `export`, `dashboard` (SQLite at `data/processed/cei.sqlite`; the fetching commands use the network) | schema `cei`, its constraints and views |
+| `python -m estuary_intelligence.first_scene … --dry-run`, and the scene record files in `results/first_scenes/` | `load-scenes`, `copy-sqlite`, `validate` |
+| The pre-existing test suite; the PostgreSQL tests are skipped with a stated reason | the read API (`serve`) and the query module |
+| Importing the package without `psycopg` installed (`tests/pg/test_store.py`) | |
+
+There is no SQLite version of the scene tables or the API. The fallback keeps the existing
+pipelines usable; it does not provide this information system.
+
+## 12. Troubleshooting
+
+| Symptom | Cause and fix |
+|---|---|
+| `No database URL: set CEI_DATABASE_URL or pass --database-url …` (exit 2) | `export CEI_DATABASE_URL="$(scripts/pg_local.sh url)"` in this shell. |
+| `API NOT STARTED: no database URL: set the CEI_DATABASE_URL environment variable` (exit 2) | Same. |
+| The database is unreachable. `migrate`: `MIGRATION FAILED: could not connect to the database (OperationalError). Check CEI_DATABASE_URL and that the server is running (scripts/pg_local.sh status).` (exit **1**). `load-scenes`: the same text after `ERROR:` (exit 2). `validate`: `VALIDATION NOT RUN: could not connect to the database (OperationalError); check CEI_DATABASE_URL and that the server is running` (exit 2) | `scripts/pg_local.sh status`, then `start`. No message shows the URL. |
+| `pg_local: 'initdb' not found on PATH (install PostgreSQL 15+)` | Install PostgreSQL or add its `bin` directory to `PATH` (section 2). |
+| `pg_local: server did not start; see …/.pgdata/server.log` | Usually port 55432 is in use: `CEI_PG_PORT=55433 scripts/pg_local.sh start`, export the URL again with the same variable set (`export CEI_DATABASE_URL="$(CEI_PG_PORT=55433 scripts/pg_local.sh url)"`), **and** point the tests at the new port: `export CEI_TEST_DATABASE_URL="postgresql://cei@127.0.0.1:55433/postgres"`. Without the last step the tests still target port 55432 (section 9). |
+| Migration runner refuses: an applied file's SHA-256 changed, or an applied file is missing | Applied migrations are never edited; restore the file and add a new migration. On a throwaway local database, `scripts/pg_local.sh reset`. |
+| `/scenes` returns `"total": 0` on a seed-only database | Synthetic rows are hidden by default; add `include_synthetic=true`. |
+| `load-scenes` exits 1 with `REJECTED <path>: <reason>` | That record was not loaded; the others were. Fix or remove the file and run again. |
+| `validate --records-dir …` fails on `record_files_vs_scenes` | A scene was loaded from a record outside that directory (section 8), or a record file changed after loading. |
+| PostgreSQL tests all skipped | The reason is printed with `pytest -q -rs`: no server on the test URL, or `psycopg` not installed. On a non-default port, set `CEI_TEST_DATABASE_URL` (section 9). |
+| `psycopg is not installed; install the optional extra: pip install 'columbia-estuary-intelligence[pg]'` | Install the `pg` extra (section 3). |
+
+*(The first three rows and the `validate` failure were reproduced; row 3 was run on 2026-12-22 with
+`CEI_DATABASE_URL` pointing at a closed port, and its messages and exit codes are copied from that
+run. The others are taken from `scripts/pg_local.sh`, `pg/migrate.py` and `pg/store.py`.)*
+
+## 13. Map of the deliverables
+
+| Deliverable | File |
+|---|---|
+| Requirements, user stories, acceptance criteria | `docs/iee505/REQUIREMENTS.md` |
+| Data model, data dictionary | `docs/iee505/DATA_MODEL.md` |
+| ER diagram | `docs/iee505/er_diagram.mmd`, `.svg`, `.png` |
+| Migrations and synthetic seed | `db/migrations/0001…0006_*.sql`, `db/seeds/synthetic_seed.sql` |
+| Local database script | `scripts/pg_local.sh` |
+| Access to external providers | `docs/iee505/API_ACCESS.md` |
+| Ingestion layer | `src/estuary_intelligence/pg/store.py`, `scenes.py`, `cli.py`, `migrate.py` |
+| Query module and read API | `src/estuary_intelligence/pg/query.py`, `api.py`; reference `docs/iee505/API_REFERENCE.md` |
+| Data-validation command | `src/estuary_intelligence/pg/validate.py` |
+| Tests | `tests/pg/`, `tests/ingest/` (plus the pre-existing suite in `tests/`) |
+| Test results | `docs/iee505/TEST_RESULTS.md` |
+| Validation checklist | `docs/iee505/VALIDATION_CHECKLIST.md` |
+| Traceability matrix | `docs/iee505/TRACEABILITY.md` |
+| Architecture | `docs/iee505/ARCHITECTURE.md`, `architecture.mmd`, `.svg`, `.png` |
+| This file | `docs/iee505/README.md` |
+| Report draft | `docs/iee505/REPORT_DRAFT.md` |
+| Progress checkpoints | `docs/iee505/STATUS.md` |
+| Handoff with file hashes | `HANDOFF.md` (written by the lead at the end; see `STATUS.md` for where) |
+
+`TEST_RESULTS.md`, `VALIDATION_CHECKLIST.md`, `TRACEABILITY.md` and `HANDOFF.md` are written by
+other members of the team; if one is missing from your checkout it had not been written when this
+file was.

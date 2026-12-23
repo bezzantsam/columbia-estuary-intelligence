@@ -13,6 +13,7 @@ dependencies = ["numpy>=1.24,<3", "rasterio>=1.3,<2", "matplotlib>=3.7,<4", "req
 [project.optional-dependencies]
 pdf = ["pypdf>=4,<8"]
 video = ["imageio-ffmpeg>=0.5"]
+pg = ["psycopg[binary]>=3.2,<4"]
 
 [project.scripts]
 cei-first-scene = "estuary_intelligence.first_scene:main"

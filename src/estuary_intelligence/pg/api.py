@@ -1,0 +1,495 @@
+"""Read-only JSON API over the query module (FR-21 ... FR-26), standard library only.
+
+    python -m estuary_intelligence.pg.api                      # http://127.0.0.1:8765
+    python -m estuary_intelligence.pg.api --port 9000
+
+``create_app()`` returns a plain WSGI callable, so tests call it directly without a socket.
+The connection string comes from ``CEI_DATABASE_URL`` (or the ``database_url`` argument) and
+is never printed, logged or returned. Every request opens its own READ ONLY connection.
+
+Endpoints (GET and HEAD only; anything else is 405):
+
+    /                      OpenAPI 3 description (same as /openapi.json)
+    /openapi.json
+    /health
+    /scenes
+    /scenes/{provider}/{provider_scene_id}
+    /stations
+    /variables
+    /observations
+
+Errors are JSON: ``{"error": {"code", "message"[, "parameter"]}}``. Scene features are
+unvalidated reflectance proxies and are labelled so in every response.
+"""
+from __future__ import annotations
+
+import argparse
+import json
+import math
+import os
+import sys
+from urllib.parse import parse_qsl
+
+from . import DATABASE_URL_ENV
+from . import query
+from .query import QueryConnectionError, QueryParameterError
+
+API_VERSION = "1.0.0"
+DEFAULT_HOST = "127.0.0.1"
+DEFAULT_PORT = 8765
+ALLOWED_METHODS = "GET, HEAD"
+JSON_TYPE = "application/json; charset=utf-8"
+
+_STATUS = {200: "200 OK", 400: "400 Bad Request", 404: "404 Not Found", 405: "405 Method Not Allowed",
+           500: "500 Internal Server Error", 503: "503 Service Unavailable"}
+
+
+class ApiConfigError(RuntimeError):
+    """Configuration problem; names the environment variable, never its value."""
+
+
+# --------------------------------------------------------------------------- parameter tables
+# (name, kind, description). ``kind`` selects the parser and the OpenAPI type. These tables are
+# the single source for both request parsing and the OpenAPI document.
+
+_INCLUDE_SYNTHETIC = ("include_synthetic", "boolean",
+                      "Also return rows with data_origin = synthetic (default false).")
+
+SCENE_PARAMETERS = (
+    ("start", "datetime", "Earliest acquisition instant, inclusive. ISO-8601 date or UTC timestamp."),
+    ("end", "datetime", "End of the window, exclusive. A date-only value includes that whole UTC day."),
+    ("provider", ("enum", query.PROVIDERS), "Imagery provider."),
+    ("usable", "boolean", "Value of usable_by_automated_criteria (automated minimums only; not a review)."),
+    ("manual_review_status", ("enum", query.MANUAL_REVIEW_STATUSES), "Manual review state."),
+    ("season", ("enum", query.SEASONS),
+     "Meteorological season of the local (America/Los_Angeles) acquisition date; a calendar convention."),
+    ("tide_direction", ("enum", query.TIDE_DIRECTIONS),
+     "Recorded water-level change before the overpass at the station of the water-level condition "
+     "(or at tide_station_id)."),
+    ("tide_station_id", "string", "Station whose recorded tide change tide_direction is tested against."),
+    ("water_level_min", "number", "Matched water level at or above this value, m."),
+    ("water_level_max", "number", "Matched water level at or below this value, m."),
+    ("discharge_tidally_filtered_min", "number", "Matched tidally filtered discharge at or above this value, m3/s."),
+    ("discharge_tidally_filtered_max", "number", "Matched tidally filtered discharge at or below this value, m3/s."),
+    ("discharge_min", "number", "Matched instantaneous discharge at or above this value, m3/s."),
+    ("discharge_max", "number", "Matched instantaneous discharge at or below this value, m3/s."),
+    ("wind_speed_min", "number", "Matched wind speed at or above this value, m/s."),
+    ("wind_speed_max", "number", "Matched wind speed at or below this value, m/s."),
+    ("max_cloud_cover_fraction", "number", "Catalog cloud cover at or below this 0-1 fraction."),
+    _INCLUDE_SYNTHETIC,
+    ("limit", "integer", f"Page size, 1 to {query.MAX_LIMIT} (default {query.DEFAULT_LIMIT}). Larger values are refused."),
+    ("offset", "integer", f"Number of matches to skip, 0 to {query.MAX_OFFSET} (default 0)."),
+)
+SCENE_DETAIL_PARAMETERS = (_INCLUDE_SYNTHETIC,)
+STATION_PARAMETERS = (
+    ("source_id", "string", "Only stations of this ingestion source."),
+    _INCLUDE_SYNTHETIC,
+    ("limit", "integer", f"Page size, 1 to {query.MAX_LIMIT} (default {query.MAX_LIMIT})."),
+    ("offset", "integer", f"Number of rows to skip, 0 to {query.MAX_OFFSET} (default 0)."),
+)
+OBSERVATION_PARAMETERS = (
+    ("station_id", "string", "Station identifier (required)."),
+    ("variable", "string", "Variable name from /variables (required)."),
+    ("start", "datetime", "Start of the window, inclusive (required)."),
+    ("end", "datetime", f"End of the window, exclusive (required). At most {query.MAX_OBSERVATION_WINDOW_DAYS} "
+                        "days after start; a date-only value includes that whole UTC day."),
+    ("source_id", "string", "Only observations of this ingestion source."),
+    _INCLUDE_SYNTHETIC,
+    ("limit", "integer", f"Page size, 1 to {query.MAX_OBSERVATION_LIMIT} (default {query.DEFAULT_OBSERVATION_LIMIT})."),
+    ("offset", "integer", f"Number of rows to skip, 0 to {query.MAX_OFFSET} (default 0)."),
+)
+_REQUIRED = {"/observations": ("station_id", "variable", "start", "end")}
+
+# Routed path templates. test_api_contract asserts that this tuple and the OpenAPI paths agree.
+ROUTES = ("/", "/openapi.json", "/health", "/scenes", "/scenes/{provider}/{provider_scene_id}",
+          "/stations", "/variables", "/observations")
+
+
+def _parse_value(name: str, kind, text: str):
+    if kind == "boolean":
+        lowered = text.strip().lower()
+        if lowered in ("true", "1"):
+            return True
+        if lowered in ("false", "0"):
+            return False
+        raise QueryParameterError(name, "expected true or false")
+    if kind == "integer":
+        try:
+            return int(text.strip(), 10)
+        except ValueError:
+            raise QueryParameterError(name, "expected a whole number") from None
+    if kind == "number":
+        try:
+            number = float(text.strip())
+        except ValueError:
+            raise QueryParameterError(name, "expected a number") from None
+        if not math.isfinite(number):
+            raise QueryParameterError(name, "expected a finite number")
+        return number
+    return text          # datetime, string and enum values are validated by the query module
+
+
+def _parse_query(environ, table) -> dict:
+    """Query string -> keyword arguments. Unknown, repeated and malformed parameters are 400s."""
+    kinds = {name: kind for name, kind, _ in table}
+    try:
+        pairs = parse_qsl(environ.get("QUERY_STRING", ""), keep_blank_values=True,
+                          strict_parsing=False, encoding="utf-8", errors="strict")
+    except (UnicodeDecodeError, ValueError):
+        raise QueryParameterError("query", "is not valid UTF-8 percent-encoding") from None
+    values = {}
+    for name, text in pairs:
+        if name not in kinds:
+            shown = name if name.isidentifier() and len(name) <= 64 else "query"
+            raise QueryParameterError(shown, "is not a parameter of this endpoint")
+        if name in values:
+            raise QueryParameterError(name, "was given more than once")
+        if text == "":
+            raise QueryParameterError(name, "has no value")
+        values[name] = _parse_value(name, kinds[name], text)
+    return values
+
+
+# --------------------------------------------------------------------------- OpenAPI
+
+def _schema_for(kind) -> dict:
+    if isinstance(kind, tuple):
+        return {"type": "string", "enum": list(kind[1])}
+    if kind == "datetime":
+        return {"type": "string", "description": "YYYY-MM-DD or ISO-8601 UTC timestamp, e.g. 2026-07-01T19:00:00Z"}
+    return {"type": kind}
+
+
+def _parameters(table, path: str) -> list[dict]:
+    required = _REQUIRED.get(path, ())
+    return [{"name": name, "in": "query", "required": name in required, "description": text,
+             "schema": _schema_for(kind)} for name, kind, text in table]
+
+
+def openapi_document() -> dict:
+    """Hand-maintained OpenAPI 3.0 description of exactly the routed endpoints."""
+    error = {"description": "Error", "content": {"application/json": {
+        "schema": {"$ref": "#/components/schemas/Error"}}}}
+
+    def ok(description: str, schema: str) -> dict:
+        return {"description": description, "content": {"application/json": {
+            "schema": {"$ref": f"#/components/schemas/{schema}"}}}}
+
+    def get(summary: str, table, path: str, schema: str, *, extra=(), codes=("400", "500", "503")) -> dict:
+        responses = {"200": ok(summary, schema)}
+        responses.update({code: error for code in codes})
+        return {"get": {"summary": summary, "parameters": [*extra, *_parameters(table, path)],
+                        "responses": responses}}
+
+    path_parameters = [
+        {"name": "provider", "in": "path", "required": True,
+         "schema": {"type": "string", "enum": list(query.PROVIDERS)}},
+        {"name": "provider_scene_id", "in": "path", "required": True, "schema": {"type": "string"}},
+    ]
+    measure = {"type": "object", "required": ["value", "unit"], "properties": {
+        "value": {"type": "number", "nullable": True}, "unit": {"type": "string"}}}
+    condition = {"type": "object", "required": ["variable", "matched", "value", "unit", "station_id",
+                                               "tolerance_minutes"], "properties": {
+        "variable": {"type": "string"}, "matched": {"type": "boolean"},
+        "value": {"type": "number", "nullable": True, "description": "Canonical unit; null when not matched."},
+        "unit": {"type": "string"},
+        "original_value": {"type": "number", "nullable": True}, "original_unit": {"type": "string", "nullable": True},
+        "vertical_datum": {"type": "string", "nullable": True},
+        "source_id": {"type": "string"}, "station_id": {"type": "string"}, "record_key": {"type": "string"},
+        "matched_timestamp_utc": {"type": "string", "format": "date-time", "nullable": True},
+        "offset_minutes": {"type": "number", "nullable": True}, "tolerance_minutes": {"type": "number"},
+        "quality_flag": {"type": "string", "nullable": True}, "qualifier": {"type": "string", "nullable": True},
+        "records_returned": {"type": "integer", "nullable": True},
+        "non_null_records": {"type": "integer", "nullable": True},
+        "error": {"type": "string", "nullable": True}}}
+    scene = {"type": "object", "required": [
+        "provider", "provider_scene_id", "acquired_utc", "season", "data_origin",
+        "usable_by_automated_criteria", "failed_checks", "manual_review_status", "attribution",
+        "scientific_caveat", "conditions", "tide_changes", "features"], "properties": {
+        "provider": {"type": "string", "enum": list(query.PROVIDERS)},
+        "provider_scene_id": {"type": "string"},
+        "acquired_utc": {"type": "string", "format": "date-time"},
+        "acquired_local_date": {"type": "string", "format": "date"},
+        "local_time_zone": {"type": "string"},
+        "season": {"type": "string", "enum": list(query.SEASONS)},
+        "season_start_year": {"type": "integer"},
+        "data_origin": {"type": "string", "enum": ["real", "synthetic"]},
+        "record_mode": {"type": "string"}, "data_origin_note": {"type": "string", "nullable": True},
+        "cloud_cover": {"type": "object", "description": "value is a 0-1 fraction; original_* as in the catalog."},
+        "clear_fraction": {"$ref": "#/components/schemas/Measure"},
+        "aoi_bbox": {"type": "object"},
+        "usable_by_automated_criteria": {"type": "boolean", "nullable": True,
+                                         "description": "Automated minimums only; a person must still review."},
+        "failed_checks": {"type": "array", "items": {"type": "string"}},
+        "checks_recorded": {"type": "integer"},
+        "clear_water_fraction": {"$ref": "#/components/schemas/Measure"},
+        "manual_review_status": {"type": "string", "enum": list(query.MANUAL_REVIEW_STATUSES)},
+        "manual_review_note": {"type": "string", "nullable": True},
+        "attribution": {"type": "string", "nullable": True},
+        "scientific_caveat": {"type": "string", "nullable": True},
+        "conditions_recorded": {"type": "integer"}, "conditions_matched": {"type": "integer"},
+        "conditions": {"type": "array", "items": {"$ref": "#/components/schemas/Condition"}},
+        "tide_changes": {"type": "array", "items": {"type": "object"}},
+        "features": {"type": "object", "nullable": True, "description":
+                     "Unvalidated reflectance proxies. validation_status is always 'unvalidated'; "
+                     "values maps each stored column to {value, unit}.",
+                     "properties": {"validation_status": {"type": "string", "enum": ["unvalidated"]},
+                                    "note": {"type": "string"}, "feature_extent": {"type": "string"},
+                                    "interpretation": {"type": "string", "nullable": True},
+                                    "values": {"type": "object", "additionalProperties":
+                                               {"$ref": "#/components/schemas/Measure"}}}},
+        "checks": {"type": "array", "items": {"type": "object"}, "description": "Single-scene response only."},
+        "usability_thresholds": {"type": "object", "description": "Single-scene response only."},
+        "catalog": {"type": "object", "description": "Single-scene response only."},
+        "aoi_geojson": {"type": "object", "description": "Single-scene response only."},
+        "provenance": {"type": "object", "description": "Single-scene response only."}}}
+
+    def page(item_ref: str) -> dict:
+        return {"type": "object", "required": ["total", "limit", "offset", "items"], "properties": {
+            "total": {"type": "integer"}, "limit": {"type": "integer"}, "offset": {"type": "integer"},
+            "items": {"type": "array", "items": {"$ref": item_ref}}}}
+
+    return {
+        "openapi": "3.0.3",
+        "info": {
+            "title": "Columbia Estuary Intelligence read API",
+            "version": API_VERSION,
+            "description": (
+                "Read-only access to recorded satellite scenes and the station conditions matched to them. "
+                "GET and HEAD only. Synthetic rows are excluded unless include_synthetic=true. "
+                "Scene features are unvalidated reflectance proxies; nothing returned here is a finding."),
+        },
+        "paths": {
+            "/": {"get": {"summary": "This OpenAPI document", "responses": {"200": ok("OpenAPI 3 document", "OpenApi")}}},
+            "/openapi.json": {"get": {"summary": "This OpenAPI document",
+                                      "responses": {"200": ok("OpenAPI 3 document", "OpenApi")}}},
+            "/health": {"get": {"summary": "Database reachability and applied migration count", "parameters": [],
+                                "responses": {"200": ok("Healthy", "Health"), "503": ok("Database unreachable", "Health")}}},
+            "/scenes": get("Scenes with matched conditions, filtered and paged", SCENE_PARAMETERS, "/scenes", "ScenePage"),
+            "/scenes/{provider}/{provider_scene_id}": get(
+                "One scene with features, conditions, tide change and checks", SCENE_DETAIL_PARAMETERS,
+                "/scenes/{provider}/{provider_scene_id}", "Scene", extra=path_parameters,
+                codes=("400", "404", "500", "503")),
+            "/stations": get("Stations", STATION_PARAMETERS, "/stations", "StationPage"),
+            "/variables": get("Variable vocabulary with canonical units", (), "/variables", "VariableList",
+                              codes=("400", "500", "503")),
+            "/observations": get("Stored observations for one station and variable in a time window",
+                                 OBSERVATION_PARAMETERS, "/observations", "ObservationPage"),
+        },
+        "components": {"schemas": {
+            "Error": {"type": "object", "required": ["error"], "properties": {"error": {
+                "type": "object", "required": ["code", "message"], "properties": {
+                    "code": {"type": "string", "enum": ["invalid_parameter", "not_found", "method_not_allowed",
+                                                        "internal_error", "database_unavailable"]},
+                    "message": {"type": "string"},
+                    "parameter": {"type": "string", "description": "Present for invalid_parameter."}}}}},
+            "Measure": measure,
+            "Condition": condition,
+            "Scene": scene,
+            "ScenePage": page("#/components/schemas/Scene"),
+            "Station": {"type": "object", "properties": {
+                "source_id": {"type": "string"}, "station_id": {"type": "string"},
+                "name": {"type": "string", "nullable": True},
+                "latitude": {"type": "number", "nullable": True}, "longitude": {"type": "number", "nullable": True},
+                "coordinate_unit": {"type": "string"}, "horizontal_datum": {"type": "string", "nullable": True},
+                "metadata_status": {"type": "string"}, "data_origin": {"type": "string"}}},
+            "StationPage": page("#/components/schemas/Station"),
+            "Variable": {"type": "object", "properties": {
+                "variable": {"type": "string"}, "canonical_unit": {"type": "string"},
+                "plausible_min": {"type": "number", "nullable": True},
+                "plausible_max": {"type": "number", "nullable": True}}},
+            "VariableList": {"type": "object", "properties": {
+                "total": {"type": "integer"},
+                "items": {"type": "array", "items": {"$ref": "#/components/schemas/Variable"}}}},
+            "Observation": {"type": "object", "properties": {
+                "timestamp_utc": {"type": "string", "format": "date-time"},
+                "time_basis": {"type": "string", "description": "Only instant_utc rows are instants."},
+                "value": {"type": "number", "nullable": True}, "unit": {"type": "string"},
+                "original_value": {"type": "string", "nullable": True},
+                "original_unit": {"type": "string", "nullable": True},
+                "aggregation": {"type": "string"}, "dataset": {"type": "string"}, "source_id": {"type": "string"},
+                "vertical_datum": {"type": "string", "nullable": True},
+                "quality_flag": {"type": "string", "nullable": True}, "qualifier": {"type": "string", "nullable": True},
+                "screen_flag": {"type": "string"}, "data_origin": {"type": "string"}}},
+            "ObservationPage": {"type": "object", "properties": {
+                "station_id": {"type": "string"}, "variable": {"type": "string"}, "unit": {"type": "string"},
+                "start": {"type": "string", "format": "date-time"}, "end": {"type": "string", "format": "date-time"},
+                "total": {"type": "integer"}, "limit": {"type": "integer"}, "offset": {"type": "integer"},
+                "items": {"type": "array", "items": {"$ref": "#/components/schemas/Observation"}}}},
+            "Health": {"type": "object", "properties": {
+                "status": {"type": "string", "enum": ["ok", "unavailable"]},
+                "api_version": {"type": "string"}, "read_only": {"type": "boolean"},
+                "database": {"type": "object", "properties": {
+                    "reachable": {"type": "boolean"}, "migrations_applied": {"type": "integer", "nullable": True},
+                    "latest_migration": {"type": "string", "nullable": True}}}}},
+            "OpenApi": {"type": "object"},
+        }},
+    }
+
+
+# --------------------------------------------------------------------------- application
+
+def _error(status: int, code: str, message: str, parameter: str | None = None):
+    body = {"code": code, "message": message}
+    if parameter is not None:
+        body["parameter"] = parameter
+    return status, {"error": body}
+
+
+def _match(path: str):
+    """Return ``(route template, path arguments)`` or ``(None, {})``."""
+    if path in ROUTES and "{" not in path:
+        return path, {}
+    parts = path.split("/")
+    if len(parts) == 4 and parts[0] == "" and parts[1] == "scenes" and parts[2] and parts[3]:
+        return "/scenes/{provider}/{provider_scene_id}", {"provider": parts[2], "provider_scene_id": parts[3]}
+    return None, {}
+
+
+def create_app(database_url: str | None = None):
+    """Build the WSGI application.
+
+    ``database_url`` defaults to the ``CEI_DATABASE_URL`` environment variable. If neither is
+    set, :class:`ApiConfigError` names the variable. The URL is held in a closure and never
+    appears in a response, a log line or an exception message.
+    """
+    url = database_url or os.environ.get(DATABASE_URL_ENV, "")
+    if not url:
+        raise ApiConfigError(f"no database URL: set the {DATABASE_URL_ENV} environment variable")
+
+    def with_connection(handler):
+        conn = query.connect_readonly(url)
+        try:
+            return handler(conn)
+        finally:
+            try:
+                conn.rollback()
+            finally:
+                conn.close()
+
+    def handle(route: str, path_args: dict, environ):
+        if route in ("/", "/openapi.json"):
+            _parse_query(environ, ())
+            return 200, openapi_document()
+        if route == "/health":
+            _parse_query(environ, ())
+            try:
+                status = with_connection(query.migration_status)
+            except QueryConnectionError:
+                return 503, {"status": "unavailable", "api_version": API_VERSION, "read_only": True,
+                             "database": {"reachable": False, "migrations_applied": None, "latest_migration": None}}
+            return 200, {"status": "ok", "api_version": API_VERSION, "read_only": True,
+                         "database": {"reachable": True, **status}}
+        if route == "/scenes":
+            args = _parse_query(environ, SCENE_PARAMETERS)
+            return 200, with_connection(lambda conn: query.list_scenes(conn, **args))
+        if route == "/scenes/{provider}/{provider_scene_id}":
+            args = _parse_query(environ, SCENE_DETAIL_PARAMETERS)
+            scene = with_connection(lambda conn: query.get_scene(
+                conn, path_args["provider"], path_args["provider_scene_id"], **args))
+            if scene is None:
+                return _error(404, "not_found", "No such scene. Synthetic scenes need include_synthetic=true.")
+            return 200, scene
+        if route == "/stations":
+            args = _parse_query(environ, STATION_PARAMETERS)
+            return 200, with_connection(lambda conn: query.list_stations(conn, **args))
+        if route == "/variables":
+            _parse_query(environ, ())
+            return 200, with_connection(query.list_variables)
+        args = _parse_query(environ, OBSERVATION_PARAMETERS)      # /observations
+        for name in _REQUIRED["/observations"]:
+            if name not in args:
+                raise QueryParameterError(name, "is required")
+        return 200, with_connection(lambda conn: query.list_observations(conn, **args))
+
+    def app(environ, start_response):
+        method = environ.get("REQUEST_METHOD", "GET").upper()
+        raw_path = environ.get("PATH_INFO", "") or "/"
+        try:
+            path = raw_path.encode("latin-1").decode("utf-8")       # PEP 3333 path decoding
+        except (UnicodeEncodeError, UnicodeDecodeError):
+            path = None
+        headers = []
+        route, path_args = _match(path) if path is not None else (None, {})
+        try:
+            if route is None:
+                status, body = _error(404, "not_found", "No such path. See /openapi.json for the endpoints.")
+            elif method not in ("GET", "HEAD"):
+                headers.append(("Allow", ALLOWED_METHODS))
+                status, body = _error(405, "method_not_allowed", "This API is read-only: use GET or HEAD.")
+            else:
+                status, body = handle(route, path_args, environ)
+        except QueryParameterError as exc:
+            status, body = _error(400, "invalid_parameter", exc.message, exc.parameter)
+        except QueryConnectionError:
+            status, body = _error(503, "database_unavailable", "The database is not reachable.")
+        except Exception as exc:  # noqa: BLE001 - last line of defence; nothing internal may leak
+            # Class name only: driver messages can contain SQL or connection details.
+            print(f"cei-api: unhandled {type(exc).__name__} on {method} {route}",
+                  file=environ.get("wsgi.errors") or sys.stderr)
+            status, body = _error(500, "internal_error", "The request could not be completed.")
+        payload = json.dumps(body, ensure_ascii=False, allow_nan=False, separators=(",", ":")).encode("utf-8")
+        headers += [("Content-Type", JSON_TYPE), ("Content-Length", str(len(payload))),
+                    ("Cache-Control", "no-store"), ("X-Content-Type-Options", "nosniff")]
+        start_response(_STATUS[status], headers)
+        return [b""] if method == "HEAD" else [payload]
+
+    return app
+
+
+# --------------------------------------------------------------------------- serving and CLI
+
+def serve(host: str = DEFAULT_HOST, port: int = DEFAULT_PORT, database_url: str | None = None) -> None:
+    """Serve the API with ``wsgiref`` until interrupted. Binds to localhost by default.
+
+    ``wsgiref.simple_server`` is single-threaded and meant for local use; it is not a
+    production server and nothing here adds authentication.
+    """
+    from wsgiref.simple_server import make_server
+
+    app = create_app(database_url)
+    with make_server(host, port, app) as server:
+        print(f"CEI read API on http://{host}:{server.server_port}/ (read-only; Ctrl-C to stop)", flush=True)
+        try:
+            server.serve_forever()
+        except KeyboardInterrupt:
+            pass
+
+
+def add_arguments(parser: argparse.ArgumentParser) -> None:
+    parser.add_argument("--host", default=DEFAULT_HOST, help=f"bind address (default {DEFAULT_HOST}: local only)")
+    parser.add_argument("--port", type=int, default=DEFAULT_PORT, help=f"port (default {DEFAULT_PORT})")
+    parser.add_argument("--database-url", help=f"PostgreSQL connection string (default: ${DATABASE_URL_ENV})")
+
+
+def run(args: argparse.Namespace) -> int:
+    """Command body for ``serve``; returns a process exit code."""
+    try:
+        serve(args.host, args.port, getattr(args, "database_url", None))
+    except ApiConfigError as exc:
+        print(f"API NOT STARTED: {exc}", file=sys.stderr)
+        return 2
+    except OSError as exc:
+        print(f"API NOT STARTED: could not bind {args.host}:{args.port} ({type(exc).__name__})", file=sys.stderr)
+        return 1
+    return 0
+
+
+def register(subparsers) -> argparse.ArgumentParser:
+    """Add the ``serve`` subcommand to an ``argparse`` subparsers object; sets ``func=run``."""
+    parser = subparsers.add_parser("serve", help="serve the read-only JSON API on localhost",
+                                   description="Serve the read-only JSON API (GET/HEAD only).")
+    add_arguments(parser)
+    parser.set_defaults(func=run)
+    return parser
+
+
+def main(argv: list[str] | None = None) -> int:
+    parser = argparse.ArgumentParser(prog="python -m estuary_intelligence.pg.api",
+                                     description="Serve the read-only CEI JSON API.")
+    add_arguments(parser)
+    return run(parser.parse_args(argv))
+
+
+if __name__ == "__main__":
+    sys.exit(main())
