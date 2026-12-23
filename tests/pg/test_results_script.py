@@ -7,6 +7,7 @@ writes into ``tmp_path``. Every command output below is SYNTHETIC text made for 
 from __future__ import annotations
 
 import importlib.util
+import sys
 from pathlib import Path
 
 import pytest
@@ -151,9 +152,10 @@ def test_a_tree_changed_by_the_runs_is_not_written(script, monkeypatch, tmp_path
     assert not (tmp_path / script.RESULTS_FILE).exists()
 
 
-def test_the_host_and_port_snippet_prints_no_credential(script):
+def test_the_host_and_port_snippet_prints_no_credential(script, monkeypatch):
     """The one piece run for real: a subprocess that parses a SYNTHETIC URL and connects to nothing."""
     pytest.importorskip("psycopg")
+    monkeypatch.setattr(script, "PY", sys.executable)         # CI has no .venv
     url = f"postgresql://cei:{SYNTHETIC_PASSWORD}@db.synthetic.invalid:6543/postgres"
     code, text = script.py(script._WHERE, env={script.TEST_DATABASE_URL_ENV: url})
     assert (code, text) == (0, "db.synthetic.invalid:6543")
