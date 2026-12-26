@@ -44,12 +44,12 @@ WATER_SCL = 6
 FLOOR_DN = 1
 # Haze and sun-glint measure: median reflectance at 1.6 um (band B11) over offshore water.
 # Water absorbs so strongly at 1.6 um that it stays dark even when loaded with sediment, so light
-# that does come back there was added above the water: haze, thin cloud, sun glint or foam. NIR
-# cannot make that split, because sediment brightens it too. The limit is the published one for
+# that does come back there was added at or above the surface: haze, thin cloud, sun glint or foam.
+# NIR cannot make that split, because sediment brightens it too. The limit is the published one for
 # coastal water: 2.15% at 1640 nm, the equivalent of the 2.7% NIR cloud test used at sea (Wang and
-# Shi 2006, IEEE TGRS 44, 3196-3205); ACOLITE masks non-water at 0.0215 near 1600 nm by default.
-# It was published for reflectance before aerosol correction; this product has had some haze
-# removed already, so what exceeds the limit here is what the correction left behind.
+# Shi 2006, doi:10.1109/TGRS.2006.876293); ACOLITE masks non-water at 0.0215 near 1600 nm by default.
+# Both apply it before aerosol correction; this product has had some haze removed already, so what
+# exceeds the limit here is what the correction left behind.
 HAZE_SWIR16_LIMIT = 0.0215
 # Seaward of both Columbia jetties and the surf line, so no tidal flat, beach or breaker is judged.
 OFFSHORE_WEST_OF_LON = -124.09

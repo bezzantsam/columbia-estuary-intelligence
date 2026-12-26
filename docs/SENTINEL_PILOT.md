@@ -13,6 +13,8 @@ The first imagery-backed CEI sample was processed on 2026-12-07 from public Sent
 | USGS tidally filtered discharge | Same station; 24 hourly rows | 2025-08-22 19:00 UTC: 125,000 ft³/s, Provisional, 22.02 min from scene time |
 | USGS turbidity | Same station; 288 five-minute rows, source unit `_FNU` | 2025-08-22 19:20 UTC: 2.8 FNU, Provisional, 2.02 min from scene time |
 
+The optical numbers above are from the 2026-12-07 run. The pixel rule changed on 2026-12-26 (see below); the current record of the same scene is in `results/first_scenes/S2C_T10TDS_20250822T191956_L2A/`: @@2025@@.
+
 These station records are environmental context, not measurements at the satellite pixels. The Port Westward turbidity reading is a separate instrument measurement and has **not** calibrated the Sentinel reflectance proxies. No association or fish-location prediction was fitted.
 
 ## Reproduce
@@ -38,7 +40,8 @@ The optical process reads AOI windows from the remote COGs. It does not save raw
 
 - Earth Search STAC endpoint: `https://earth-search.aws.element84.com/v1/search`; collection `sentinel-2-c1-l2a`.
 - Red, green, and NIR are Sentinel MSI B04, B03, and B08. The adapter honors each asset's STAC `raster:bands` scale and offset (this selected collection uses scale `0.0001` and offset `-0.1`); it does not assume Planet's scale convention.
-- Scene Classification Layer is 20 m; nearest-neighbor resampling aligns it to the 10 m optical grid. Classes 4/5/6 are kept as clear candidates; class 6 is also recorded as the independent SCL water label. Class 2, cloud, shadow, unclassified, cirrus, snow, and defective pixels are excluded. This is not a full haze or glint correction.
+- Pixel values: the no-data code (stored number 0) and the clamped floor (stored number 1, reflectance -0.0999) are left out; slightly negative reflectances over dark water are kept, because the product stores them on purpose. The 2026-12-07 run dropped them. `docs/FIRST_SCENE.md` gives the reasons and says how NDWI treats a negative band.
+- Scene Classification Layer is 20 m; nearest-neighbor resampling aligns it to the 10 m optical grid. Classes 4/5/6 are kept as clear candidates; class 6 is also recorded as the independent SCL water label. Class 2, cloud, shadow, unclassified, cirrus, snow, and defective pixels are excluded. This is not a haze or glint correction. The 1.6 µm band (B11) is read as well, to measure how much haze or glint lies over the offshore water; the first-scene command rejects a scene on it (`docs/FIRST_SCENE.md`).
 - NDWI-positive water and SCL water counts are both kept. The NDWI water mask is not independent ground truth and can miss turbid water; SCL class 6 can also misclassify.
 - Search results are a point-in-time snapshot from Earth Search/AWS. Catalog updates can alter later search results; the selected item ID and item properties provide the immutable reference used for the sample.
 - The repository's existing Planet extractor, Planet pagination protections, USGS pagination/client, NOAA requests, and provenance tests remain intact. Sentinel support is a separate adapter because UDM2 and Sentinel SCL have different quality semantics.

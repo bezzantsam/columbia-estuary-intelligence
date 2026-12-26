@@ -153,7 +153,7 @@ legend.append(ends);
 const words = $('div', { class: 'ends' });
 words.append($('span', {}, 'lower red reflectance'), $('span', {}, 'higher red reflectance'));
 legend.append(words);
-for (const [colour, text] of [[DATA.haze_colour, 'Water not judged: haze, glint, foam or thin cloud'],
+for (const [colour, text] of [[DATA.haze_colour, 'Water not judged: haze, glint, foam, thin cloud or shoreline'],
                               [DATA.cloud_colour, 'Cloud or cloud shadow']]) {
   const key = $('div', { class: 'key' });
   key.append($('i', { style: `background:${colour}` }), $('span', {}, text));

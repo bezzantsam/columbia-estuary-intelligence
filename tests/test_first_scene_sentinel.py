@@ -1,6 +1,7 @@
 """Sentinel first-scene path on synthetic arrays and synthetic station rows; no network."""
 from datetime import date
 import json
+from pathlib import Path
 
 import numpy as np
 import pytest
@@ -130,6 +131,22 @@ def test_haze_or_glint_over_the_offshore_water_makes_a_scene_unusable(tmp_path, 
     assert usability["haze_check"]["median_swir16_reflectance_offshore_water"] == median
     assert usability["haze_check"]["limit"] == 0.0215
     assert "pending" in usability["manual_review"]
+
+
+def test_committed_records_were_made_with_the_current_rules():
+    """The records in results/first_scenes are this code's own output, not older results under new rules."""
+    paths = sorted((Path(__file__).resolve().parents[1] / "results" / "first_scenes").glob("*/first_scene_record.json"))
+    assert len(paths) >= 30
+    for path in paths:
+        record = json.loads(path.read_text(encoding="utf-8"))
+        usability, features = record["usability"], record["features"]
+        assert record["schema_version"] == "1.2" and path.parent.name == features["scene_id"], path
+        measure = features["median_swir16_reflectance_offshore_water"]
+        assert usability["haze_check"]["limit"] == sentinel.HAZE_SWIR16_LIMIT
+        assert usability["checks"]["offshore_haze_measure_within_limit"] is (
+            measure is not None and measure <= sentinel.HAZE_SWIR16_LIMIT), path
+        assert usability["usable_by_automated_criteria"] is all(usability["checks"].values()), path
+        assert usability["manual_review"].startswith("pending"), path
 
 
 def test_failed_write_leaves_no_folder(tmp_path, offline, monkeypatch):

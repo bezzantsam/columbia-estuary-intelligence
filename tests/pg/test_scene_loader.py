@@ -84,7 +84,7 @@ def test_the_real_records_to_load_are_present():
 def test_real_records_load_as_one_scene_each_with_lineage(pg_store, loaded):
     assert loaded.ok and loaded.status == "succeeded" and loaded.files_read == N_REAL and len(loaded.loaded) == N_REAL
     assert counts(pg_store.db, *SCENE_TABLES) == {
-        "scene": N_REAL, "scene_feature": N_REAL, "scene_check": 7 * N_REAL, "scene_condition": 6 * N_REAL,
+        "scene": N_REAL, "scene_feature": N_REAL, "scene_check": 8 * N_REAL, "scene_condition": 6 * N_REAL,
         "scene_tide_change": 2 * N_REAL}
     run = pg_store.db.execute("SELECT run_id, source_id, mode, status, requests, observations, error, data_origin,"
                               " finished_at_utc >= started_at_utc FROM cei.ingest_run").fetchall()
@@ -96,7 +96,7 @@ def test_real_records_load_as_one_scene_each_with_lineage(pg_store, loaded):
     for path in REAL_RECORDS:
         record = _json(path)
         _, provider, origin, mode, record_path, sha, version, run_id, season, acquired, review = by_id[record["selection"]["scene"]["id"]]
-        assert (provider, origin, mode, version, run_id, review) == ("sentinel-2-l2a", "real", "live", "1.1", loaded.run_id, "pending")
+        assert (provider, origin, mode, version, run_id, review) == ("sentinel-2-l2a", "real", "live", "1.2", loaded.run_id, "pending")
         assert sha == hashlib.sha256(path.read_bytes()).hexdigest()                 # FR-33
         assert record_path == path.relative_to(REPO_ROOT).as_posix() and not record_path.startswith("/")
         assert (REPO_ROOT / record_path).is_file()
@@ -262,7 +262,7 @@ def test_reloading_a_changed_record_replaces_its_rows_without_leftovers(pg_store
     report = load_scene_records(second, pg_store, repo_root=tmp_path)
     assert report.ok and _scene_id(pg_store.db, WIND_MATCHED) == scene_id
     assert counts(pg_store.db, *SCENE_TABLES) == {
-        "scene": 1, "scene_feature": 1, "scene_check": 6, "scene_condition": 6, "scene_tide_change": 0}
+        "scene": 1, "scene_feature": 1, "scene_check": 7, "scene_condition": 6, "scene_tide_change": 0}
     path, sha = pg_store.db.execute("SELECT record_path, record_sha256 FROM cei.scene").fetchone()
     assert path == f"b/{WIND_MATCHED}/first_scene_record.json" and sha == hashlib.sha256(second.read_bytes()).hexdigest()
 
@@ -340,7 +340,7 @@ def test_one_malformed_record_is_rejected_whole_and_the_others_load(case, pg_sto
     # Rejected whole: no scene and no child row of the bad record; the good ones are complete.
     assert _scene_id(pg_store.db, WIND_MATCHED) is None and _scene_id(pg_store.db, "SYNTHETIC_S2") is None
     assert counts(pg_store.db, *SCENE_TABLES) == {
-        "scene": 2, "scene_feature": 2, "scene_check": 14, "scene_condition": 12, "scene_tide_change": 4}
+        "scene": 2, "scene_feature": 2, "scene_check": 16, "scene_condition": 12, "scene_tide_change": 4}
     status, requests_made, written, error = pg_store.db.execute(
         "SELECT status, requests, observations, error FROM cei.ingest_run").fetchone()
     assert (status, requests_made, written) == ("failed", 3, 2)
