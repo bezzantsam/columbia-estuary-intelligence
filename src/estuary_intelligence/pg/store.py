@@ -10,6 +10,8 @@ and 5):
 * observations are written with ``ON CONFLICT ... DO UPDATE`` on the six-column key, so the
   latest write wins and a key never has two rows; duplicates inside one batch are reduced
   to the last one first;
+* a copy from another store (``copy_observations``, ``copy_stations``) keeps the time each row
+  was first ingested, and a stored row that is as new or newer stays as it is;
 * stations are upserted, never deleted;
 * ``finish_run`` sets status and finish time in one statement;
 * ``data_origin`` (``real`` or ``synthetic``) is fixed when the store is made and stamped
@@ -155,25 +157,52 @@ def iso_z(stamp: datetime) -> str:
     return text + "Z"
 
 
-_NON_KEY = [c for c in OBSERVATION_COLUMNS if c not in KEY_COLUMNS] + ["ingested_at_utc", "run_id", "data_origin"]
+_CONTENT = [c for c in OBSERVATION_COLUMNS if c not in KEY_COLUMNS]
+_NON_KEY = _CONTENT + ["ingested_at_utc", "run_id", "data_origin"]
 _OBS_COLUMNS = OBSERVATION_COLUMNS + ["ingested_at_utc", "run_id", "data_origin"]
 _UPSERT_OBSERVATION = (
     f"INSERT INTO cei.observation ({', '.join(_OBS_COLUMNS)}) "
     f"VALUES ({', '.join(['%s'] * len(OBSERVATION_COLUMNS))}, clock_timestamp(), %s, %s) "
     f"ON CONFLICT ({', '.join(KEY_COLUMNS)}) DO UPDATE SET "
     + ", ".join(f"{c} = EXCLUDED.{c}" for c in _NON_KEY))
+# A copy brings rows that were ingested earlier, elsewhere. They are bulk-loaded into a temporary
+# table and merged in one statement, which keeps the later ingest time of the two versions.
+COPIED_COLUMNS = OBSERVATION_COLUMNS + ["ingested_at_utc"]
+_BATCH = "pg_temp.observation_batch"
+_CREATE_BATCH = (f"CREATE TEMP TABLE IF NOT EXISTS observation_batch AS "
+                 f"SELECT {', '.join(COPIED_COLUMNS)} FROM cei.observation WITH NO DATA")
+_LOAD_BATCH = f"COPY {_BATCH} ({', '.join(COPIED_COLUMNS)}) FROM STDIN"
+_BATCH_STATIONS = (
+    "INSERT INTO cei.station (source_id, station_id, metadata_status, data_origin) "
+    "SELECT DISTINCT source_id, station_id, 'placeholder', "
+    f"CASE WHEN starts_with(station_id, 'SYNTHETIC_') THEN 'synthetic' ELSE %s END FROM {_BATCH} "
+    "ON CONFLICT (source_id, station_id) DO NOTHING")
+_MERGE_BATCH = (
+    f"INSERT INTO cei.observation AS stored ({', '.join(_OBS_COLUMNS)}) "
+    # One key twice in a batch (one instant written in two ways): the later ingest, then the last read.
+    f"SELECT DISTINCT ON ({', '.join(KEY_COLUMNS)}) {', '.join(COPIED_COLUMNS)}, %s, %s FROM {_BATCH} "
+    f"ORDER BY {', '.join(KEY_COLUMNS)}, ingested_at_utc DESC, ctid DESC "
+    f"ON CONFLICT ({', '.join(KEY_COLUMNS)}) DO UPDATE SET "
+    + ", ".join(f"{c} = EXCLUDED.{c}" for c in _NON_KEY)
+    # SQLite ingest times are whole seconds, so one run can write a key twice with the same time.
+    + " WHERE stored.ingested_at_utc < EXCLUDED.ingested_at_utc OR (stored.ingested_at_utc = EXCLUDED.ingested_at_utc"
+    + f" AND ({', '.join('stored.' + c for c in _CONTENT)}) IS DISTINCT FROM "
+    + f"({', '.join('EXCLUDED.' + c for c in _CONTENT)}))")
 _PLACEHOLDER_STATION = (
     "INSERT INTO cei.station (source_id, station_id, metadata_status, data_origin) "
     "VALUES (%s, %s, 'placeholder', %s) ON CONFLICT (source_id, station_id) DO NOTHING")
-_UPSERT_STATION = (
-    "INSERT INTO cei.station (source_id, station_id, name, latitude, longitude, horizontal_datum,"
+_STATION = (
+    "INSERT INTO cei.station AS stored (source_id, station_id, name, latitude, longitude, horizontal_datum,"
     " extra, metadata_status, data_origin, updated_at_utc) "
-    "VALUES (%s, %s, %s, %s, %s, %s, %s, 'provider', %s, clock_timestamp()) "
+    "VALUES (%s, %s, %s, %s, %s, %s, %s, 'provider', %s, {updated}) "
     "ON CONFLICT (source_id, station_id) DO UPDATE SET name = EXCLUDED.name,"
     " latitude = EXCLUDED.latitude, longitude = EXCLUDED.longitude,"
     " horizontal_datum = EXCLUDED.horizontal_datum, extra = EXCLUDED.extra,"
     " metadata_status = 'provider', data_origin = EXCLUDED.data_origin,"
     " updated_at_utc = EXCLUDED.updated_at_utc")
+_UPSERT_STATION = _STATION.format(updated="clock_timestamp()")
+_COPY_STATION = (_STATION.format(updated="%s") + " WHERE stored.metadata_status = 'placeholder'"
+                 " OR stored.updated_at_utc < EXCLUDED.updated_at_utc")
 
 
 class PgStore:
@@ -297,6 +326,24 @@ class PgStore:
             cur.executemany(_UPSERT_OBSERVATION, list(latest.values()))
         return len(rows)
 
+    def copy_observations(self, rows: list[tuple], run_id: str) -> int:
+        """Bulk-write rows that already have an ingest time; returns how many were inserted or updated.
+
+        Each row is a tuple in the order of ``COPIED_COLUMNS``, with aware datetimes. A key that is
+        stored with a later ``ingested_at_utc``, or with the same one and the same content, is left
+        alone. The caller has checked the rows: one that a constraint refuses fails the whole call.
+        """
+        if not rows:
+            return 0
+        with self.db.cursor() as cur:
+            cur.execute(_CREATE_BATCH)
+            cur.execute(f"TRUNCATE {_BATCH}")
+            with cur.copy(_LOAD_BATCH) as copy:
+                for row in rows:
+                    copy.write_row(row)
+            cur.execute(_BATCH_STATIONS, (self.data_origin,))
+            return cur.execute(_MERGE_BATCH, (run_id, self.data_origin)).rowcount
+
     def _station_origin(self, station_id: str) -> str:
         return "synthetic" if station_id.startswith("SYNTHETIC_") else self.data_origin
 
@@ -328,6 +375,46 @@ class PgStore:
             cur.executemany(_UPSERT_STATION, [
                 (s.source_id, s.station_id, s.name, s.latitude, s.longitude, s.horizontal_datum,
                  Jsonb(s.extra or {}), self._station_origin(s.station_id)) for s in latest.values()])
+
+    def copy_stations(self, stations: Iterable[tuple[Station, datetime]]) -> int:
+        """Write station metadata with the time it was last updated elsewhere; returns the number written.
+
+        A placeholder is always filled in; metadata that is stored with the same or a later
+        ``updated_at_utc`` is left alone.
+        """
+        from psycopg.types.json import Jsonb
+
+        with self.db.cursor() as cur:
+            cur.executemany(_COPY_STATION, [
+                (s.source_id, s.station_id, s.name, s.latitude, s.longitude, s.horizontal_datum,
+                 Jsonb(s.extra or {}), self._station_origin(s.station_id), updated) for s, updated in stations])
+            return cur.rowcount
+
+    def count_observations(self, source_id: str) -> int:
+        return self.db.execute("SELECT count(*) FROM cei.observation WHERE source_id = %s", (source_id,)).fetchone()[0]
+
+    # -- what earlier copies from a SQLite store covered (cei.sqlite_copy) ---
+    def copied_sqlite_runs(self, source_id: str, variables: list[str] | None, first_day: date | None,
+                           last_day: date | None) -> set[str]:
+        """SQLite run ids whose rows inside this selection are all stored here already.
+
+        Only a copy of the same or a wider selection counts: no limit on this side needs no limit
+        on that side, which is what a comparison with NULL gives.
+        """
+        rows = self.db.execute(
+            "SELECT DISTINCT unnest(c.sqlite_run_ids) FROM cei.sqlite_copy c JOIN cei.ingest_run r USING (run_id) "
+            "WHERE r.source_id = %s AND (c.variables IS NULL OR c.variables @> %s::text[]) "
+            "AND (c.first_day IS NULL OR c.first_day <= %s::date) AND (c.last_day IS NULL OR c.last_day >= %s::date)",
+            (source_id, variables or None, first_day, last_day)).fetchall()
+        return {r[0] for r in rows}
+
+    def record_copied_runs(self, run_id: str, variables: list[str] | None, first_day: date | None,
+                           last_day: date | None, sqlite_run_ids: list[str]) -> None:
+        """Note what the copy ``run_id`` covered. Not committed: ``finish_run`` commits both together."""
+        if sqlite_run_ids:
+            self.db.execute(
+                "INSERT INTO cei.sqlite_copy (run_id, variables, first_day, last_day, sqlite_run_ids) "
+                "VALUES (%s, %s, %s, %s, %s)", (run_id, variables or None, first_day, last_day, sqlite_run_ids))
 
     def latest_timestamp(self, source_id: str, dataset: str | None = None) -> str | None:
         """Newest stored ``timestamp_utc`` as ``YYYY-MM-DDTHH:MM:SSZ`` text, or None."""

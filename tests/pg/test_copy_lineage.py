@@ -195,7 +195,9 @@ def test_copy_runs_are_recorded_with_mode_sqlite_copy_not_backfill(sqlite_path, 
     assert all(r[4] == 0 for r in runs)                     # no provider request is made by a copy
     by_run = {r[0]: r for r in runs}
     for report in (*first.values(), *second.values()):
-        assert by_run[report["run_id"]][5] == report["rows_written"] > 0
+        assert by_run[report["run_id"]][5] == report["rows_written"]
         assert by_run[report["run_id"]][6] == "real"
+    assert all(r["rows_written"] > 0 for r in first.values())
+    assert all(r["rows_written"] == 0 for r in second.values())          # recorded, although nothing was new
     assert "'sqlite_copy'" in check and "'backfill'" in check
     assert modes == {"sqlite_copy": 4, "backfill": 1}

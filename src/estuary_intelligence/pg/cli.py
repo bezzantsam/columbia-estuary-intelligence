@@ -22,7 +22,7 @@ from __future__ import annotations
 
 import argparse
 from dataclasses import asdict, dataclass, field
-from datetime import date, datetime, timedelta, timezone
+from datetime import date, timedelta
 import importlib
 import json
 from pathlib import Path
@@ -202,9 +202,10 @@ class SourceCopyReport:
     window_end: str | None = None
     stations_copied: int = 0
     stations_skipped: int = 0
-    rows_read: int = 0
-    rows_written: int = 0
+    rows_read: int = 0                          # rows of SQLite runs that no earlier copy covered
+    rows_written: int = 0                       # inserted, or replaced because the SQLite row is newer
     rows_new: int = 0
+    rows_kept: int = 0                          # PostgreSQL already held the same or a newer version of the row
     rows_skipped_unknown_vocabulary: int = 0
     rows_skipped_invalid: int = 0
     unknown_vocabulary: dict[str, int] = field(default_factory=dict)   # "variable [unit]" -> rows
@@ -229,24 +230,43 @@ def open_sqlite_readonly(path: str | Path) -> sqlite3.Connection:
     return sqlite3.connect(f"file:{quote(str(path.resolve()))}?mode=ro", uri=True, timeout=60)
 
 
+def _is_number(value) -> bool:
+    return isinstance(value, (int, float)) and value == value and value not in (float("inf"), float("-inf"))
+
+
+_TEXT_COLUMNS = ("dataset", "original_value", "original_unit", "vertical_datum", "quality_flag", "qualifier",
+                 "station_id", "aggregation")
+
+
 def _invalid_reason(row: dict) -> str | None:
-    """Why PostgreSQL would refuse this SQLite row, or None. Mirrors the CHECKs of cei.observation."""
+    """Why PostgreSQL would refuse this SQLite row, or None.
+
+    Mirrors every CHECK of cei.observation, and what SQLite can hold in a column but PostgreSQL
+    cannot: rows are written in bulk, so one refused by the server would stop all of them.
+    """
     if row["time_basis"] not in KNOWN_TIME_BASES:
         return f"unknown time_basis {row['time_basis']!r}"
     if not row["aggregation"]:
         return "empty aggregation"
     if not row["station_id"]:
         return "empty station_id"
-    value = row["value"]
-    if value is not None and (not isinstance(value, (int, float)) or value != value
-                              or value in (float("inf"), float("-inf"))):
+    if row["value"] is not None and not _is_number(row["value"]):
         return "non-finite or non-numeric value"
     for name, bound in (("latitude", 90), ("longitude", 180)):
-        if row[name] is not None and not -bound <= row[name] <= bound:
-            return f"{name} out of range"
+        if row[name] is not None:
+            if not isinstance(row[name], (int, float)):
+                return f"non-numeric {name}"
+            if not -bound <= row[name] <= bound:
+                return f"{name} out of range"
+    if row["depth_m"] is not None and not _is_number(row["depth_m"]):
+        return "non-finite or non-numeric depth_m"
     sha = row["raw_sha256"]
     if sha is not None and not (len(sha) == 64 and set(sha) <= set("0123456789abcdef")):
         return "raw_sha256 is not 64 hexadecimal characters"
+    for name in _TEXT_COLUMNS:
+        text = row[name]
+        if text is not None and (not isinstance(text, str) or "\0" in text):
+            return f"text PostgreSQL cannot store in {name}"
     return None
 
 
@@ -279,9 +299,11 @@ def _copy_raw_files(lite: sqlite3.Connection, store, source_id: str, run_id: str
                     sha_rows: dict[str, int], report: SourceCopyReport) -> None:
     """Copy the SQLite ``raw_files`` rows the copied observations point at into ``cei.raw_file``.
 
-    ``sha_rows`` maps each ``raw_sha256`` of the copied observations to how many of them carry it.
-    ``cei.raw_file`` has no unique key, so a row is skipped when a row with the same
-    ``(sha256, source_id, dataset, request_url, retrieved_at_utc)`` is already there.
+    ``sha_rows`` maps each ``raw_sha256`` of the observations read now to how many of them carry it.
+    Bodies that earlier copies brought are looked up again, because a later fetch that returned the
+    same body is one more ``raw_files`` row. ``cei.raw_file`` has no unique key, so a row is skipped
+    when a row with the same ``(sha256, source_id, dataset, request_url, retrieved_at_utc)`` is
+    already there.
     """
     from psycopg.types.json import Jsonb
 
@@ -289,9 +311,10 @@ def _copy_raw_files(lite: sqlite3.Connection, store, source_id: str, run_id: str
     from .store import aware_utc, redact_text
 
     report.raw_sha256_distinct = len(sha_rows)
-    if not sha_rows:
-        return
-    shas = sorted(sha_rows)
+    existing = set(store.db.execute(
+        "SELECT sha256, source_id, dataset, request_url, retrieved_at_utc FROM cei.raw_file "
+        "WHERE source_id = %s", (source_id,)).fetchall())
+    shas = sorted(sha_rows.keys() | {row[0] for row in existing})
     found: set[str] = set()
     candidates: dict[tuple, tuple] = {}
     for i in range(0, len(shas), 500):
@@ -323,13 +346,10 @@ def _copy_raw_files(lite: sqlite3.Connection, store, source_id: str, run_id: str
                                Jsonb(params) if params is not None else None, int(r["http_status"]), retrieved,
                                archive_path, int(r["bytes"]), run_id, int(r["observations"]),
                                redact_text(r["note"]), dropped)
-    missing = [sha for sha in shas if sha not in found]
+    missing = [sha for sha in sha_rows if sha not in found]
     report.raw_sha256_unresolved = len(missing)
     report.rows_with_unresolved_raw_sha256 = sum(sha_rows[sha] for sha in missing)
 
-    existing = set(store.db.execute(
-        "SELECT sha256, source_id, dataset, request_url, retrieved_at_utc FROM cei.raw_file "
-        "WHERE source_id = %s AND sha256 = ANY(%s)", (source_id, sorted(found))).fetchall())
     new = [row for key, row in candidates.items() if key not in existing]
     report.raw_files_already_present += len(candidates) - len(new)
     report.raw_archive_paths_not_stored = sum(row[-1] for row in new)
@@ -342,6 +362,96 @@ def _copy_raw_files(lite: sqlite3.Connection, store, source_id: str, run_id: str
     report.raw_files_copied = len(new)
 
 
+_SQLITE_SOURCES = (                              # each step is one index lookup; DISTINCT reads every row
+    "WITH RECURSIVE found(id) AS (SELECT MIN(source_id) FROM observations UNION ALL"
+    " SELECT (SELECT MIN(source_id) FROM observations WHERE source_id > found.id) FROM found WHERE found.id IS NOT NULL)"
+    " SELECT id FROM found WHERE id IS NOT NULL")
+_NOT_COPIED = " AND run_id NOT IN (SELECT value FROM json_each(?))"
+
+
+def _day(text: str) -> date | None:
+    try:
+        return date.fromisoformat(text[:10])
+    except ValueError:
+        return None
+
+
+def _read_batches(lite: sqlite3.Connection, source_id: str, series: list, copied: str, batch_size: int):
+    """The rows of each series that no earlier copy covered, in lists of at most ``batch_size``.
+
+    Every list is read to its end before it is used, so no read stays open on the store: a
+    scheduled ingest can commit between two of them.
+    """
+    from .store import COPIED_COLUMNS
+
+    batch: list[sqlite3.Row] = []
+    for dataset, station_id, variable, aggregation, _, low, high in series:
+        comparison, position = ">=", low
+        while True:
+            wanted = batch_size - len(batch)
+            page = lite.execute(
+                f"SELECT {', '.join(COPIED_COLUMNS)}, run_id FROM observations WHERE source_id = ? AND dataset = ?"
+                f" AND station_id = ? AND variable = ? AND aggregation = ? AND timestamp_utc {comparison} ?"
+                f" AND timestamp_utc <= ?{_NOT_COPIED} ORDER BY timestamp_utc LIMIT ?",
+                (source_id, dataset, station_id, variable, aggregation, position, high, copied, wanted)).fetchall()
+            batch += page
+            if len(page) < wanted:
+                break
+            yield batch
+            batch, comparison, position = [], ">", page[-1]["timestamp_utc"]
+    if batch:
+        yield batch
+
+
+def _checked_row(row: dict, vocabulary: set, report: SourceCopyReport) -> bool:
+    """Whether PostgreSQL can store the row, whose two times are parsed in place; if not, the reason is counted."""
+    from .store import aware_utc
+
+    if (row["variable"], row["unit"]) not in vocabulary:
+        label = f"{row['variable']} [{row['unit']}]"
+        report.unknown_vocabulary[label] = report.unknown_vocabulary.get(label, 0) + 1
+        report.rows_skipped_unknown_vocabulary += 1
+        return False
+    reason = _invalid_reason(row)
+    if reason is None:
+        try:
+            row["timestamp_utc"] = aware_utc(row["timestamp_utc"], "timestamp_utc")
+        except (ValueError, OverflowError) as exc:
+            reason = f"unreadable row ({type(exc).__name__})"
+    if reason is None:
+        try:
+            row["ingested_at_utc"] = aware_utc(row["ingested_at_utc"], "ingested_at_utc")
+        except (ValueError, OverflowError):
+            reason = "unreadable ingested_at_utc"
+    if reason is not None:
+        report.invalid[reason] = report.invalid.get(reason, 0) + 1
+        report.rows_skipped_invalid += 1
+    return reason is None
+
+
+def _copy_stations(lite: sqlite3.Connection, store, source_id: str, report: SourceCopyReport) -> None:
+    from ..ingest.core import Station
+    from .store import aware_utc
+
+    stations = []
+    for s in lite.execute("SELECT source_id, station_id, name, latitude, longitude, horizontal_datum, extra_json,"
+                          " updated_at_utc FROM stations WHERE source_id = ?", (source_id,)).fetchall():
+        lat, lon = s["latitude"], s["longitude"]
+        try:
+            extra = json.loads(s["extra_json"]) if s["extra_json"] else {}
+            updated = aware_utc(s["updated_at_utc"], "updated_at_utc")
+        except ValueError:
+            extra = None
+        placed = _is_number(lat) and _is_number(lon) and -90 <= lat <= 90 and -180 <= lon <= 180
+        if not s["station_id"] or not isinstance(extra, dict) or not (placed or lat is lon is None):
+            report.stations_skipped += 1
+            continue
+        stations.append((Station(s["source_id"], s["station_id"], s["name"], lat, lon, s["horizontal_datum"],
+                                 extra), updated))
+    report.stations_copied = store.copy_stations(stations)
+    store.commit()
+
+
 def copy_sqlite(sqlite_path: str | Path, store, *, sources: list[str] | None = None,
                 variables: list[str] | None = None, start: date | None = None, end: date | None = None,
                 batch_size: int = 5000, out=None) -> list[SourceCopyReport]:
@@ -350,8 +460,18 @@ def copy_sqlite(sqlite_path: str | Path, store, *, sources: list[str] | None = N
     One ``ingest_run`` with mode ``sqlite_copy`` per source (``SQLITE_COPY_MODE``; migration 0006),
     so a copy is told apart from a provider backfill by its mode. ``start``/``end`` are inclusive UTC
     dates on ``timestamp_utc``; without them the whole source is copied. Rows are written in
-    batches of ``batch_size`` with one commit each, through ``PgStore.upsert_observations``,
-    so running it again replaces the same keys and adds nothing.
+    batches of ``batch_size`` with one commit each, through ``PgStore.copy_observations``.
+
+    It never goes backwards. A row keeps the ``ingested_at_utc`` it has in SQLite, and a stored row
+    that was ingested later (by a provider fetch into PostgreSQL, or from a newer store) stays.
+    Station metadata follows the same rule on ``updated_at_utc``.
+
+    A repeat reads only what is new. Every SQLite row names the SQLite run that wrote it, and a
+    finished run writes nothing more, so a copy that ends well records the finished runs it covered
+    (``cei.sqlite_copy``) and later copies of the same or a narrower selection leave their rows out.
+    A copy that fails records nothing: the next one reads those rows again and writes the missing
+    ones. Not recorded either: a run that is still ``running``, a run with a refused row, and any run
+    of a store that has rows of a run it does not list.
 
     A row whose ``(variable, unit)`` is not in ``cei.variable``, or that a CHECK constraint
     would refuse, is counted and reported per reason; it never stops the copy and is never
@@ -367,13 +487,12 @@ def copy_sqlite(sqlite_path: str | Path, store, *, sources: list[str] | None = N
     ``raw_archive_paths_not_stored``. Observations whose hash has no ``raw_files`` row in SQLite
     are counted in ``rows_with_unresolved_raw_sha256``.
 
-    Attribution: copied observations and raw-file rows carry the run id of THIS copy and
-    observations get a new ``ingested_at_utc``. SQLite ``ingest_runs`` rows are not copied and
-    the original SQLite run id is not preserved; ``raw_file.retrieved_at_utc`` and
-    ``raw_file.observations`` keep the values recorded when the response was first fetched.
+    Attribution: copied observations and raw-file rows carry the run id of THIS copy. SQLite
+    ``ingest_runs`` rows are not copied and a row does not say which SQLite run wrote it;
+    ``raw_file.retrieved_at_utc`` and ``raw_file.observations`` keep the values recorded when the
+    response was first fetched.
     """
-    from ..ingest.core import OBSERVATION_COLUMNS, Observation, Station
-    from .store import aware_utc
+    from .store import COPIED_COLUMNS
 
     say = out or (lambda text: None)
     lite = open_sqlite_readonly(sqlite_path)
@@ -383,7 +502,7 @@ def copy_sqlite(sqlite_path: str | Path, store, *, sources: list[str] | None = N
         vocabulary = {(v, u) for v, u in store.db.execute("SELECT variable, canonical_unit FROM cei.variable")}
         store.db.rollback()
         if not sources:
-            sources = [r[0] for r in lite.execute("SELECT DISTINCT source_id FROM observations ORDER BY 1")]
+            sources = [r[0] for r in lite.execute(_SQLITE_SOURCES)]
         where, args = ["source_id = ?"], []
         if variables:
             where.append(f"variable IN ({', '.join('?' * len(variables))})")
@@ -399,82 +518,64 @@ def copy_sqlite(sqlite_path: str | Path, store, *, sources: list[str] | None = N
         for source_id in sources:
             report = SourceCopyReport(source_id)
             reports.append(report)
-            low, high, total = lite.execute(
-                f"SELECT MIN(timestamp_utc), MAX(timestamp_utc), COUNT(*) FROM observations WHERE {condition}",
-                [source_id, *args]).fetchone()
-            if not total:
+            # The runs are listed before any row is read: a run that ends later is left for the next copy.
+            runs = {r["run_id"]: r["finished_at_utc"] is not None for r in lite.execute(
+                "SELECT run_id, finished_at_utc FROM ingest_runs WHERE source_id = ?", (source_id,))}
+            copied = store.copied_sqlite_runs(source_id, variables, start, end)
+            store.db.rollback()
+            covered = json.dumps(sorted(copied))
+            repeat = bool(copied and runs)
+            series = [] if repeat and copied >= runs.keys() else lite.execute(
+                "SELECT dataset, station_id, variable, aggregation, COUNT(*), MIN(timestamp_utc), MAX(timestamp_utc)"
+                f" FROM observations WHERE {condition}{_NOT_COPIED if copied else ''}"
+                " GROUP BY dataset, station_id, variable, aggregation",
+                [source_id, *args, *([covered] if copied else [])]).fetchall()
+            if series:
+                total, limits = sum(s[4] for s in series), [text for s in series for text in s[5:7]]
+            elif repeat:
+                total, limits = 0, lite.execute("SELECT MIN(window_start), MAX(window_end) FROM ingest_runs "
+                                                "WHERE source_id = ?", (source_id,)).fetchone()
+                report.note = "nothing new: earlier copies cover every row of this selection"
+                say(f"{source_id}: {report.note}")
+            else:
                 report.note = "no observations in the SQLite store for this selection; nothing written"
                 say(f"{source_id}: {report.note}")
                 continue
-            w_start = start or date.fromisoformat(low[:10])
-            w_end = max(end or date.fromisoformat(high[:10]), w_start)
+            days = [day for day in map(_day, limits) if day] or [date.today()]     # an unreadable time is refused below
+            w_start = start or min(days)
+            w_end = max(end or max(days), w_start)
             report.window_start, report.window_end = w_start.isoformat(), w_end.isoformat()
-            before = store.db.execute("SELECT count(*) FROM cei.observation WHERE source_id = %s",
-                                      (source_id,)).fetchone()[0]
-            store.db.rollback()
             run_id = report.run_id = store.start_run(source_id, SQLITE_COPY_MODE, w_start, w_end)
             report.status = "running"
             try:
-                stations = []
-                for s in lite.execute("SELECT source_id, station_id, name, latitude, longitude, "
-                                      "horizontal_datum, extra_json FROM stations WHERE source_id = ?",
-                                      (source_id,)):
-                    lat, lon = s["latitude"], s["longitude"]
-                    try:
-                        extra = json.loads(s["extra_json"]) if s["extra_json"] else {}
-                    except ValueError:
-                        extra = None
-                    if (not s["station_id"] or (lat is None) != (lon is None) or not isinstance(extra, dict)
-                            or (lat is not None and not (-90 <= lat <= 90 and -180 <= lon <= 180))):
-                        report.stations_skipped += 1
-                        continue
-                    stations.append(Station(s["source_id"], s["station_id"], s["name"], lat, lon,
-                                            s["horizontal_datum"], extra))
-                store.upsert_stations(stations)
-                store.commit()
-                report.stations_copied = len(stations)
-
+                _copy_stations(lite, store, source_id, report)
                 sha_rows: dict[str, int] = {}
-                cursor = lite.execute(
-                    f"SELECT {', '.join(OBSERVATION_COLUMNS)} FROM observations WHERE {condition} "
-                    "ORDER BY dataset, station_id, variable, aggregation, timestamp_utc", [source_id, *args])
-                while True:
-                    chunk = cursor.fetchmany(batch_size)
-                    if not chunk:
-                        break
+                not_covered: set[str] = set()                # runs with a row that is not in PostgreSQL now
+                before = store.count_observations(source_id) if series else 0
+                for chunk in _read_batches(lite, source_id, series, covered, batch_size):
                     batch = []
-                    for raw in chunk:
-                        row = dict(raw)
+                    for row in map(dict, chunk):
                         report.rows_read += 1
-                        if (row["variable"], row["unit"]) not in vocabulary:
-                            label = f"{row['variable']} [{row['unit']}]"
-                            report.unknown_vocabulary[label] = report.unknown_vocabulary.get(label, 0) + 1
-                            report.rows_skipped_unknown_vocabulary += 1
+                        if not _checked_row(row, vocabulary, report):
+                            not_covered.add(row["run_id"])
                             continue
-                        reason = _invalid_reason(row)
-                        if reason is None:
-                            try:
-                                observation = Observation(**row)
-                                aware_utc(observation.timestamp_utc, "timestamp_utc")
-                            except (TypeError, ValueError) as exc:
-                                reason = f"unreadable row ({type(exc).__name__})"
-                        if reason is not None:
-                            report.invalid[reason] = report.invalid.get(reason, 0) + 1
-                            report.rows_skipped_invalid += 1
-                            continue
-                        batch.append(observation)
-                        if observation.raw_sha256 is None:
+                        if row["run_id"] not in runs:
+                            not_covered.update(runs)         # rows of a run the store does not list: assume nothing
+                        batch.append(tuple(row[c] for c in COPIED_COLUMNS))
+                        if row["raw_sha256"] is None:
                             report.rows_without_raw_sha256 += 1
                         else:
-                            sha_rows[observation.raw_sha256] = sha_rows.get(observation.raw_sha256, 0) + 1
-                    report.rows_written += store.upsert_observations(batch, run_id)
+                            sha_rows[row["raw_sha256"]] = sha_rows.get(row["raw_sha256"], 0) + 1
+                    written = store.copy_observations(batch, run_id)
                     store.commit()
+                    report.rows_written += written
+                    report.rows_kept += len(batch) - written
                     say(f"{source_id}: {report.rows_read}/{total} rows read, {report.rows_written} written")
-                after = store.db.execute("SELECT count(*) FROM cei.observation WHERE source_id = %s",
-                                         (source_id,)).fetchone()[0]
+                report.rows_new = store.count_observations(source_id) - before if series else 0
                 store.db.rollback()
-                report.rows_new = after - before
                 _copy_raw_files(lite, store, source_id, run_id, sha_rows, report)
+                store.record_copied_runs(run_id, variables, start, end, sorted(
+                    r for r, ended in runs.items() if ended and r not in copied and r not in not_covered))
             except BaseException as exc:
                 store.db.rollback()
                 report.status = "failed"
@@ -494,7 +595,9 @@ def copy_sqlite_main(argv: list[str] | None = None) -> int:
         prog=f"{PROG} copy-sqlite",
         description="Copy stations and a bounded window of observations from an existing CEI SQLite "
                     "store (opened read-only) into PostgreSQL, under one run of mode sqlite_copy per source. "
-                    "Safe to repeat. Rows PostgreSQL cannot hold are counted and reported.")
+                    "Safe to repeat: a repeat reads only the runs earlier copies did not cover, and a row that "
+                    "was ingested later than the SQLite one stays. Rows PostgreSQL cannot hold are counted and "
+                    "reported.")
     parser.add_argument("--sqlite", type=Path, required=True, help="path of the SQLite store (not modified)")
     parser.add_argument("--source", action="append", default=None, metavar="ID",
                         help="source to copy (repeatable; default: every source in the store)")
