@@ -316,15 +316,17 @@ disk; for eHydro ZIPs the datum is read as above and also written to `.meta.json
   WDFW creel 14 d, WDFW ocean 28 d, CMOP 3 d, ODFW Buoy 10 21 d, NWFSC 366 d (survey years are published after the season),
   ODFW LCR summary 366 d (one PDF per finished year; `plan` selects PDFs by calendar year, so an update re-reads the latest linked year),
   ODFW halibut 90 d (season pages are revised in season and after it — 2016's was last updated Feb 2017; `plan` selects pages by season year, so an update re-reads every season the window touches).
-  Revisions older than the overlap are picked up only by re-running `backfill` over that window.
+  Once a week CMOP, NDBC, CO-OPS, USGS and NCEI read the last 60 days instead (`reread_days`; see OPERATIONS.md).
+  Older revisions are picked up only by re-running `backfill` over that window.
   The newest date is taken across all stations/datasets of the source.
 - **NDBC realtime vs archive:** realtime2, annual and monthly files are all stored under
   dataset `stdmet`, so they share keys. `plan` requests realtime2 first, then archive files,
   so within one run archive values (`ndbc_archive_qc`) overwrite realtime ones
   (`realtime_unqc`). Realtime is requested only when the window end is within 45 days of today;
-  monthly files only for completed months of the current year; annual files for past years. A
-  later `update` touching only recent days re-writes those days from realtime; to promote them
-  to QC values, re-run `backfill` after NDBC publishes the archive (check `quality_flag`).
+  monthly files for completed months of the current year, and from January to March also for last
+  year, whose annual file appears in February; annual files for past years. A later `update`
+  touching only recent days re-writes those days from realtime; the weekly 60-day re-read replaces
+  them with QC values once NDBC has published the archive (check `quality_flag`).
 
 ## 2. Conventions
 

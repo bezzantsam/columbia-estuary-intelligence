@@ -13,6 +13,10 @@
 Raw responses go to ``data/raw`` and the standardized store to
 ``data/processed/cei.sqlite`` (both git-ignored). Re-running any command is
 safe: rows are keyed and replaced, never duplicated.
+
+``backfill`` and ``update`` print one JSON line per source on stdout. On stderr a
+``[fail]`` line means the source failed (exit code 1) and a ``[note]`` line means it
+succeeded but stored no observations.
 """
 from __future__ import annotations
 
@@ -46,7 +50,8 @@ def main(argv: list[str] | None = None) -> int:
     b.add_argument("--source", choices=[*sorted(REGISTRY), "all"], required=True)
     b.add_argument("--start", type=date.fromisoformat, required=True)
     b.add_argument("--end", type=date.fromisoformat, required=True)
-    u = sub.add_parser("update", help="ingest from the newest stored day (minus overlap) to today")
+    u = sub.add_parser("update", help="ingest from the newest stored day (minus overlap) to today; "
+                                      "sensor sources read their last 60 days again once a week")
     u.add_argument("--source", choices=[*sorted(REGISTRY), "all"], required=True)
     e = sub.add_parser("export", help="write stored observations to CSV")
     e.add_argument("--source", choices=sorted(REGISTRY), required=True)

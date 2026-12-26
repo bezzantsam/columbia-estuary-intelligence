@@ -38,6 +38,45 @@ PYTHONPATH=src python -m estuary_intelligence.ops_run \
 
 Dates are inclusive UTC dates; a run is limited to 28 days. Do not commit run outputs or licensed imagery to the public repository.
 
+## Daily source update on the Mac
+
+`scripts/daily_update.sh` runs `python -m estuary_intelligence.ingest update --source all` against the local store and writes a log to `outputs/logs/`. It is separate from the GitHub Actions workflow above. Each source prints one JSON line. The exit code is 1 if any source failed or was skipped, and the other sources still run.
+
+**What makes a source fail.** The run is recorded as `failed` in `ingest_runs` with the reason, the log has a `[fail]` line, and rows already stored for the date chunk that failed are left as they were.
+
+- *A field is gone.* If a provider's record no longer has a field the pipeline reads, the provider changed its format. The error names the source, dataset and field. A field that is there but empty is a normal gap and is stored as null.
+- *An index page changed.* The four ODFW salmon sources (`odfw_buoy10`, `odfw_lcr_summary`, `odfw_ocean_salmon`, `odfw_ocean_sport`) find their PDFs through links on a page. If the page has no link of the kind the source knows, the run fails.
+
+In both cases compare the raw response or page with what the source file expects, change the source, and run `update` again. Nothing has to be repaired in the store.
+
+**What is only noted.** A run that stores nothing succeeds, but its report carries a note and the log has a line such as:
+
+```
+[note] odfw_ocean_sport 2026-12-05..2026-12-26: 0 observations stored; data requests made: 1
+```
+
+In a `backfill` over an off-season window this is normal. When links are on the page but none falls in the window, the `notes` in the JSON line say so. In the daily `update` it is unusual, because the window always includes the newest stored day (or today, if predictions are stored further ahead): the provider returned nothing even for a day it gave before. None of the 103 `update` runs up to 2026-12-25 did that. Look at the provider's site.
+
+NCEI leaves an element out of a day that has no value for it. If an element is missing from every day of a response, the note names it.
+
+**Weekly 60-day re-read.** `update` normally starts a few days before the newest stored day of the source. A single station that was silent for longer and then delivers what it missed would keep its gap. So once a week `cmop_saturn`, `ndbc`, `noaa_coops`, `usgs_waterdata` and `ncei_ghcnd` start 60 days back instead. There is nothing to schedule: `update` looks in `ingest_runs` for a succeeded run that covered the last 60 days, and widens this run if there is none in the past 7 days. A `backfill` that covered those days counts. A wide run that failed does not, so the next day tries again. The window is read oldest day first, so until it succeeds a fault in an old day also holds back that source's new days. Do not leave a `[fail]` line for later.
+
+Measured on 2026-12-26 with the window 2026-10-27 to 2026-12-26, on a busy Mac, into an empty store. "Usual" is the live `update` of 2026-12-25.
+
+| source | requests | time | usual time | raw files written |
+|---|---:|---:|---:|---:|
+| `usgs_waterdata` (4 s between requests) | 33 | 156 s | 42 s | 38 MB |
+| `cmop_saturn` | 76 | 233 s | 72 s | 2.7 MB |
+| `noaa_coops` | 15 | 30 s | 6 s | 4.3 MB |
+| `ndbc` | 10 | 27 s | 6 s | 1.4 MB |
+| `ncei_ghcnd` | 1 | 6 s | 1 s | under 0.1 MB |
+
+So the re-read adds about five and a half minutes and 40 MB of raw files a week.
+
+Gaps older than 60 days still need a `backfill`. The PostgreSQL route (`python -m estuary_intelligence.pg ingest --mode update`) does not do the weekly re-read yet.
+
+**Check without writing.** `python -m estuary_intelligence.ingest check --source all` makes one small request per source, after reading its index page if it has one. `reachable` is good. `unreachable` means no usable answer. `format_changed` means the site answered but its index page no longer has the links the source needs. `nothing_planned` means there is nothing to request at this time of year. The exit code is 1 for `unreachable` and `format_changed`.
+
 ## Current science/data gates
 
 This is operational as a public-source collection and monitoring pipeline after the workflow is merged and enabled. It is not yet operational as a validated plume or fishing-intelligence product.
