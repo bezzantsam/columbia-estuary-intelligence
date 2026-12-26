@@ -15,8 +15,8 @@ from __future__ import annotations
 from datetime import date, datetime, timedelta, timezone
 import json
 
-from ..core import (INSTANT, Observation, ParseResult, RawPayload, Request, Station, iso_utc, parse_number,
-                    require_fields)
+from ..core import (INSTANT, REREAD_DAYS, Observation, ParseResult, RawPayload, Request, Station, iso_utc,
+                    parse_number, require_fields)
 from ..units import to_canonical
 
 URL = "https://api.tidesandcurrents.noaa.gov/api/prod/datagetter"
@@ -46,6 +46,7 @@ class NoaaCoops:
     title = "NOAA CO-OPS water level, tide predictions and meteorology"
     max_chunk_days = 30
     update_overlap_days = 3
+    reread_days = REREAD_DAYS
 
     def __init__(self, series: dict | None = None):
         self.series = series or SERIES

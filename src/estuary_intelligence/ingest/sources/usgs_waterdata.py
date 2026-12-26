@@ -16,8 +16,8 @@ import json
 import os
 from urllib.parse import urljoin, urlsplit
 
-from ..core import (INSTANT, LOCAL_STANDARD_DAY, Observation, ParseResult, RawPayload, Request, Station, iso_utc,
-                    parse_number, require_fields)
+from ..core import (INSTANT, LOCAL_STANDARD_DAY, REREAD_DAYS, Observation, ParseResult, RawPayload, Request,
+                    Station, iso_utc, parse_number, require_fields)
 from ..units import to_canonical
 
 BASE = "https://api.waterdata.usgs.gov/ogcapi/v1/collections/"
@@ -58,6 +58,7 @@ class UsgsWaterData:
     title = "USGS Columbia River discharge, stage, turbidity and water temperature"
     max_chunk_days = 30          # 5-minute series: ~8,640 rows per series per window
     update_overlap_days = 7      # provisional values are revised; re-read a week
+    reread_days = REREAD_DAYS
     page_size = 10000
     min_request_interval = 4.0   # keyless callers hit HTTP 429 at full speed (Dec 2026)
 

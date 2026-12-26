@@ -15,8 +15,8 @@ from __future__ import annotations
 from datetime import date
 import json
 
-from ..core import (LOCAL_STANDARD_DAY, Observation, ParseResult, RawPayload, Request, Station, parse_number,
-                    require_fields)
+from ..core import (LOCAL_STANDARD_DAY, REREAD_DAYS, Observation, ParseResult, RawPayload, Request, Station,
+                    parse_number, require_fields)
 from ..units import to_canonical
 
 URL = "https://www.ncei.noaa.gov/access/services/data/v1"
@@ -41,6 +41,7 @@ class NceiGhcnd:
     title = "NOAA NCEI GHCN-Daily weather, Astoria airport"
     max_chunk_days = 366
     update_overlap_days = 10   # NCEI back-fills recent days
+    reread_days = REREAD_DAYS
 
     def __init__(self, stations: list[str] | None = None):
         self.stations = stations or STATIONS

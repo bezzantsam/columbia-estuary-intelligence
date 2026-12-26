@@ -52,7 +52,7 @@ class NoaaCurrents:
     source_id = SOURCE_ID
     title = "NOAA CO-OPS tidal current predictions (flood/ebb/slack events)"
     max_chunk_days = 31
-    update_overlap_days = 1
+    update_overlap_days = 1     # no weekly re-read: predictions are computed, none arrive late
     # 19 stations x one request per month: CO-OPS answered a fast multi-year
     # backfill with HTTP 403 "Forbidden" partway through (2026-12-20), so pace.
     min_request_interval = 2.0
