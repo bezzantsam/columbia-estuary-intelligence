@@ -23,8 +23,8 @@ from estuary_intelligence.ingest.core import INSTANT, Observation, Store
 
 SCRIPT = Path(__file__).resolve().parents[1] / "scripts" / "offsite_backup.py"
 sys.path.insert(0, str(SCRIPT.parent))
-import offsite_backup  # noqa: E402
-import store_release as sr  # noqa: E402
+import offsite_backup
+import store_release as sr
 
 REPO = "bezzantsam/columbia-estuary-data"
 FAKE_GH = '''#!{python} -IS
