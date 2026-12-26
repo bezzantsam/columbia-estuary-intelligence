@@ -12,6 +12,7 @@ Schema `cei`, PostgreSQL 15+ (developed on 17.12), Supabase-compatible. Defined 
 | `db/migrations/0005_row_level_security.sql` | row-level security, read-only policies, guarded Supabase grants |
 | `db/migrations/0006_revoke_truncate_and_sqlite_copy_mode.sql` | no new object: revokes every table privilege except `SELECT` from `PUBLIC` (and from `anon` / `authenticated` where they exist), corrects the header comment of 0005 (section 7), and adds `sqlite_copy` to the `ingest_run.mode` CHECK |
 | `db/migrations/0007_dataset_screening_ranges.sql` | `dataset_range` with six reference rows (SATURN-02 salinity), its read-only policy and grants; replaces the view `observations_screened` so that it uses them |
+| `db/migrations/0008_crab_per_tow_and_copy_record.sql` | view `nwfsc_dungeness_per_tow`; `sqlite_copy` with its read-only policy and grants; a CHECK that `observation.depth_m` is finite |
 | `db/seeds/synthetic_seed.sql` | optional fixture rows, all synthetic (section 9) |
 
 **What is and is not in the database.** The migrations create an empty schema plus vocabulary rows;
@@ -27,7 +28,7 @@ Source: `docs/iee505/er_diagram.mmd` (identical to the block below). Rendered wi
 `@mermaid-js/mermaid-cli` 12.2.0 to `docs/iee505/er_diagram.svg` and `docs/iee505/er_diagram.png`.
 The diagram shows every column of nine tables and abridges four: `scene` (28 of 47 columns),
 `scene_feature` (12 of 24), `scene_condition` (14 of 19) and `scene_tide_change` (11 of 14), which
-keep their keys and main columns. `schema_migrations` is not drawn. The dictionary in section 3
+keep their keys and main columns. `schema_migrations` and `sqlite_copy` are not drawn. The dictionary in section 3
 lists every column.
 
 ![ER diagram](er_diagram.svg)
@@ -235,6 +236,7 @@ erDiagram
 | `variable` | `variable` | `(variable, canonical_unit)` | |
 | `dataset_range` | `(source_id, dataset, variable)` | | `source_id` → `source`; `variable` → `variable` |
 | `ingest_run` | `run_id` | `(run_id, data_origin)` | `source_id` → `source` |
+| `sqlite_copy` | `run_id` | | `run_id` → `ingest_run` |
 | `station` | `(source_id, station_id)` | | `source_id` → `source` |
 | `raw_file` | `raw_file_id` (identity) | | `source_id` → `source`; `run_id` → `ingest_run` |
 | `observation` | `(source_id, dataset, station_id, variable, aggregation, timestamp_utc)` | | `source_id` → `source`; `(source_id, station_id)` → `station` **deferred**; `(variable, unit)` → `variable (variable, canonical_unit)`; `(run_id, data_origin)` → `ingest_run (run_id, data_origin)` |
@@ -323,6 +325,19 @@ A test compares them with `SITE_RANGES`, so a change in the code needs a new mig
 | `schema_version` | text | no | | | `core.SCHEMA_VERSION` when the run started | `ingest_runs.schema_version` |
 | `data_origin` | text | no | | `real` \| `synthetic`; unique with `run_id` | origin of everything the run writes | new |
 
+#### `sqlite_copy` — what a copy from the SQLite store covered (migration 0008)
+
+One row per `copy-sqlite` run that ended well and covered at least one new SQLite run. It is written
+in the transaction that marks the run `succeeded`, so a failed copy leaves none. Section 5.10 says
+how a later copy uses it.
+
+| Column | Type | Null? | Constraint | Meaning |
+|---|---|---|---|---|
+| `run_id` | text | no | PK; FK `ingest_run` | the copy; its source is `ingest_run.source_id` |
+| `variables` | text[] | yes | | the variables that were copied; NULL = every variable |
+| `first_day`, `last_day` | date | yes | last ≥ first | inclusive UTC days that were copied; NULL = no limit |
+| `sqlite_run_ids` | text[] | no | not empty | run ids of the SQLite `ingest_runs` table whose rows inside the selection are all stored here (or were already stored in a newer version) |
+
 ### 3.4 `station`
 
 | Column | Type | Null? | Unit | Constraint | Meaning | Maps from |
@@ -336,7 +351,7 @@ A test compares them with `SITE_RANGES`, so a change in the code needs a new mig
 | `extra` | jsonb | no | | JSON object, default `{}` | provider extras | `Station.extra` (SQLite `extra_json` TEXT) |
 | `metadata_status` | text | no | | `provider` \| `placeholder` | `placeholder` = row exists only to satisfy a foreign key | new (section 5.2) |
 | `data_origin` | text | no | | `real` \| `synthetic` | | new |
-| `updated_at_utc` | timestamptz | no | | default `now()` | last write | `stations.updated_at_utc` |
+| `updated_at_utc` | timestamptz | no | | default `now()` | when the metadata was last written; a copy keeps the time from SQLite and never replaces newer metadata | `stations.updated_at_utc` |
 
 ### 3.5 `raw_file` — one archived HTTP response
 
@@ -374,11 +389,11 @@ A test compares them with `SITE_RANGES`, so a change in the code needs a new mig
 | `original_unit` | text | yes | | | provider's unit as written | `Observation.original_unit` |
 | `latitude`, `longitude` | float8 | yes | degrees, WGS84 | −90..90, −180..180 | | `Observation.latitude/.longitude` |
 | `vertical_datum` | text | yes | | | `MLLW` for CO-OPS water level | `Observation.vertical_datum` |
-| `depth_m` | float8 | yes | m | | see `docs/DATA_DICTIONARY.md` §1.2 | `Observation.depth_m` |
+| `depth_m` | float8 | yes | m, positive down | finite or NULL | NULL = the provider states no depth. The zero level differs by mounting (water surface or mean sea level): `docs/DATA_DICTIONARY.md` §1.2 | `Observation.depth_m` |
 | `quality_flag` | text | yes | | | provider quality/approval code | `Observation.quality_flag` |
 | `qualifier` | text | yes | | | provider qualifier text | `Observation.qualifier` |
 | `raw_sha256` | text | yes | | 64 hex | joins `raw_file.sha256` | `Observation.raw_sha256` |
-| `ingested_at_utc` | timestamptz | no | | default `now()` | when this version of the row was written | set in `Store.upsert_observations` |
+| `ingested_at_utc` | timestamptz | no | | default `now()` | when this version of the value was ingested. A provider fetch stamps the clock; a copy keeps the time stored in SQLite (rows copied before migration 0008 have the time of the copy) | set in `Store.upsert_observations` |
 | `run_id` | text | no | | FK with `data_origin` → `ingest_run` | run that wrote this version | argument of `upsert_observations` |
 | `data_origin` | text | no | | `real` \| `synthetic`, default `real`; must equal the run's | | new |
 
@@ -645,7 +660,27 @@ differences for all three wind variables; water level and both discharge variabl
 scene match the same reading with a difference of 0. Compare wind in this view by timestamp, not
 by value.
 
-### 4.5 Season functions
+### 4.5 `cei.nwfsc_dungeness_per_tow` (view) — one row per survey tow
+
+One row per NWFSC bottom-trawl tow in the Columbia-mouth box, with its Dungeness crab catch. The
+provider's catch table lists only tows that caught crab, so an average over the stored catch rows
+leaves out every empty tow and comes out too high. Port of `Store._create_trawl_per_tow_view` in
+**core**, with the same 13 columns and one more, `data_origin`.
+
+| `catch_status` | When | `crab_count`, `crab_weight_kg`, `crab_cpue_kg_per_ha` | the same with `_filled` |
+|---|---|---|---|
+| `caught` | the tow has a catch row | as recorded | as recorded |
+| `zero_inferred` | no catch row, and catch rows of that year are stored | NULL | 0 |
+| `unknown` | no catch row of that year is stored | NULL | **NULL, never 0** |
+
+Average a `_filled` column; `avg` leaves the NULL rows out. A caught tow can still have a NULL count:
+the provider sometimes records a weight only. A year counts as stored only from rows of the same
+`data_origin`, so synthetic catches never turn a real unknown tow into a zero. `performance` is the
+survey's own rating; tows rated `Unsatisfactory` are included, as in SQLite.
+`tests/pg/test_dungeness_tows.py::test_the_view_gives_the_rows_of_the_sqlite_view` holds the two views
+to identical rows on captured responses.
+
+### 4.6 Season functions
 
 `cei.local_date(timestamptz) → date`, `cei.season_of(timestamptz) → text`,
 `cei.season_start_year(timestamptz) → integer`. All `IMMUTABLE`; they back the three generated
@@ -683,8 +718,8 @@ statement order. The same pattern covers `scene_condition` and `scene_tide_chang
 Disappointment tide station (`9440581`) appears in scene records but is not an ingested station, so
 the scene loader inserts it as a placeholder.
 
-Cost to know about: a deferred constraint queues one check per row until COMMIT. For a bulk copy of
-millions of rows, commit in batches or run `SET CONSTRAINTS ALL IMMEDIATE` after the stations are in.
+Cost to know about: a deferred constraint queues one check per row until COMMIT. `copy-sqlite`
+therefore commits after every batch (5,000 rows unless `--batch-size` says otherwise).
 
 Checked in section 10: an observation inserted before its station commits; an observation whose
 station never appears fails at COMMIT.
@@ -771,6 +806,37 @@ Every time is `timestamptz`. SQLite stored ISO-8601 text ending in `Z`; PostgreS
 text directly. Clients should run with `TIME ZONE 'UTC'` so values print as they were written
 (`scripts/pg_local.sh` sets it as the database default).
 
+### 5.10 A copy never goes backwards, and a repeat reads only what is new
+
+Two ways lead into `observation`, and they treat an existing row differently.
+
+- **A provider fetch** (`run_source`, `PgStore.upsert_observations`): the latest write wins, and
+  `ingested_at_utc` is the clock.
+- **A copy from SQLite** (`copy-sqlite`, `PgStore.copy_observations`): the later **ingest** wins. The
+  row keeps the `ingested_at_utc` it has in SQLite. A stored row that was ingested later stays, so
+  refreshing from a store that was left behind changes nothing. Each batch goes with `COPY` into a
+  temporary table and from there in one `INSERT … ON CONFLICT … DO UPDATE … WHERE`.
+
+A repeat does not compare clocks to decide what is new, because a long run can commit rows that were
+stamped before a copy started. It uses run ids: every SQLite row names the run that wrote it, and a
+finished run writes nothing more. A copy that ends well records the finished runs it covered in
+`sqlite_copy`; a later copy of the same or a narrower selection leaves their rows out, and when no
+run is left it reads no observation at all. These are not recorded, so their rows are read again
+every time: a run that is still `running` (or was killed), a run with a row that PostgreSQL refused,
+and every run of a store that has rows of a run it does not list.
+
+What this rests on, and what to do when it does not hold:
+
+- Rows are written to SQLite only through `run_source`. A row added by hand under the id of a run
+  that was already copied is not noticed. Nor are the missing rows of a trimmed store: after a copy
+  from an extract that holds only part of a run, a copy from the full store leaves the rest of that run
+  out. Copy extracts into a scratch database.
+- Rows are not deleted from `observation` by hand. If they were, delete the rows of `sqlite_copy` too:
+  the next copy then reads everything and writes what is missing.
+- Rows copied before migration 0008 have the time of that copy as `ingested_at_utc`, which is later
+  than their real ingest. They are replaced only by a SQLite row ingested after that copy. To get the
+  original times, copy into an empty database.
+
 ## 6. SQLite ↔ PostgreSQL
 
 | SQLite (`core._DDL`, schema 1.3) | PostgreSQL (`cei`) | Change |
@@ -783,9 +849,10 @@ text directly. Clients should run with `TIME ZONE 'UTC'` so values print as they
 | `schema_info` (key/value, `schema_version`) | `schema_migrations` | one row per applied file with its SHA-256 |
 | — | `source`, `variable`, `dataset_range` | new lookup tables (SQLite had the vocabulary only in Python) |
 | view `observations_screened` | view `observations_screened` | same flags; ranges come from `dataset_range`, then `variable` (§4.1) |
-| view `nwfsc_dungeness_per_tow` | not ported | fishery trawl view, outside this information system's questions |
+| view `nwfsc_dungeness_per_tow` | view `nwfsc_dungeness_per_tow` | same rows and columns; adds `data_origin` (§4.5) |
 | `bathymetry_assets` | not ported | bathymetry catalog is outside scope; its runs (`mode = 'catalog'`) can still be recorded |
-| `INSERT OR REPLACE` | `INSERT … ON CONFLICT … DO UPDATE` | same latest-wins result without deleting the row |
+| `INSERT OR REPLACE` | `INSERT … ON CONFLICT … DO UPDATE` | same latest-wins result without deleting the row; a copy keeps the later ingest instead (§5.10) |
+| — | `sqlite_copy` | new; which SQLite runs were already copied |
 | — | `scene`, `scene_check`, `scene_feature`, `scene_condition`, `scene_tide_change`, `season` | new; scenes were JSON files only |
 
 SQLite remains the existing store and the documented fallback; nothing here changes it.
@@ -807,7 +874,7 @@ Nothing in this deliverable has been run against a Supabase project.
   later. The header comment of `0005_row_level_security.sql` says a non-owner role "can never
   write, even if it is later granted write privileges by mistake"; that sentence is wrong for
   `TRUNCATE` and is **superseded by the header comment of 0006** (an applied migration file is
-  never edited). Tested locally: a role with only `SELECT` is refused `TRUNCATE` on all 14 tables;
+  never edited). Tested locally: a role with only `SELECT` is refused `TRUNCATE` on all 15 tables;
   a role granted `TRUNCATE` by mistake does empty a table while its `INSERT` and `DELETE` are still
   stopped; a mistaken grant to `PUBLIC` made before 0006 is gone after it
   (`tests/pg/test_schema_constraints.py`: `test_a_role_with_only_what_the_migrations_grant_cannot_truncate_or_write`,
@@ -824,7 +891,8 @@ Nothing in this deliverable has been run against a Supabase project.
 - A table added by a later migration must enable RLS and add its read policy in that migration,
   and repeat the revoke of 0006; 0005 and 0006 cover only the tables that exist when they run. If a view reads the table, every
   role that can read the view needs `SELECT` on it too, because the views use the caller's rights:
-  0007 grants it to the roles that hold `SELECT` on `variable`.
+  0007 grants it to the roles that hold `SELECT` on `variable`. 0008 does the same for its view (roles
+  that can read `observation`) and for `sqlite_copy` (roles that can read `ingest_run`).
 - The `postgresql://…` pooler URL in transaction mode does not support session features; the
   migration runner uses one advisory transaction lock and plain statements, which is compatible,
   but this is untested.
