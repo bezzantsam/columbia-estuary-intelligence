@@ -28,8 +28,10 @@ MIGRATION_FILES = sorted(path.name for path in MIGRATIONS_DIR.glob("*.sql"))
 # FR-01: the nine tables it names, then the supporting tables it allows.
 FR01_TABLES = {"source", "station", "variable", "ingest_run", "raw_file", "observation",
                "scene", "scene_feature", "scene_condition"}
-SUPPORTING_TABLES = {"scene_check", "scene_tide_change", "season", "schema_migrations", "dataset_range"}
-EXPECTED_VIEWS = {"observations_screened", "v_scene_conditions", "v_scene_nearest_observation"}
+SUPPORTING_TABLES = {"scene_check", "scene_tide_change", "season", "schema_migrations", "dataset_range",
+                     "sqlite_copy"}
+EXPECTED_VIEWS = {"observations_screened", "v_scene_conditions", "v_scene_nearest_observation",
+                  "nwfsc_dungeness_per_tow"}
 EXPECTED_FUNCTIONS = {"local_date", "season_of", "season_start_year", "nearest_observation"}
 
 SRC = "SYNTHETIC_TEST_source"
@@ -103,6 +105,10 @@ def _feature(scene_id, **over) -> dict:
 def _raw_file(**over) -> dict:
     return {"sha256": SHA, "source_id": SRC, "dataset": "synthetic_test", "request_url": "https://example.invalid/",
             "http_status": 200, "retrieved_at_utc": T0, "bytes": 10, "run_id": RUN, "observations": 0, **over}
+
+
+def _copy_record(**over) -> dict:
+    return {"run_id": RUN, "sqlite_run_ids": "{SYNTHETIC_TEST_sqlite_run}", **over}
 
 
 @pytest.fixture
@@ -446,7 +452,7 @@ def test_migrations_and_seed_apply_as_a_role_that_is_not_a_superuser():
             owners = {r[0] for r in conn.execute("SELECT tableowner FROM pg_tables WHERE schemaname = 'cei'")}
             scenes = conn.execute("SELECT count(*) FROM cei.scene WHERE data_origin = 'synthetic'").fetchone()[0]
             policies = conn.execute("SELECT count(*) FROM pg_policies WHERE schemaname = 'cei'").fetchone()[0]
-        assert owners == {role} and scenes == 4 and policies == 14
+        assert owners == {role} and scenes == 4 and policies == 15
     finally:
         admin.execute(sql.SQL("DROP DATABASE IF EXISTS {} WITH (FORCE)").format(sql.Identifier(database)))
         admin.execute(sql.SQL("DROP ROLE IF EXISTS {}").format(sql.Identifier(role)))
@@ -484,7 +490,7 @@ EXPECTED_FOREIGN_KEYS = {
     ("scene_check", "scene"), ("scene_feature", "scene"), ("scene_condition", "scene"),
     ("scene_condition", "variable"), ("scene_condition", "station"),
     ("scene_tide_change", "scene"), ("scene_tide_change", "station"),
-    ("dataset_range", "source"), ("dataset_range", "variable"),
+    ("dataset_range", "source"), ("dataset_range", "variable"), ("sqlite_copy", "ingest_run"),
 }
 
 
@@ -548,6 +554,7 @@ def test_the_baseline_rows_used_by_the_rejection_tests_are_accepted(base):
                                                 value=None, matched_timestamp_utc=None, offset_minutes=None))
     _insert(conn, "scene_tide_change", _tide_change(scene_id))
     _insert(conn, "scene_check", {"scene_id": scene_id, "check_name": "synthetic_test_check", "passed": True})
+    _insert(conn, "sqlite_copy", _copy_record())
     conn.execute("SET CONSTRAINTS ALL IMMEDIATE")
     conn.commit()
     assert _count(conn, "scene_condition") == 2 and _count(conn, "observation") == 1
@@ -663,10 +670,19 @@ REJECTED_ROWS = [
     ("observation_unknown_station", "observation", _observation, {"station_id": "SYNTHETIC_TEST_NO_STATION"},
      "observation_station_fk"),
     ("observation_value_nan", "observation", _observation, {"value": float("nan")}, "observation_value_finite"),
+    ("observation_depth_nan", "observation", _observation, {"depth_m": float("nan")}, "observation_depth_finite"),
+    ("observation_depth_infinite", "observation", _observation, {"depth_m": float("inf")}, "observation_depth_finite"),
     ("observation_latitude_out_of_range", "observation", _observation, {"latitude": 91.0, "longitude": 0.0},
      "observation_latitude_check"),
     ("observation_raw_sha_not_a_sha256", "observation", _observation, {"raw_sha256": "not-a-hash"},
      "observation_raw_sha256_check"),
+    # --- sqlite_copy ---
+    ("copy_record_of_an_unknown_run", "sqlite_copy", _copy_record, {"run_id": "SYNTHETIC_TEST_no_run"},
+     "sqlite_copy_run_id_fkey"),
+    ("copy_record_without_a_sqlite_run", "sqlite_copy", _copy_record, {"sqlite_run_ids": "{}"},
+     "sqlite_copy_sqlite_run_ids_check"),
+    ("copy_record_with_reversed_days", "sqlite_copy", _copy_record,
+     {"first_day": "2026-07-02", "last_day": "2026-07-01"}, "sqlite_copy_days_ordered"),
     # --- station, run, raw file, source ---
     ("station_latitude_95", "station", _station, {"station_id": STATION + "_X", "latitude": 95.0},
      "station_latitude_check"),
@@ -1035,7 +1051,7 @@ def test_row_level_security_is_on_with_exactly_one_select_policy_per_table(pg_co
         "SELECT tablename, policyname, cmd, roles::text, qual, permissive FROM pg_policies "
         "WHERE schemaname = 'cei' ORDER BY 1").fetchall()
     names = [t[0] for t in tables]
-    assert set(names) == FR01_TABLES | SUPPORTING_TABLES and len(names) == 14
+    assert set(names) == FR01_TABLES | SUPPORTING_TABLES and len(names) == 15
     assert all(enabled and not forced for _, enabled, forced in tables)
     assert [p[0] for p in policies] == names                   # exactly one policy per table
     for table, policy, command, roles, qual, permissive in policies:
@@ -1131,7 +1147,7 @@ def test_a_role_with_only_what_the_migrations_grant_cannot_truncate_or_write(dat
             owner.execute(sql.SQL("GRANT SELECT ON ALL TABLES IN SCHEMA cei TO {}").format(ident))
             tables = [r[0] for r in owner.execute(
                 "SELECT tablename FROM pg_tables WHERE schemaname = 'cei' ORDER BY 1")]
-            assert len(tables) == 14
+            assert len(tables) == 15
             before = {t: owner.execute(sql.SQL("SELECT count(*) FROM cei.{}").format(sql.Identifier(t))).fetchone()[0]
                       for t in tables}
             assert before["scene_check"] == 1 and before["scene"] == 1
@@ -1293,6 +1309,57 @@ def test_migration_0007_on_a_database_at_0006_reflags_stored_rows_and_keeps_read
                          "'SELECT','INSERT','UPDATE','DELETE','TRUNCATE','REFERENCES','TRIGGER']) AS p"
             assert {p for p, held in owner.execute(privileges, (reader,)).fetchall() if held} == {"SELECT"}
             assert {p for p, held in owner.execute(privileges, (stranger,)).fetchall() if held} == set()
+        finally:
+            for role in (reader, stranger):
+                owner.execute(sql.SQL("DROP OWNED BY {}").format(sql.Identifier(role)))
+                owner.execute(sql.SQL("DROP ROLE {}").format(sql.Identifier(role)))
+
+
+def test_migration_0008_on_a_database_at_0007_keeps_rows_and_gives_readers_the_new_objects(
+        database_factory, migrations_copy):
+    """The upgrade path: a stored haul and a read-only role exist, then 0008 alone.
+
+    A role that could read ``cei.observation`` can read the per-tow view, and one that could read
+    ``cei.ingest_run`` can read ``cei.sqlite_copy``. Nobody gains a write privilege, and a role that
+    could read neither gains nothing.
+    """
+    import psycopg
+    from psycopg import sql
+    from estuary_intelligence.pg.migrate import migrate
+
+    name_0008 = "0008_crab_per_tow_and_copy_record.sql"
+    assert MIGRATION_FILES[7] == name_0008
+    held_back = (migrations_copy / name_0008).read_text(encoding="utf-8")
+    for later in MIGRATION_FILES[7:]:
+        (migrations_copy / later).unlink()
+    url = database_factory()
+    assert migrate(url, migrations_copy, out=lambda text: None) == MIGRATION_FILES[:7]
+    with psycopg.connect(url, autocommit=True) as owner:
+        reader, stranger = _throwaway_role(owner), _throwaway_role(owner)
+        try:
+            _insert(owner, "ingest_run", _run(source_id="nwfsc_trawl"))
+            _insert(owner, "station", _station(source_id="nwfsc_trawl"))
+            _insert(owner, "observation", _observation(source_id="nwfsc_trawl", dataset="haul", depth_m=66.9,
+                                                       variable="bottom_salinity", unit="PSU", value=33.0))
+            before = owner.execute("SELECT * FROM cei.observation").fetchall()
+            owner.execute(sql.SQL("GRANT USAGE ON SCHEMA cei TO {}, {}").format(
+                sql.Identifier(reader), sql.Identifier(stranger)))
+            owner.execute(sql.SQL("GRANT SELECT ON ALL TABLES IN SCHEMA cei TO {}").format(sql.Identifier(reader)))
+
+            (migrations_copy / name_0008).write_text(held_back, encoding="utf-8")
+            assert migrate(url, migrations_copy, out=lambda text: None) == [name_0008]
+
+            assert owner.execute("SELECT * FROM cei.observation").fetchall() == before
+            with psycopg.connect(url) as conn:
+                conn.execute(sql.SQL("SET ROLE {}").format(sql.Identifier(reader)))
+                assert conn.execute("SELECT catch_status, crab_count_filled, depth_m "
+                                    "FROM cei.nwfsc_dungeness_per_tow").fetchall() == [("unknown", None, 66.9)]
+                assert conn.execute("SELECT count(*) FROM cei.sqlite_copy").fetchone()[0] == 0
+            privileges = "SELECT p, has_table_privilege(%s, %s, p) FROM unnest(ARRAY[" \
+                         "'SELECT','INSERT','UPDATE','DELETE','TRUNCATE','REFERENCES','TRIGGER']) AS p"
+            for name in ("cei.nwfsc_dungeness_per_tow", "cei.sqlite_copy"):
+                assert {p for p, held in owner.execute(privileges, (reader, name)).fetchall() if held} == {"SELECT"}
+                assert {p for p, held in owner.execute(privileges, (stranger, name)).fetchall() if held} == set()
         finally:
             for role in (reader, stranger):
                 owner.execute(sql.SQL("DROP OWNED BY {}").format(sql.Identifier(role)))
