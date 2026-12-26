@@ -251,6 +251,7 @@ there is no fixture for it; the test for that case uses a 404 written in the tes
 |---|---:|---|---|---|
 | `odfw_ocean_nof_sport_update_2026_20261221.pdf` | 177,473 | https://dfw.state.or.us/MRP/salmon/docs/2026_NOF_Sport_Update.pdf (`Last-Modified` 2026-09-22 19:08 GMT; "Updated through September 13, 2026") | `9f11f7bff3f7b716445a258a9db963e08245a19300aa0b337a3c1a22c04e9d0b` | the whole file, byte for byte (3 pages): Oregon table with released fish, WA & OR table, landings block |
 | `odfw_ocean_nof_catchindex_excerpt_20261221.html` | | https://dfw.state.or.us/MRP/salmon/catchindex.asp, lines 424–433 verbatim after an added `<!-- excerpt -->` comment | page `643155d8b528d7c1a300d2aeb6f11f881c9783ee3e54666797e8e9614fa42f14` (same page as the `odfw_ocean_salmon` capture) | the NOF and SOF headline links |
+| `odfw_ocean_catchindex_excerpt_20150428.html` | 1,434 | the same page as the Internet Archive captured it on 2015-04-28 (http://web.archive.org/web/20150428003609id_/https://www.dfw.state.or.us/MRP/salmon/catchindex.asp, fetched 2026-12-26), lines 387–400 verbatim after an added `<!-- excerpt -->` comment | page `3a44c2937290d72e0580d54594dd8e333b2424d06d15838c9e707e70f412b8de` | a spring page: South of Falcon update and weekly links, no North of Falcon link yet |
 
 **CMOP turbidity, chlorophyll fluorometer and extra-depth CT/oxygen (captured 2026-12-21).** Real
 responses from `https://critfcweb.ohsu.edu/erddap/tabledap/<dataset>.csv?` with the columns and

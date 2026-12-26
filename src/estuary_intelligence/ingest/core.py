@@ -15,19 +15,22 @@ null. Nothing here deploys anything or needs credentials.
 """
 from __future__ import annotations
 
-from dataclasses import asdict, dataclass, field
+from dataclasses import dataclass, field
 from datetime import date, datetime, timedelta, timezone
 import hashlib
 import json
+from operator import attrgetter
 from pathlib import Path
 import sqlite3
 import time
-from typing import Any, Callable, Iterable, Protocol
+from typing import Any, Callable, Iterable, Mapping, Protocol
 import uuid
 
 import requests
 
 SCHEMA_VERSION = "1.3"   # bump with a MIGRATIONS entry; see Store._migrate
+REREAD_DAYS = 60         # how far back a sensor source reads again ...
+REREAD_EVERY_DAYS = 7    # ... and how often; see reread_window
 USER_AGENT = "ColumbiaEstuaryIntelligence-ingest/0.1 (research data pipeline)"
 
 # Time basis vocabulary (see docs/DATA_DICTIONARY.md).
@@ -104,7 +107,9 @@ class ParseResult:
     observations: list[Observation] = field(default_factory=list)
     stations: list[Station] = field(default_factory=list)
     next_request: Request | None = None
-    note: str | None = None   # e.g. "provider reported no data for this window"
+    # e.g. "provider reported no data for this window". A linked document that was not used is a note
+    # that starts with SKIPPED; the command line prints those on a line of their own.
+    note: str | None = None
 
 
 class Source(Protocol):
@@ -144,6 +149,19 @@ def parse_number(text: Any, missing: Iterable[str] = ()) -> float | None:
     if value != value or value in (float("inf"), float("-inf")):
         return None
     return value
+
+
+def require_fields(record: Mapping, fields: Iterable[str], source_id: str, dataset: str) -> None:
+    """Raise if ``record`` lacks any of ``fields``.
+
+    A field that is present but null or empty is a gap in the provider's data and is stored as
+    null. A field that is absent means the provider changed its format. Read with ``.get`` it would
+    turn every value into null, and since a re-run replaces rows, null would overwrite good numbers.
+    """
+    missing = [name for name in fields if name not in record]
+    if missing:
+        raise ValueError(f"{source_id} {dataset}: the provider's format changed, a record lacks "
+                         f"{', '.join(map(repr, missing))} (it has {sorted(record)})")
 
 
 def chunk_windows(start: date, end: date, max_days: int) -> list[tuple[date, date]]:
@@ -338,6 +356,7 @@ def _extension(payload: RawPayload) -> str:
 
 
 OBSERVATION_COLUMNS = [f for f in Observation.__dataclass_fields__]
+_observation_values = attrgetter(*OBSERVATION_COLUMNS)   # one row's values, in column order
 KEY_COLUMNS = ("source_id", "dataset", "station_id", "variable", "aggregation", "timestamp_utc")
 
 _DDL = f"""
@@ -577,8 +596,7 @@ LEFT JOIN catch_years y ON y.yr = substr(t.tow_date, 1, 4);
         cols = OBSERVATION_COLUMNS + ["ingested_at_utc", "run_id"]
         sql = (f"INSERT OR REPLACE INTO observations ({', '.join(cols)}) "
                f"VALUES ({', '.join('?' * len(cols))})")
-        self.db.executemany(sql, [tuple(asdict(r)[c] for c in OBSERVATION_COLUMNS) + (now, run_id)
-                                  for r in rows])
+        self.db.executemany(sql, [_observation_values(r) + (now, run_id) for r in rows])
         return len(rows)
 
     def upsert_stations(self, stations: list[Station]) -> None:
@@ -594,6 +612,18 @@ LEFT JOIN catch_years y ON y.yr = substr(t.tow_date, 1, 4);
             sql, args = sql + " AND dataset=?", args + [dataset]
         row = self.db.execute(sql, args).fetchone()
         return row[0] if row else None
+
+    def last_reread(self, source_id: str, days: int) -> date | None:
+        """Day (UTC) of the newest succeeded run that read the last ``days`` days, or None.
+
+        The window may end the day before the run, as backfills usually do. A backfill of an
+        older period does not count, however far back it reaches.
+        """
+        row = self.db.execute(
+            "SELECT MAX(date(started_at_utc)) FROM ingest_runs WHERE source_id=? AND status='succeeded'"
+            " AND window_start <= date(started_at_utc, ?) AND window_end >= date(started_at_utc, '-1 day')",
+            (source_id, f"-{int(days)} days")).fetchone()
+        return date.fromisoformat(row[0]) if row[0] else None
 
     def commit(self) -> None:
         self.db.commit()
@@ -623,7 +653,11 @@ def run_source(source: Source, start: date, end: date, store: Store, fetcher: Fe
     report = RunReport(source.source_id, mode, start.isoformat(), end.isoformat(), "running")
     try:
         for w_start, w_end in chunk_windows(start, end, source.max_chunk_days):
-            for request in source.plan(w_start, w_end, fetcher):
+            planned = source.plan(w_start, w_end, fetcher)
+            if not planned:
+                report.notes.append(f"{w_start}..{w_end}: nothing to request, none of the files or datasets "
+                                    "this source knows falls in this window")
+            for request in planned:
                 pages = 0
                 current: Request | None = request
                 while current is not None:
@@ -642,6 +676,8 @@ def run_source(source: Source, start: date, end: date, store: Store, fetcher: Fe
                                             f"{w_start}..{w_end}: {result.note}".strip())
                     current = result.next_request
             store.commit()
+        if not report.observations:      # off season, or a source that stopped delivering: say it either way
+            report.notes.append(f"0 observations stored; data requests made: {report.requests}")
         report.status = "succeeded"
     except Exception as exc:  # recorded, then re-raised for the CLI exit code
         store.db.rollback()
@@ -665,3 +701,25 @@ def update_window(store: Store, source: Source, today: date | None = None) -> tu
     # latest, so observed products of the same source never skip a day.
     newest = min(date.fromisoformat(latest[:10]), today)
     return newest - timedelta(days=source.update_overlap_days), today
+
+
+def reread_window(store: Store, source: Source, today: date | None = None) -> tuple[date, date] | None:
+    """The last ``reread_days`` days, if it is time to read them again; otherwise None.
+
+    ``update_window`` starts from the newest stored day of the whole source, so a station that was
+    silent for longer than the overlap and then delivers what it missed would keep its gap. A source
+    with ``reread_days`` therefore reads that many days again once a week. The run list decides when:
+    only a succeeded run that reached back that far counts, so the usual short run does not, and a
+    re-read that failed is due again the next day.
+
+    Run it after the usual window, as a run of its own. In place of the usual window, one old day that
+    fails every time would keep all new data out until that day is more than ``reread_days`` old.
+    """
+    days = getattr(source, "reread_days", 0)
+    if not days:
+        return None
+    today = today or utc_now().date()
+    last = store.last_reread(source.source_id, days)
+    if last is not None and today - last < timedelta(days=REREAD_EVERY_DAYS):
+        return None
+    return today - timedelta(days=days), today
