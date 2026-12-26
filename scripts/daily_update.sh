@@ -7,8 +7,11 @@ cd "$REPO" || exit 1
 mkdir -p outputs/logs
 LOG="outputs/logs/update_$(date -u +%Y%m%dT%H%M%SZ).log"
 PYTHONUNBUFFERED=1 PYTHONPATH=src .venv/bin/python -m estuary_intelligence.ingest update --source all >"$LOG" 2>&1
-status=$?
-echo "exit=$status" >>"$LOG"
+update_exit=$?   # not "status": zsh reserves that name and stops the script
+echo "exit=$update_exit" >>"$LOG"
 # Rebuild the dashboard from whatever is in the store, even if a source failed.
-PYTHONPATH=src .venv/bin/python -m estuary_intelligence.ingest dashboard >>"$LOG" 2>&1 || echo "dashboard build failed" >>"$LOG"
-exit $status
+if ! PYTHONPATH=src .venv/bin/python -m estuary_intelligence.ingest dashboard >>"$LOG" 2>&1; then
+  echo "dashboard build failed" >>"$LOG"
+  (( update_exit == 0 )) && update_exit=1
+fi
+exit $update_exit
