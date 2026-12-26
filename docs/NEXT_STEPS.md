@@ -66,8 +66,9 @@ ODFW files are refused there; capture them on your own machine.
    reading inside the study area within 30 minutes, and 6 of those are usable; the plan asks for 30.
    Those sensors stopped in November 2025, so the missing dates must be earlier ones.
 3. **Longer backfills into the store**, a year or so per run for the high-rate sources. Before
-   storing years before 2024, lower the 6 m salinity limit of migration 0007 in a new migration: it
-   would flag 43 real plume readings from 2017 to 2022.
+   storing years before 2024, lower the 6 m SATURN-02 salinity limit in both places that hold it,
+   `SITE_RANGES` in `ingest/units.py` and `dataset_range` (migration 0007, so a new migration): the
+   owner's audit found that it would flag 43 real plume readings from 2017 to 2022.
 4. **Planet first scene**: set `PLANET_API_KEY` locally, verify entitlements and quota, then run
    `first_scene --provider planet` for one of the 30 Sentinel-2 dates in `results/first_scenes/`.
    Planet's terms are noncommercial: keep its data out of the shared database.

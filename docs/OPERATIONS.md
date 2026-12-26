@@ -12,6 +12,22 @@ The GitHub Actions workflow `Columbia estuary public-data operations` runs daily
 
 The runner uses public metadata and observations. It does not use Planet credentials, download imagery, run optical feature extraction, write to Supabase, or forecast fish. A scene match is a time join, not evidence that a station measures the satellite pixel.
 
+## After a merge, update the Mac
+
+The daily job on the owner's Mac runs from the project folder there. A merge on GitHub changes nothing
+until that folder is updated:
+
+1. In the project folder: `git switch main && git pull --ff-only`. The scheduled job starts the script
+   in this folder, so it does not need to be installed again.
+2. Allow notifications for Script Editor (System Settings > Notifications), or a failure stays silent.
+3. When `results/first_scenes` or the plume code changed: `python -m estuary_intelligence.plume_view`.
+   The daily job rebuilds the dashboard but not this page.
+4. For a PostgreSQL database, in this order: `python -m estuary_intelligence.pg migrate`,
+   `load-scenes results/first_scenes`, `copy-sqlite --sqlite data/processed/cei.sqlite`.
+
+The newest `outputs/logs/update_*.log` shows that the new version ran: its last line speaks of the
+backup, which the old version did not have.
+
 ## Read a run
 
 Open the repository's **Actions** tab, choose **Columbia estuary public-data operations**, and open the latest run. Download its `cei-public-data-<run id>` artifact. The JSON includes:

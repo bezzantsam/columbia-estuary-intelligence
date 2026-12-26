@@ -18,7 +18,7 @@ from pathlib import Path
 import sqlite3
 from typing import Any
 
-from .core import KEY_COLUMNS
+from .core import KEY_COLUMNS, REREAD_DAYS
 
 TEMPLATE = Path(__file__).with_name("dashboard_template.html")
 DATA_MARKER = "/*__CEI_DATA__*/null"
@@ -446,7 +446,8 @@ def _last_runs(runs: list[Run]) -> tuple[Run | None, Run | None]:
 
     ``update`` reads the newest days first and, once a week, the last 60 days again as a second run. If
     only the second fails, the new data is in. The table does not name it, but its window does: the
-    same last day as the usual run that just succeeded, and an earlier first day. It stays open until
+    same last day as the usual run that just succeeded (or the next, if midnight UTC came in between),
+    and a first day that is earlier and ``REREAD_DAYS`` back. It stays open until
     a later run up to that run's own day, or the day before, has read at least as many days back.
     """
     last = reread = None
@@ -455,7 +456,8 @@ def _last_runs(runs: list[Run]) -> tuple[Run | None, Run | None]:
             # Still going, or killed half way: no result, so keep showing how the last one ended.
             last = last or run
         elif (run.status == "failed" and last and last.status == "succeeded" and run.mode == last.mode == "update"
-              and run.last_day == last.last_day and run.first_day < last.first_day):
+              and run.last_day in (last.last_day, _shift(last.last_day, 1))
+              and run.first_day < last.first_day and run.days_back() >= REREAD_DAYS):
             reread = run
         else:
             last = run

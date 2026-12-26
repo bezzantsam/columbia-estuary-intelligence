@@ -147,8 +147,8 @@ SQLite `Store`. The 16 parsers were not changed (FR-11).
 Two ways reach PostgreSQL: `python -m estuary_intelligence.pg ingest <source>` (live, contacts the
 provider) and `python -m estuary_intelligence.pg copy-sqlite` (offline, from an existing SQLite
 store). A copy can be repeated as a refresh: it keeps the ingest time of each row and never replaces a row
-that was ingested later (`DATA_MODEL.md` §5.10). **Live ingest into PostgreSQL has not been run**; it is tested offline with recorded
-provider responses only (`tests/pg/test_store.py`, fixtures in `tests/ingest/fixtures/`).
+that was ingested later (`DATA_MODEL.md` §5.10). Live ingest into PostgreSQL was run by hand once (section 10); the
+automated tests use recorded provider responses (`tests/pg/test_store.py`, fixtures in `tests/ingest/fixtures/`).
 
 `ingest <source> --mode update` without dates runs the usual short window first. For the five sources with
 `reread_days` it then reads the last 60 days again as a run of its own, if no successful fetch of those days

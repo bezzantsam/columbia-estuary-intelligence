@@ -468,7 +468,7 @@ Record paths use `r` for the parsed `first_scene_record.json`.
 | `usable_by_automated_criteria` | boolean | yes | | | all automated checks passed, as the record states | `r.usability.usable_by_automated_criteria` |
 | `manual_review_status` | text | no | | `pending` \| `accepted` \| `rejected`; default `pending` | human review state | text before the first `:` of `r.usability.manual_review`; the code only ever writes `pending: …` |
 | `manual_review_note` | text | yes | | | | `r.usability.manual_review` verbatim |
-| `record_schema_version` | text | no | | not empty | `1.0` (Planet) or `1.2` (Sentinel; `1.1` for records made before 2026-12-26). Stored as written; the loader does not compare it with a list | `r.schema_version` |
+| `record_schema_version` | text | no | | not empty | `1.0` (Planet) or `1.2` (Sentinel; `1.1` for records made before 2026-12-26). Stored as written; the loader rejects a record whose version is not in `RECORD_SCHEMA_VERSIONS` (`pg/scenes.py`) | `r.schema_version` |
 | `record_created_at_utc` | timestamptz | yes | | | | `r.created_at_utc` |
 | `record_path` | text | yes | | required for real scenes | path of the record file | loader |
 | `record_sha256` | text | yes | | 64 hex; required for real scenes | SHA-256 of the record file bytes | loader |

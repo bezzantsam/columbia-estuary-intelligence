@@ -22,15 +22,25 @@ echo "exit=$update_exit" >>"$LOG"
 said="All sources updated."
 if (( update_exit != 0 )); then
   # The log holds text from other computers, so only plain source names are taken from it.
+  day='[0-9]{4}-[0-9]{2}-[0-9]{2}'
   failed=(${(fu)"$(LC_ALL=C sed -nE \
-    -e 's/^\[fail\] ([a-z0-9_]{1,40}) [0-9]{4}-[0-9]{2}-[0-9]{2}\.\..*/\1/p' \
+    -e "s/^\[fail\] ([a-z0-9_]{1,40}) $day\.\.$day:.*/\1/p" \
     -e 's/^\[skip\] ([a-z0-9_]{1,40}) has no stored data.*/\1/p' "$LOG")"})
+  # A re-read only starts after the same source has stored its new days.
+  reread=(${(fu)"$(LC_ALL=C sed -nE "s/^\[fail\] ([a-z0-9_]{1,40}) $day\.\.$day \(weekly re-read\):.*/\1/p" "$LOG")"})
+  names() {   # the first three names, and how many more
+    print -rn -- "${(j:, :)@[1,3]}"
+    (( $# > 3 )) && print -rn -- " and $(( $# - 3 )) more"
+  }
   case $#failed in
     0) said="The update stopped with an error." ;;
     1) said="1 source failed: $failed." ;;
-    2|3) said="$#failed sources failed: ${(j:, :)failed}." ;;
-    *) said="$#failed sources failed: ${(j:, :)failed[1,3]} and $(( $#failed - 3 )) more." ;;
+    *) said="$#failed sources failed: $(names $failed)." ;;
   esac
+  if (( $#reread )); then
+    (( $#failed )) && said+=" The" || said="The new data is in, but the"
+    said+=" weekly re-read of older days failed for $(names $reread)."
+  fi
 fi
 # Rebuild the dashboard from whatever is in the store, even if a source failed.
 if PYTHONPATH=src .venv/bin/python -m estuary_intelligence.ingest dashboard >>"$LOG" 2>&1; then

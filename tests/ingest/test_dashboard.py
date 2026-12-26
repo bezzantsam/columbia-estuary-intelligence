@@ -352,6 +352,23 @@ def test_a_failed_weekly_reread_is_not_reported_as_missing_new_data(store):
                                "Clatsop Spit buoy stopped reporting Feb 1, 2026."]
 
 
+def test_a_reread_that_starts_after_midnight_utc_is_still_the_reread(store):
+    """Its window then ends one day after that of the usual run, as when the Mac slept in between."""
+    _reading(store, "ndbc", "46029", "2026-12-21T06:00:00Z")
+    _run(store, "ndbc", "2026-12-20T23:50:00Z", "succeeded", start="2026-12-17", end="2026-12-20")
+    _run(store, "ndbc", "2026-12-21T00:10:00Z", "failed", start="2026-10-22", end="2026-12-21")
+    health = _health(store, "ndbc")
+    assert (health["state"], health["notes"]) == ("reread", [REREAD_FAILED.format("Dec 21, 2026")])
+
+
+def test_the_next_days_usual_run_is_not_taken_for_a_reread(store):
+    """After a gap the usual run starts from the newest stored day, so it can reach further back."""
+    _reading(store, "ndbc", "46029", "2026-12-21T06:00:00Z")
+    _run(store, "ndbc", "2026-12-20T06:00:00Z", "succeeded", start="2026-12-17", end="2026-12-20")
+    _run(store, "ndbc", "2026-12-21T06:00:00Z", "failed", start="2026-12-16", end="2026-12-21")
+    assert _health(store, "ndbc")["state"] == "failed"
+
+
 def test_a_failed_reread_stays_visible_until_a_later_run_reads_as_far_back(store):
     _reading(store, "ndbc", "46029", "2026-12-21T06:00:00Z")
     _run(store, "ndbc", "2026-12-20T06:00:00Z", "succeeded", start="2026-12-17")

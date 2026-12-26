@@ -126,7 +126,8 @@ Stated plainly; none of these is hidden behind a "Covered".
    bodies again and added nothing else. If the owner reads NFR-01 as "the `raw_file` row count must
    not change", the design and this test would both need to change.
 9. **NFR-06 — small data.** The timing tests run on 4 synthetic scenes and on the 34-scene database
-   of the complete load (30 real, 4 synthetic). Nothing is measured at the size of the real SQLite store.
+   of the complete load (30 real, 4 synthetic). The full SQLite store was copied and queried once by
+   hand (`ARCHITECTURE.md` §10); no test covers that size, and load from many users is unmeasured.
 10. **FR-08 — rule is the data architect's.** The tests fix the documented rule (meteorological
     seasons by the America/Los_Angeles calendar month). Whether that is the rule the owner wants is
     open question 1 in `REQUIREMENTS.md`.

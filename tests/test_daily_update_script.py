@@ -32,6 +32,7 @@ exec sleep 60
 """
 NOT_DUE = "off-site backup not due: the newest is store-2026-12-25, the next is due on 2027-01-01\n"
 OISST = "[fail] erddap_oisst 2026-11-23..2026-12-25: SourceUnavailable: HTTP 404 from https://example.org\n"
+REREAD = "[fail] noaa_coops 2026-10-27..2026-12-26 (weekly re-read): SourceUnavailable: HTTP 503\n"
 
 pytestmark = pytest.mark.skipif(ZSH is None, reason="daily_update.sh needs zsh, which is not installed here")
 
@@ -126,9 +127,14 @@ DETAILS = " Details are in outputs/logs."
 
 @pytest.mark.parametrize("run, text", [
     ({"update": 1, "says": OISST}, "1 source failed: erddap_oisst. Dashboard rebuilt. Backup not due."),
-    ({"update": 1, "says": OISST + OISST.replace("2026-12-25:", "2026-12-25 (weekly re-read):")
-      + "[skip] ndbc has no stored data; run a backfill with --start first\n"},
+    ({"update": 1, "says": OISST + OISST + "[skip] ndbc has no stored data; run a backfill with --start first\n"},
      "2 sources failed: erddap_oisst, ndbc. Dashboard rebuilt. Backup not due."),
+    ({"update": 1, "says": REREAD},
+     "The new data is in, but the weekly re-read of older days failed for noaa_coops."
+     " Dashboard rebuilt. Backup not due."),
+    ({"update": 1, "says": OISST + REREAD + REREAD.replace("noaa_coops", "ndbc")},
+     "1 source failed: erddap_oisst. The weekly re-read of older days failed for noaa_coops, ndbc."
+     " Dashboard rebuilt. Backup not due."),
     ({"update": 1, "says": "".join(OISST.replace("erddap_oisst", f"source_{n}") for n in "abcde")},
      "5 sources failed: source_a, source_b, source_c and 2 more. Dashboard rebuilt. Backup not due."),
     ({"update": 1, "says": "Traceback (most recent call last):\n"},

@@ -99,7 +99,7 @@ re-verified**):
 - **The full SQLite store was copied once, on 2026-12-26**, into a throwaway local database (7,344,345
   rows, 10 minutes 20 seconds; `ARCHITECTURE.md` §10). No lasting PostgreSQL database holds it, and
   load from many users is unmeasured.
-- **Performance** was timed on 34 scenes only (30 real, 4 synthetic).
+- **Performance of the scene routes** was timed on 34 scenes only (30 real, 4 synthetic).
 - **The API is local**: single-threaded, unauthenticated, no rate limit.
 - **Provider statements** in `API_ACCESS.md` that could not be confirmed from official pages are
   marked "not verified" there; the verifier did not re-fetch the cited pages.
