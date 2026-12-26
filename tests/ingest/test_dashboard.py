@@ -3,9 +3,10 @@ from datetime import date, datetime, timezone
 import json
 import re
 
-from estuary_intelligence.ingest.core import Fetcher, Observation, ParseResult, Request, run_source
+from estuary_intelligence.ingest.core import Fetcher, Observation, ParseResult, Request, Station, run_source
 from estuary_intelligence.ingest.dashboard import (
-    DATA_MARKER, TEMPLATE, build_dashboard, build_payload, render)
+    DATA_MARKER, EXPECTED_LAG_DAYS, TEMPLATE, build_dashboard, build_payload, render)
+from estuary_intelligence.ingest.sources import REGISTRY
 
 from .conftest import FakeResponse, FakeSession
 
@@ -159,3 +160,117 @@ def test_one_blank_day_breaks_the_line():
     """The page must not draw a line across a day that was left out."""
     gap_days = float(re.search(r"gapMs: ([\d.]+) \* DAY", TEMPLATE.read_text(encoding="utf-8")).group(1))
     assert 1 < gap_days < 2
+
+
+def _reading(store, source, station, at, variable="salinity", value=1.0, dataset="d"):
+    store.upsert_observations([Observation(source, dataset, station, at, "instant_utc", variable, "instantaneous",
+                                           value, "PSU", str(value), "1")], "test-run")
+
+
+def _station(store, source, station, name):
+    store.upsert_stations([Station(source, station, name, None, None)])
+
+
+def _run(store, source, started, status, error=None):
+    store.db.execute("INSERT INTO ingest_runs (run_id, source_id, mode, window_start, window_end, started_at_utc,"
+                     " status, error, schema_version) VALUES (?,?,'update','2026-12-20','2026-12-21',?,?,?,'1.3')",
+                     (source + started, source, started, status, error))
+
+
+def _health(store, source, now=NOW):
+    return next(h for h in build_payload(store.db, now, titles={})["health"] if h["source_id"] == source)
+
+
+def test_a_source_with_stopped_stations_is_not_current(store):
+    _reading(store, "cmop_saturn", "saturn04", "2026-12-20T00:00:00Z")
+    _reading(store, "cmop_saturn", "saturn02", "2025-10-23T18:51:04Z")
+    _reading(store, "cmop_saturn", "saturn03", "2025-11-14T21:39:59Z")
+    _reading(store, "cmop_saturn", "saturn07", "2025-11-14T22:01:56Z")
+    _station(store, "cmop_saturn", "saturn07", "SATURN-07")
+    health = _health(store, "cmop_saturn")
+    assert health["state"] == "partial"
+    assert health["notes"] == ["1 of 4 stations up to date.",
+                               "SATURN-03 and SATURN-07 stopped reporting Nov 14, 2025.",
+                               "SATURN-02 (offshore buoy) stopped reporting Oct 23, 2025."]
+
+
+def test_a_station_a_few_days_late_is_told_apart_from_one_that_stopped(store):
+    _reading(store, "ndbc", "46029", "2026-12-12T06:00:00Z")
+    _reading(store, "ndbc", "46243", "2026-12-21T06:00:00Z")
+    health = _health(store, "ndbc")
+    assert health["state"] == "partial"
+    assert health["notes"] == ["1 of 2 stations up to date.", "Bar buoy: no data since Dec 12, 2026."]
+
+
+def test_a_source_with_no_live_station_is_behind_or_stopped(store):
+    _reading(store, "ndbc", "46029", "2026-12-12T06:00:00Z")
+    _reading(store, "ndbc", "46243", "2026-02-01T06:00:00Z")
+    assert _health(store, "ndbc")["state"] == "behind"          # one buoy is only days late
+    assert _health(store, "ndbc", datetime(2027, 6, 1, tzinfo=timezone.utc))["state"] == "stopped"
+
+
+def test_predictions_and_future_times_are_not_fresh_data(store):
+    _reading(store, "noaa_coops", "9439040", "2026-12-10T00:00:00Z", "water_level")
+    _reading(store, "noaa_coops", "9439040", "2026-12-24T00:00:00Z", "water_level_predicted")
+    _reading(store, "noaa_coops", "9439040", "2026-12-21T06:00:00Z", "water_level_predicted")
+    _reading(store, "noaa_coops", "9439040", "2030-01-01T00:00:00Z", "air_temperature")   # a bad clock
+    health = _health(store, "noaa_coops")
+    assert (health["state"], health["latest"], health["days_behind"]) == ("behind", "2026-12-10T00:00:00Z", 11)
+    assert health["notes"] == ["Astoria: no data since Dec 10, 2026."]
+
+
+def test_empty_rows_are_not_fresh_data(store):
+    """CO-OPS and NDBC send rows with no value while a sensor is down."""
+    _reading(store, "ndbc", "46029", "2026-12-10T00:00:00Z", "wind_speed")
+    _reading(store, "ndbc", "46029", "2026-12-21T00:00:00Z", "wind_speed", value=None)
+    _reading(store, "ndbc", "46029", "2026-12-20T00:00:00Z", "wave_height_significant", value=None)
+    assert _health(store, "ndbc")["latest"] == "2026-12-10T00:00:00Z"
+
+
+def test_a_prediction_only_source_says_so_and_still_goes_behind(store):
+    _reading(store, "noaa_currents", "PCT1106", "2026-12-21T22:00:00Z", "current_velocity_major_predicted")
+    health = _health(store, "noaa_currents")
+    assert (health["state"], health["notes"]) == ("predictions", ["Predictions, not measurements."])
+    late = _health(store, "noaa_currents", datetime(2027, 1, 10, tzinfo=timezone.utc))
+    assert (late["state"], late["notes"]) == ("behind", ["Predictions, not measurements.",
+                                                         "They end Dec 21, 2026."])
+
+
+def test_every_source_has_a_deliberate_schedule_and_an_unknown_one_is_called_out(store):
+    assert set(EXPECTED_LAG_DAYS) == set(REGISTRY)
+    _reading(store, "brand_new_source", "x", "2026-12-21T00:00:00Z")
+    health = _health(store, "brand_new_source")
+    assert health["state"] == "unknown"
+    assert health["notes"] == ["No reporting schedule is set for this source, so its age is not judged."]
+
+
+def test_seasonal_sources_and_past_reports_are_not_judged_by_age(store):
+    _reading(store, "wdfw_creel", "b10", "2026-09-30T00:00:00Z")
+    _reading(store, "wdfw_crc", "area1", "2022-03-01T00:00:00Z")
+    assert _health(store, "wdfw_creel")["state"] == "seasonal"
+    assert _health(store, "wdfw_crc")["state"] == "reports"
+
+
+def test_a_failed_run_stays_visible_beside_the_quiet_stations(store):
+    _reading(store, "cmop_saturn", "saturn04", "2026-12-20T00:00:00Z")
+    _reading(store, "cmop_saturn", "saturn07", "2025-11-14T22:01:56Z")
+    _station(store, "cmop_saturn", "saturn07", "SATURN-07")
+    _run(store, "cmop_saturn", "2026-12-20T14:00:00Z", "succeeded")
+    _run(store, "cmop_saturn", "2026-12-21T06:00:00Z", "failed", "SourceUnavailable: HTTP 503")
+    expected = ["The last update failed on Dec 21, 2026, so newer data may be missing.",
+                "1 of 2 stations up to date.", "SATURN-07 stopped reporting Nov 14, 2025."]
+    health = _health(store, "cmop_saturn")
+    assert (health["state"], health["notes"]) == ("failed", expected)
+    # A run that is still going, or was killed half way, has not repaired anything yet.
+    _run(store, "cmop_saturn", "2026-12-21T11:00:00Z", "running")
+    health = _health(store, "cmop_saturn")
+    assert (health["state"], health["notes"]) == ("failed", expected)
+
+
+def test_every_health_state_has_a_label_and_a_style_on_the_page():
+    page = TEMPLATE.read_text(encoding="utf-8")
+    labels = re.search(r"const LABEL = \{(.*?)\};", page, re.S).group(1)
+    for state in ("current", "partial", "behind", "stopped", "failed", "empty", "seasonal", "reports",
+                  "predictions", "unknown"):
+        assert re.search(rf"\b{state}: \[", labels), state
+        assert f".st-{state} .ic" in page, state

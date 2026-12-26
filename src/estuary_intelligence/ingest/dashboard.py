@@ -117,12 +117,38 @@ TILES: list[tuple[str, str, int, Series]] = [
      ("", "ndbc", "46029", "wave_height_significant", "instantaneous", "stdmet")),
 ]
 
-# How many days behind "today" a source may be before it is called behind.
-# None = seasonal or survey data with no fixed cadence; shown as such, not judged.
-EXPECTED_LAG_DAYS: dict[str, "int | None"] = {
+# How many days behind "today" each station of a source may be before it is called late.
+# A word instead of a number means the source is not judged by age, and is shown as that word:
+#   seasonal  counts made only while a fishery is open, or a yearly survey
+#   reports   agency reports that come out long after the season they cover
+# Every registered source needs an entry (a test checks); one without is shown as "unknown".
+EXPECTED_LAG_DAYS: dict[str, "int | str"] = {
     "cmop_saturn": 3, "ndbc": 3, "noaa_coops": 3, "noaa_currents": 3, "usgs_waterdata": 3,
     "ncei_ghcnd": 21, "erddap_oisst": 35,
-    "nwfsc_trawl": None, "odfw_buoy10": None, "wdfw_creel": None, "wdfw_ocean_creel": None,
+    "nwfsc_trawl": "seasonal", "odfw_buoy10": "seasonal", "odfw_halibut": "seasonal",
+    "odfw_ocean_salmon": "seasonal", "odfw_ocean_sport": "seasonal",
+    "wdfw_creel": "seasonal", "wdfw_ocean_creel": "seasonal",
+    "odfw_lcr_summary": "reports",   # one PDF a year, 2008-2022; odfw_buoy10 covers later years
+    "wdfw_crc": "reports",           # yearly report, published about two years later
+}
+
+# Past its allowed lag by up to this many days a station is "late"; beyond that it has stopped.
+STOPPED_AFTER_DAYS = 30
+
+# Our own variable names for forecasts end like this (docs/DATA_DICTIONARY.md 3).
+PREDICTED = "_predicted"
+
+# Names used in the charts, for stations whose stored name is missing or hard to read.
+STATION_NAMES: dict[tuple[str, str], str] = {
+    ("cmop_saturn", "saturn02"): "SATURN-02 (offshore buoy)",
+    ("cmop_saturn", "saturn03"): "SATURN-03",
+    ("ndbc", "46029"): "Bar buoy",
+    ("ndbc", "46243"): "Clatsop Spit buoy",
+    ("noaa_coops", "9439040"): "Astoria",
+    ("noaa_coops", "9440422"): "Longview",
+    ("usgs_waterdata", "USGS-14105700"): "The Dalles",
+    ("usgs_waterdata", "USGS-14144700"): "Vancouver",
+    ("usgs_waterdata", "USGS-14246900"): "Port Westward",
 }
 
 FISHERY_CHARTS: list[dict[str, Any]] = [
@@ -231,36 +257,128 @@ def _latest(db: sqlite3.Connection, s: Series) -> "tuple[str, float] | None":
         before = day
 
 
+@dataclass
+class Stored:
+    """What the store holds for one series (one dataset, station, variable and aggregation)."""
+    dataset: str
+    station: str
+    variable: str
+    aggregation: str
+    rows: int
+    first: str
+    last: str
+
+
+def _age_days(at: str, now: datetime) -> int:
+    return max(0, (now - datetime.fromisoformat(at.replace("Z", "+00:00"))).days)
+
+
+def _plain_date(at: str) -> str:
+    d = date.fromisoformat(at[:10])
+    return f"{d:%b} {d.day}, {d.year}"
+
+
+def _newest(db: sqlite3.Connection, source: str, series: list[Stored], now: datetime) -> str | None:
+    """Newest time any of these series has a value, ignoring empty rows and times later than now."""
+    newest = None
+    for s in sorted(series, key=lambda s: s.last, reverse=True):
+        if newest is not None and s.last <= newest:
+            break   # nothing after this one can be newer
+        row = db.execute(
+            "SELECT timestamp_utc FROM observations WHERE source_id = ? AND dataset = ? AND station_id = ? "
+            "AND variable = ? AND aggregation = ? AND value IS NOT NULL AND timestamp_utc <= ? "
+            "ORDER BY timestamp_utc DESC LIMIT 1",
+            (source, s.dataset, s.station, s.variable, s.aggregation,
+             now.strftime("%Y-%m-%dT%H:%M:%SZ"))).fetchone()
+        if row and (newest is None or row[0] > newest):
+            newest = row[0]
+    return newest
+
+
+def _judge_stations(seen: dict[str, str | None], lag: int, now: datetime) -> tuple[str, list[str]]:
+    """State and plain notes for a source from the newest reading of each station (by name).
+
+    "current" needs every station to be current, so a dead station cannot hide behind a live one.
+    """
+    quiet: dict[tuple[bool, str], list[str]] = {}
+    for name, at in sorted(seen.items()):
+        age = _age_days(at, now) if at else None
+        if age is None or age > lag:
+            stopped = age is None or age > lag + STOPPED_AFTER_DAYS
+            quiet.setdefault((stopped, at[:10] if at else ""), []).append(name)
+    if not quiet:
+        return "current", []
+    working = len(seen) - sum(len(names) for names in quiet.values())
+    if working:
+        state = "partial"
+    else:
+        state = "stopped" if all(stopped for stopped, _ in quiet) else "behind"
+    notes = [f"{working} of {len(seen)} stations up to date."] if len(seen) > 1 else []
+    for (stopped, day), names in sorted(quiet.items(), key=lambda item: item[0][1], reverse=True):
+        who = (f"All {len(names)} stations" if len(names) == len(seen) > 1
+               else " and ".join(filter(None, [", ".join(names[:-1]), names[-1]])))
+        if not day:
+            notes.append(f"{who}: no readings stored.")
+        elif stopped:
+            notes.append(f"{who} stopped reporting {_plain_date(day)}.")
+        else:
+            notes.append(f"{who}: no data since {_plain_date(day)}.")
+    return state, notes
+
+
+def _freshness(db: sqlite3.Connection, source: str, stored: list[Stored], names: dict[tuple[str, str], str],
+               now: datetime) -> tuple[str, str | None, list[str]]:
+    """(state, newest data time, plain notes) for one source, judged by what was observed."""
+    if not stored:
+        return "empty", None, []
+    observed = [s for s in stored if not s.variable.endswith(PREDICTED)]
+    # A source that only publishes predictions is judged by how far ahead they reach.
+    newest = _newest(db, source, observed, now) if observed else max(s.last for s in stored)
+    lag = EXPECTED_LAG_DAYS.get(source)
+    if lag is None:
+        return "unknown", newest, ["No reporting schedule is set for this source, so its age is not judged."]
+    if isinstance(lag, str):
+        return lag, newest, []
+    if not observed:
+        note = "Predictions, not measurements."
+        if _age_days(newest, now) <= lag:
+            return "predictions", newest, [note]
+        return "behind", newest, [note, f"They end {_plain_date(newest)}."]
+    by_station: dict[str, list[Stored]] = {}
+    for s in observed:
+        by_station.setdefault(names.get((source, s.station)) or s.station, []).append(s)
+    state, notes = _judge_stations({name: _newest(db, source, group, now) for name, group in by_station.items()},
+                                   lag, now)
+    return state, newest, notes
+
+
 def _health(db: sqlite3.Connection, now: datetime, titles: dict[str, str]) -> list[dict[str, Any]]:
-    stats = {r[0]: r[1:] for r in db.execute(
-        "SELECT source_id, COUNT(*), MIN(timestamp_utc), MAX(timestamp_utc) "
-        "FROM observations GROUP BY source_id")}
+    stored: dict[str, list[Stored]] = {}
+    for source, *rest in db.execute(
+            "SELECT source_id, dataset, station_id, variable, aggregation, COUNT(*), MIN(timestamp_utc), "
+            "MAX(timestamp_utc) FROM observations GROUP BY source_id, dataset, station_id, variable, aggregation"):
+        stored.setdefault(source, []).append(Stored(*rest))
+    names = {(source, station): name for source, station, name in db.execute(
+        "SELECT source_id, station_id, name FROM stations")} | STATION_NAMES
     runs: dict[str, tuple[str, str, str | None]] = {}
     for source, started, status, error in db.execute(
             "SELECT source_id, started_at_utc, status, error FROM ingest_runs ORDER BY started_at_utc"):
-        runs[source] = (started, status, error)
+        # A run still going, or killed half way, has no result: keep showing how the last one ended.
+        if status != "running" or source not in runs:
+            runs[source] = (started, status, error)
     out = []
-    for source in sorted(set(stats) | (set(runs) & set(titles))):
-        rows, first, latest = stats.get(source, (0, None, None))
+    for source in sorted(set(stored) | (set(runs) & set(titles))):
+        series = stored.get(source, [])
         started, status, error = runs.get(source, (None, None, None))
-        lag = EXPECTED_LAG_DAYS.get(source)
-        # Predictions run into the future; lag is only meaningful for the past.
-        behind = None
-        if latest:
-            latest_dt = datetime.fromisoformat(latest.replace("Z", "+00:00"))
-            behind = max(0, (now - latest_dt).days)
+        state, latest, notes = _freshness(db, source, series, names, now)
         if status == "failed":
             state = "failed"
-        elif not rows:
-            state = "empty"
-        elif lag is None:
-            state = "seasonal"
-        else:
-            state = "current" if behind is not None and behind <= lag else "behind"
-        out.append({"source_id": source, "title": titles.get(source, source), "rows": rows,
-                    "first": first, "latest": latest, "days_behind": behind,
+            notes = [f"The last update failed on {_plain_date(started)}, so newer data may be missing.", *notes]
+        out.append({"source_id": source, "title": titles.get(source, source), "rows": sum(s.rows for s in series),
+                    "first": min((s.first for s in series), default=None), "latest": latest,
+                    "days_behind": _age_days(latest, now) if latest else None,
                     "last_run": started, "last_run_status": status,
-                    "last_error": (error or "")[:200] or None, "state": state})
+                    "last_error": (error or "")[:200] or None, "state": state, "notes": notes})
     return out
 
 
