@@ -328,6 +328,9 @@ MALFORMED = {
     "cloud_out_of_range": (_set("selection.scene.cloud_cover_percent", 250.0), None, "cloud cover"),
     "unknown_provider": (_set("provider", "landsat-9"), None, "unknown provider"),
     "unknown_mode": (_set("mode", "simulated"), None, "record.mode"),
+    # A new layout may have renamed an optional field, which would load as NULL without a word.
+    "unknown_schema_version": (_set("schema_version", "9.9"), None, "schema_version is '9.9'"),
+    "schema_version_of_the_other_provider": (_set("schema_version", "1.0"), None, "schema_version is '1.0'"),
     "real_scene_with_synthetic_id": (_set("selection.scene.id", "SYNTHETIC_S2"), None, "SYNTHETIC_"),
     "check_not_boolean": (_set("usability.checks.wind_matched", "no"), None, "true or false"),
     # These pass the explicit validation; the database constraints are the backstop.

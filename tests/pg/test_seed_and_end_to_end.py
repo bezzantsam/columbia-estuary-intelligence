@@ -551,7 +551,7 @@ def test_loaded_database_holds_no_signed_url_planet_link_or_raster_reference(loa
 
 
 def test_filtered_scene_list_on_the_loaded_database_completes_within_one_second(loaded):
-    """AC-26 on the 29-scene database of the complete load. A regression guard, not a capacity claim."""
+    """AC-26 on the 34-scene database of the complete load. A regression guard, not a capacity claim."""
     import time
 
     from estuary_intelligence.pg.query import connect_readonly, list_scenes
