@@ -123,6 +123,28 @@ def test_synthetic_catches_never_turn_a_real_unknown_tow_into_a_zero(both, surve
     assert {(t["data_origin"], t["catch_status"]) for t in everything} == {("real", "unknown"), ("synthetic", "caught")}
 
 
+@pytest.mark.parametrize("select", ["*", "catch_status, count(*)"])
+def test_the_view_reads_the_observations_three_times_not_once_per_tow(both, select):
+    """After a small copy into a large table the planner expects one tow and picks nested loops.
+
+    On the real table that recomputed every catch for each of 972 tows, 2 seconds a page.
+    """
+    _, url = both
+    group = " GROUP BY catch_status" if "count" in select else ""
+    with PgStore(url) as store:
+        store.db.execute("SET enable_hashjoin = off")            # what the planner chooses when it expects one row
+        store.db.execute("SET enable_mergejoin = off")
+        plan = store.db.execute(f"EXPLAIN (ANALYZE, FORMAT JSON) SELECT {select} FROM cei.{VIEW}{group}").fetchone()[0]
+
+    def scans(node):
+        if node.get("Relation Name") == "observation":
+            yield node["Actual Loops"]
+        for child in node.get("Plans", ()):
+            yield from scans(child)
+
+    assert list(scans(plan[0]["Plan"])) == [1, 1, 1]
+
+
 # ----------------------------------------------------------------- the route
 
 def test_unknown_is_null_never_zero_and_the_response_says_so(both):

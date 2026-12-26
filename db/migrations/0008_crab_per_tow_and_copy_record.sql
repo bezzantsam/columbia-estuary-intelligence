@@ -19,20 +19,22 @@
 -- Same columns as in SQLite, plus data_origin: synthetic catches must not make a real year look
 -- fetched. tow_date is a local date label at 00:00:00Z (time_basis local_day), not an instant.
 -- MIN of text is taken in byte order, as SQLite does, whatever the collation of the database.
+-- MATERIALIZED: each part is computed once. The trawl rows are few among millions, so the planner
+-- often expects a single tow and would otherwise recompute all catches for every one.
 -- ---------------------------------------------------------------------------
 CREATE VIEW cei.nwfsc_dungeness_per_tow
 WITH (security_invoker = true) AS
-WITH tows AS (
+WITH tows AS MATERIALIZED (
     SELECT station_id AS trawl_id, data_origin, min(timestamp_utc) AS tow_date, min(latitude) AS latitude,
            min(longitude) AS longitude, min(depth_m) AS depth_m, min(quality_flag COLLATE "C") AS performance
     FROM cei.observation WHERE source_id = 'nwfsc_trawl' AND dataset = 'haul' GROUP BY station_id, data_origin),
-catches AS (
+catches AS MATERIALIZED (
     SELECT station_id AS trawl_id, data_origin,
            max(value) FILTER (WHERE variable = 'dungeness_crab_count') AS crab_count,
            max(value) FILTER (WHERE variable = 'dungeness_crab_weight') AS crab_weight_kg,
            max(value) FILTER (WHERE variable = 'dungeness_crab_cpue') AS crab_cpue_kg_per_ha
     FROM cei.observation WHERE source_id = 'nwfsc_trawl' AND dataset = 'catch' GROUP BY station_id, data_origin),
-catch_years AS (
+catch_years AS MATERIALIZED (
     SELECT DISTINCT extract(year FROM timestamp_utc AT TIME ZONE 'UTC') AS yr, data_origin
     FROM cei.observation WHERE source_id = 'nwfsc_trawl' AND dataset = 'catch')
 SELECT t.trawl_id, t.tow_date, t.latitude, t.longitude, t.depth_m, t.performance,
