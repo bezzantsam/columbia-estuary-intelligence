@@ -637,7 +637,11 @@ def run_source(source: Source, start: date, end: date, store: Store, fetcher: Fe
     report = RunReport(source.source_id, mode, start.isoformat(), end.isoformat(), "running")
     try:
         for w_start, w_end in chunk_windows(start, end, source.max_chunk_days):
-            for request in source.plan(w_start, w_end, fetcher):
+            planned = source.plan(w_start, w_end, fetcher)
+            if not planned:
+                report.notes.append(f"{w_start}..{w_end}: nothing to request, none of the files or datasets "
+                                    "this source knows falls in this window")
+            for request in planned:
                 pages = 0
                 current: Request | None = request
                 while current is not None:
@@ -656,6 +660,8 @@ def run_source(source: Source, start: date, end: date, store: Store, fetcher: Fe
                                             f"{w_start}..{w_end}: {result.note}".strip())
                     current = result.next_request
             store.commit()
+        if not report.observations:      # off season, or a source that stopped delivering: say it either way
+            report.notes.append(f"0 observations stored; data requests made: {report.requests}")
         report.status = "succeeded"
     except Exception as exc:  # recorded, then re-raised for the CLI exit code
         store.db.rollback()

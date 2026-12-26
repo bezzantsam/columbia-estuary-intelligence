@@ -116,7 +116,10 @@ class _Links(HTMLParser):
 
 
 def discover_pdfs(html: str, base_url: str = PAGE_URL) -> dict[int, str]:
-    """{season year: absolute PDF URL} for every B10_YYYY.pdf link on the index page."""
+    """{season year: absolute PDF URL} for every B10_YYYY.pdf link on the index page.
+
+    Past seasons stay linked all year, so a page with none has changed and raises.
+    """
     parser = _Links()
     parser.feed(html)
     found: dict[int, str] = {}
@@ -128,6 +131,8 @@ def discover_pdfs(html: str, base_url: str = PAGE_URL) -> dict[int, str]:
             if found.get(year, url) != url:
                 raise ValueError(f"two different Buoy 10 PDF links for {year}: {found[year]}, {url}")
             found[year] = url
+    if not found:
+        raise ValueError(f"{SOURCE_ID}: index page {base_url} has no B10_YYYY.pdf link; the page changed")
     return found
 
 

@@ -112,6 +112,8 @@ def main(argv: list[str] | None = None) -> int:
                 failures += 1
                 continue
             print(json.dumps(asdict(report)))
+            if not report.observations:
+                print(f"[note] {sid} {start}..{end}: {report.notes[-1]}", file=sys.stderr)
         return 1 if failures else 0
     finally:
         store.close()
@@ -125,7 +127,7 @@ def _check(source_ids: list[str]) -> int:
         fetcher = Fetcher(None, retries=0, timeout=30,
                           min_interval=getattr(source, "min_request_interval", 0.0))
         result = check_source(source, fetcher)
-        bad += result.status == "unreachable"
+        bad += result.status in ("unreachable", "format_changed")
         print(json.dumps(result.as_dict()))
     return 1 if bad else 0
 

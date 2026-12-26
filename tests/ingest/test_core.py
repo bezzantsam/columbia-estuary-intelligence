@@ -236,3 +236,35 @@ def test_upsert_stores_every_field_and_reads_each_one_once(store):
     stored = store.db.execute(f"SELECT {', '.join(OBSERVATION_COLUMNS)}, run_id FROM observations").fetchall()
     assert stored == [(*fields, "run-1")]
     assert CountingObservation.reads == 1
+
+
+class SilentSource(TinySource):
+    """Answers every request, with no rows in it."""
+
+    def parse(self, payload):
+        return ParseResult()
+
+
+def test_run_that_stores_nothing_says_so_and_still_succeeds(store):
+    report = run_source(SilentSource({}), date(2026, 1, 1), date(2026, 1, 4), store,
+                        Fetcher(None, session=_tiny_session(["2026-01-01", "2026-01-03"])))
+    assert report.status == "succeeded"
+    assert report.notes == ["0 observations stored; data requests made: 2"]
+    src = TinySource({"2026-01-01": 1.0})
+    report = run_source(src, date(2026, 1, 1), date(2026, 1, 1), store,
+                        Fetcher(None, session=_tiny_session(["2026-01-01"])))
+    assert report.observations == 1 and report.notes == []
+
+
+def test_cli_prints_a_line_for_a_run_that_stored_nothing(tmp_path, monkeypatch, capsys):
+    from estuary_intelligence.ingest import cli
+    window = ["backfill", "--source", "ndbc", "--start", "2026-01-01", "--end", "2026-01-02"]
+    for source, stored in ((SilentSource({}), 0), (TinySource({"2026-01-01": 1.0}), 1)):
+        monkeypatch.setattr(cli, "get_source", lambda sid, source=source: source)
+        monkeypatch.setattr(cli, "Fetcher", lambda archive, min_interval: Fetcher(
+            None, session=_tiny_session(["2026-01-01"])))
+        assert cli.main(["--data-dir", str(tmp_path), *window]) == 0        # not a failure by itself
+        out, err = capsys.readouterr()
+        assert json.loads(out)["observations"] == stored
+        assert err == ("" if stored else "[note] ndbc 2026-01-01..2026-01-02: 0 observations stored; "
+                                         "data requests made: 1\n")

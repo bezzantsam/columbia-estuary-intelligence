@@ -120,6 +120,8 @@ def discover_weeks(html: str, base_url: str = INDEX_URL) -> dict[tuple[int, int]
     """{(year, week): absolute PDF URL} for every weekly sport-estimates link on the index page.
 
     The newest week is linked twice (headline and list); two different URLs for one week raise.
+    Last season's weeks stay linked until the first report of the new one (every winter and spring
+    capture in the Internet Archive from 2013 to 2025), so a page with none has changed and raises.
     """
     parser = _Links()
     parser.feed(html)
@@ -133,6 +135,9 @@ def discover_weeks(html: str, base_url: str = INDEX_URL) -> dict[tuple[int, int]
         if found.get(key, url) != url:
             raise ValueError(f"two different ODFW ocean salmon PDF links for {key}: {found[key]}, {url}")
         found[key] = url
+    if not found:
+        raise ValueError(f"{SOURCE_ID}: index page {base_url} has no Wk_NN_YYYY_Sport_Salmon_Estimates.pdf "
+                         "link; the page changed")
     return found
 
 
