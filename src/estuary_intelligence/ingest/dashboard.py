@@ -136,13 +136,30 @@ FISHERY_CHARTS: list[dict[str, Any]] = [
 ]
 
 
+# Quality flags by which a provider itself calls a reading bad (docs/DATA_DICTIONARY.md 2.5).
+# CMOP: 4 = "bad_data_that_are_potentially_useful", 5 = "bad_data". Only flags whose documented
+# meaning is "bad" belong here. These say something else, so their readings stay in:
+#   USGS Provisional / Approved and the ESTIMATED qualifier: how the value was reviewed or made.
+#   NDBC realtime_unqc / ndbc_archive_qc: whether NDBC has checked the file yet.
+#   CO-OPS p / v (preliminary, verified), and its 0/1 data flags, which mark a tolerance test
+#   that tripped or an inferred value, not a reading NOAA rejected.
+BAD_FLAGS: dict[str, tuple[str, ...]] = {"cmop_saturn": ("4", "5")}
+
+
+def _usable(source: str) -> tuple[str, tuple[str, ...]]:
+    """SQL test (and its arguments) for a reading fit to show: passes our screen, not marked bad."""
+    bad = BAD_FLAGS.get(source, ())
+    return (f"(screen_flag = 'pass' AND COALESCE(quality_flag, '') NOT IN ({', '.join('?' * len(bad))}))", bad)
+
+
 def _daily(db: sqlite3.Connection, s: Series) -> list[list[Any]]:
-    """Daily mean by UTC day of screened-pass values: [[YYYY-MM-DD, value], ...]."""
+    """Daily mean by UTC day of usable readings: [[YYYY-MM-DD, value], ...]."""
     _, source, station, variable, aggregation, dataset = s
+    usable, bad = _usable(source)
     sql = ("SELECT substr(timestamp_utc, 1, 10) AS d, AVG(value) FROM observations_screened "
            "WHERE source_id = ? AND station_id = ? AND variable = ? AND aggregation = ? "
-           "AND screen_flag = 'pass'")
-    args: list[Any] = [source, station, variable, aggregation]
+           f"AND {usable}")
+    args: list[Any] = [source, station, variable, aggregation, *bad]
     if dataset is not None:
         sql += " AND dataset = ?"
         args.append(dataset)
@@ -152,9 +169,10 @@ def _daily(db: sqlite3.Connection, s: Series) -> list[list[Any]]:
 
 def _latest(db: sqlite3.Connection, s: Series) -> "tuple[str, float] | None":
     _, source, station, variable, aggregation, dataset = s
+    usable, bad = _usable(source)
     sql = ("SELECT timestamp_utc, value FROM observations_screened WHERE source_id = ? "
-           "AND station_id = ? AND variable = ? AND aggregation = ? AND screen_flag = 'pass'")
-    args: list[Any] = [source, station, variable, aggregation]
+           f"AND station_id = ? AND variable = ? AND aggregation = ? AND {usable}")
+    args: list[Any] = [source, station, variable, aggregation, *bad]
     if dataset is not None:
         sql += " AND dataset = ?"
         args.append(dataset)

@@ -68,3 +68,48 @@ def test_render_embeds_data_and_writes_one_file(store, tmp_path):
     assert "http://" not in html.replace("http://www.w3.org/2000/svg", "") and "https://" not in html
     assert json.loads(json.dumps(payload))["total_rows"] == 4
     assert "<\\/script>" in render({"x": "</script>"})
+
+
+def _oxygen(store, readings, dataset="saturn04_30_F_Oxygen", station="saturn04"):
+    """Store made-up oxygen readings: (timestamp, mg/L, provider flag)."""
+    store.upsert_observations([
+        Observation("cmop_saturn", dataset, station, at, "instant_utc", "dissolved_oxygen", "instantaneous",
+                    value, "mg/L", str(value), "ml/l", quality_flag=flag)
+        for at, value, flag in readings], "test-run")
+
+
+def _points(payload, chart_id, series):
+    chart = next(c for c in payload["charts"] if c["id"] == chart_id)
+    return next(s for s in chart["series"] if s["name"] == series)["points"]
+
+
+def _tile(payload, label):
+    return next(t for t in payload["tiles"] if t["label"] == label)
+
+
+def test_readings_the_provider_marked_bad_are_not_plotted(store):
+    # CMOP flags: 2 probably good, 0 not checked, 4 bad but maybe useful, 5 bad.
+    _oxygen(store, [("2026-12-18T01:00:00Z", 8.0, "2"), ("2026-12-18T02:00:00Z", 9.0, "0"),
+                    ("2026-12-18T03:00:00Z", 21.0, "5"), ("2026-12-18T04:00:00Z", 20.0, "4")])
+    payload = build_payload(store.db, NOW, titles={})
+    assert _points(payload, "oxygen", "Mott Basin, 0.3 m") == [["2026-12-18", 8.5]]
+
+
+def test_latest_tile_skips_readings_the_provider_marked_bad(store):
+    _oxygen(store, [("2026-12-20T01:00:00Z", 8.0, "2"), ("2026-12-20T02:00:00Z", 8.2, "2"),
+                    ("2026-12-20T03:00:00Z", 21.0, "5")])
+    tile = _tile(build_payload(store.db, NOW, titles={}), "Dissolved oxygen, Mott Basin")
+    assert (tile["at"], tile["value"]) == ("2026-12-20T02:00:00Z", 8.2)
+
+
+def test_flags_that_do_not_mean_bad_leave_the_reading_in(store):
+    """Provisional or estimated flow, and unchecked buoy data, are still the provider's readings."""
+    store.upsert_observations([
+        Observation("usgs_waterdata", "daily", "USGS-14144700", "2026-12-18T00:00:00Z", "local_standard_day",
+                    "discharge", "daily_mean", 4000.0, "m3/s", "4000", "m3/s",
+                    quality_flag="Provisional", qualifier='["ESTIMATED"]'),
+        Observation("ndbc", "stdmet", "46029", "2026-12-18T00:00:00Z", "instant_utc", "wave_height_significant",
+                    "instantaneous", 2.5, "m", "2.5", "m", quality_flag="realtime_unqc")], "test-run")
+    payload = build_payload(store.db, NOW, titles={})
+    assert _points(payload, "flow", "Vancouver") == [["2026-12-18", 4000.0]]
+    assert _points(payload, "waves", "Bar buoy, 20 nm out") == [["2026-12-18", 2.5]]
