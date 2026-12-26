@@ -218,7 +218,7 @@ both. Manual review is pending on all 30.
   run on synthetic data only.
 - **No reviewed scenes.** Manual review is pending on all 30 records.
 - **Live ingest into PostgreSQL ran once, by hand.** On 2026-12-26 all 16 sources were fetched into a
-  throwaway local database (58,013 rows, each equal to the SQLite store's value). The automated tests
+  throwaway local database (58,733 rows, each equal to the SQLite store's value). The automated tests
   use recorded responses, and nothing runs this on a schedule: the daily job writes to SQLite.
 - **No hosted deployment.** No Supabase project is connected; portability was checked on local
   PostgreSQL 17.12 only. Docker is not installed and was not tested.

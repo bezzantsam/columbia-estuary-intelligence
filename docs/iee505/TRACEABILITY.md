@@ -89,7 +89,7 @@ Stated plainly; none of these is hidden behind a "Covered".
 1. **FR-11 — automated for two sources, by hand for all (Partial).** The tests run the parsers of two of
    the 16 registered sources (NOAA CO-OPS, USGS Water Data) through `PgStore`, with recorded responses.
    On 2026-12-26 every source was fetched live into a throwaway local PostgreSQL database for a short
-   window (3 days to 12 months): 16 runs succeeded and 58,013 rows were stored. Each of them was also in
+   window (3 days to 12 months): 16 runs succeeded and 58,733 rows were stored. Each of them was also in
    the SQLite store with the same value. One row was only in the SQLite store: NOAA leaves out a
    predicted current event in the last minute of the days asked for, and the daily update reads that day
    again. The parsers themselves are covered by the suite under `tests/ingest/` against the SQLite store.

@@ -12,8 +12,8 @@ observed-current station in the estuary. The default response gives one row per 
 positive on flood and negative on ebb; it is stored in m/s with its sign. The provider limits
 one request to 31 days. Predictions exist for past and future dates (e.g. 2000 verified).
 The answer leaves out an event in the last minute (23:59) of the last day asked for (seen on
-2026-12-26). The daily update reads that day again, so only a long backfill can miss one, where
-two of its chunks meet.
+2026-12-26). The daily update reads that day again; a backfill can miss one on the last day of
+each of its chunks.
 """
 from __future__ import annotations
 

@@ -25,6 +25,6 @@ Branch: `feature/iee505-information-system` (worktree `Developer/workspaces/cei-
 
 ## Not done (see HANDOFF.md when written)
 - No real PlanetScope scene processed; the Planet path has only run on synthetic data.
-- Live provider ingest has not been run into PostgreSQL (offline fixtures only).
+- Live provider ingest had not been run into PostgreSQL (offline fixtures only). Done once by hand on 2026-12-26: `TRACEABILITY.md`, note 1.
 - No Supabase project connected.
 - Scene features are unvalidated reflectance proxies; no finding is claimed.
