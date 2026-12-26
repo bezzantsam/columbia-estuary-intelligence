@@ -79,7 +79,12 @@
   .health td { vertical-align: top; }
   .health td:first-child { white-space: normal; min-width: 240px; }
   .health td:nth-child(2) { white-space: normal; min-width: 270px; }
-  .health small { color: var(--ink-2); display: block; }
+  .health small { color: var(--ink-2); display: block; font-size: 12px; }
+  /* On a phone the status must be readable without scrolling the table sideways. */
+  @media (max-width: 520px) {
+    .health td:first-child { min-width: 130px; }
+    .health td:nth-child(2) { min-width: 210px; }
+  }
   .status { display: inline-flex; align-items: center; gap: 6px; }
   .status .ic { width: 16px; height: 16px; border-radius: 50%; display: inline-grid; place-items: center;
                 font-size: 10px; font-weight: 700; color: #fff; }
