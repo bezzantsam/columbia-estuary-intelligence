@@ -172,7 +172,7 @@ def test_dark_water_with_slightly_negative_near_infrared_is_kept(tmp_path, monke
     # leaves only the bright block and moves the median red from 0.0060 to 0.0200.
     dark = _block(green=1210, red=1060, nir=988)
     item, aoi = _synthetic_scene(tmp_path, monkeypatch, [dark, dark, _block(green=1400, red=1200, nir=1050)])
-    row, ndwi, water, masks = sentinel.process_item_with_masks(item, aoi)
+    row, _ndwi, _water, masks = sentinel.process_item_with_masks(item, aoi)
     assert masks["valid"].sum() == masks["inside"].sum() == 3 * PER_BLOCK
     assert row["ndwi_water_pixel_count"] == 3 * PER_BLOCK
     assert row["median_red_reflectance_ndwi_water"] == pytest.approx(0.0060, abs=1e-6)
