@@ -15,10 +15,11 @@ null. Nothing here deploys anything or needs credentials.
 """
 from __future__ import annotations
 
-from dataclasses import asdict, dataclass, field
+from dataclasses import dataclass, field
 from datetime import date, datetime, timedelta, timezone
 import hashlib
 import json
+from operator import attrgetter
 from pathlib import Path
 import sqlite3
 import time
@@ -338,6 +339,7 @@ def _extension(payload: RawPayload) -> str:
 
 
 OBSERVATION_COLUMNS = [f for f in Observation.__dataclass_fields__]
+_observation_values = attrgetter(*OBSERVATION_COLUMNS)   # one row's values, in column order
 KEY_COLUMNS = ("source_id", "dataset", "station_id", "variable", "aggregation", "timestamp_utc")
 
 _DDL = f"""
@@ -577,8 +579,7 @@ LEFT JOIN catch_years y ON y.yr = substr(t.tow_date, 1, 4);
         cols = OBSERVATION_COLUMNS + ["ingested_at_utc", "run_id"]
         sql = (f"INSERT OR REPLACE INTO observations ({', '.join(cols)}) "
                f"VALUES ({', '.join('?' * len(cols))})")
-        self.db.executemany(sql, [tuple(asdict(r)[c] for c in OBSERVATION_COLUMNS) + (now, run_id)
-                                  for r in rows])
+        self.db.executemany(sql, [_observation_values(r) + (now, run_id) for r in rows])
         return len(rows)
 
     def upsert_stations(self, stations: list[Station]) -> None:

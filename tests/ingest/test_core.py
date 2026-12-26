@@ -4,8 +4,8 @@ import json
 import pytest
 
 from estuary_intelligence.ingest.core import (
-    Fetcher, Observation, ParseResult, RawArchive, Request, SourceUnavailable, chunk_windows,
-    iso_utc, parse_number, run_source, update_window)
+    OBSERVATION_COLUMNS, Fetcher, Observation, ParseResult, RawArchive, Request, SourceUnavailable,
+    chunk_windows, iso_utc, parse_number, run_source, update_window)
 from estuary_intelligence.ingest.units import to_canonical
 
 from .conftest import FakeResponse, FakeSession
@@ -218,3 +218,21 @@ def test_every_canonical_variable_has_a_plausible_range_or_is_a_count():
     from estuary_intelligence.ingest.units import CANONICAL_UNITS, PLAUSIBLE_RANGES
     missing = [v for v, u in CANONICAL_UNITS.items() if v not in PLAUSIBLE_RANGES and u != "count"]
     assert missing == []
+
+
+def test_upsert_stores_every_field_and_reads_each_one_once(store):
+    """Each row used to be turned into a whole dict once per column: 18 times per row."""
+    class CountingObservation(Observation):
+        reads = 0
+
+        def __getattribute__(self, name):
+            if name == "value":
+                type(self).reads += 1
+            return super().__getattribute__(name)
+
+    fields = ("tiny", "ds", "S1", "2026-01-01T00:00:00Z", "instant_utc", "water_level", "instantaneous",
+              1.5, "m", "4.9", "ft", 46.2, -123.8, "MLLW", 0.3, "p", "0,0,0,0", "abc123")
+    assert store.upsert_observations([CountingObservation(*fields)], "run-1") == 1
+    stored = store.db.execute(f"SELECT {', '.join(OBSERVATION_COLUMNS)}, run_id FROM observations").fetchall()
+    assert stored == [(*fields, "run-1")]
+    assert CountingObservation.reads == 1
