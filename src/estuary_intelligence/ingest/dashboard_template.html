@@ -38,6 +38,7 @@
   .tile .value { font-size: 28px; font-weight: 650; margin-top: 2px; letter-spacing: -0.01em; }
   .tile .unit { font-size: 13px; font-weight: 400; color: var(--ink-2); margin-left: 4px; }
   .tile .at { color: var(--ink-2); font-size: 12px; margin-top: 2px; }
+  .tile .late { font-size: 12px; font-weight: 600; margin-top: 2px; }
   .bar-row { display: flex; align-items: center; justify-content: space-between; gap: 12px; flex-wrap: wrap; }
   .bar-row h2 { margin-bottom: 12px; }
   .seg { display: inline-flex; border: 1px solid var(--border); border-radius: 8px; overflow: hidden; background: var(--surface); }
@@ -432,7 +433,8 @@ for (const t of DATA.tiles) {
   el.append(v);
   if (t.at) el.append($('div', { class: 'at' }, t.daily
     ? 'Daily mean, ' + fmtDay(Date.parse(t.at), true)
-    : fmtPT(Date.parse(t.at), { month: 'short', day: 'numeric', hour: 'numeric', minute: '2-digit', timeZoneName: 'short' })));
+    : fmtPT(Date.parse(t.at), { month: 'short', day: 'numeric', year: 'numeric', hour: 'numeric', minute: '2-digit', timeZoneName: 'short' })));
+  if (t.late_days) el.append($('div', { class: 'late' }, `${t.late_days} days old: no newer usable reading`));
   tilesEl.append(el);
 }
 
@@ -493,8 +495,10 @@ ht.append(hh, hb);
 document.getElementById('health').append(ht);
 document.getElementById('foot').textContent =
   `Charts show daily means by UTC day and leave gaps where there are no readings. ` +
-  `${fmtNum(DATA.flagged_rows, 0)} readings failed the plausibility screen and are not plotted; they stay in the database unchanged. ` +
-  `"Seasonal" sources report only during a fishing season or survey.`;
+  `A day is also left blank when more than half of its readings, or of the readings from the day before to the day after, are bad. ` +
+  `${fmtNum(DATA.flagged_rows, 0)} readings in the whole database failed the plausibility screen; they stay there unchanged. ` +
+  `A source is "Current" only if every one of its stations has sent a real reading lately; predictions do not count. ` +
+  `"Seasonal" sources report only during a fishing season or survey. "Past reports" come out long after the season they cover.`;
 
 let rz;
 window.addEventListener('resize', () => { clearTimeout(rz); rz = setTimeout(drawAll, 150); });

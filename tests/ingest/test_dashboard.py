@@ -274,3 +274,32 @@ def test_every_health_state_has_a_label_and_a_style_on_the_page():
                   "predictions", "unknown"):
         assert re.search(rf"\b{state}: \[", labels), state
         assert f".st-{state} .ic" in page, state
+
+
+def _note(payload, chart_id):
+    return next(c for c in payload["charts"] if c["id"] == chart_id)["note"]
+
+
+def test_each_chart_note_says_what_was_left_out(store):
+    _oxygen(store, _day("2026-12-10", [8.0] * 6 + [-1.5]) + [("2026-12-10T09:00:00Z", 21.0, "5")]
+            + _day("2026-12-13", [-1.5, -1.5, 0.7]))
+    store.upsert_observations([
+        Observation("ndbc", "stdmet", "46029", f"2026-12-18T0{hour}:00:00Z", "instant_utc",
+                    "wave_height_significant", "instantaneous", value, "m", str(value), "m")
+        for hour, value in enumerate([2.5, None])], "test-run")
+    payload = build_payload(store.db, NOW, titles={})
+    assert _note(payload, "oxygen").endswith(
+        " Left out: 4 bad readings (outside the plausible range, or marked bad by the provider) and "
+        "1 whole day with mostly bad readings on or around it.")
+    assert _note(payload, "waves").endswith(" No readings were left out.")   # a row with no value is not a reading
+    assert "outside the plausible range are left out" in payload["tide"]["note"]
+    assert all("left blank" in chart["note"] for chart in payload["fishery"])
+
+
+def test_a_tile_says_how_old_a_late_reading_is(store):
+    _oxygen(store, _day("2026-12-12", [8.0, 8.1]))
+    _reading(store, "ndbc", "46029", "2026-12-21T06:00:00Z", "wave_height_significant", 2.0, dataset="stdmet")
+    payload = build_payload(store.db, NOW, titles={})
+    assert _tile(payload, "Dissolved oxygen, Mott Basin")["late_days"] == 9
+    assert _tile(payload, "Wave height, bar buoy")["late_days"] is None      # within the source's normal lag
+    assert _tile(payload, "Salinity, Mott Basin")["late_days"] is None       # nothing stored, nothing to age

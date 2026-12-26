@@ -3,10 +3,11 @@
     python -m estuary_intelligence.ingest dashboard            # outputs/dashboard/index.html
 
 The page embeds its data (no server, no network requests) so it can be opened
-straight from disk. Everything shown is read from ``observations_screened``:
-only rows whose plausibility screen passes are plotted, values are daily means
-by UTC day unless the chart says otherwise, and gaps are left as gaps — a day
-with no observations is never filled in.
+straight from disk. Sensor values are read from ``observations_screened`` and
+shown only if they pass the plausibility screen and the provider did not mark
+them bad (``BAD_FLAGS``). They are daily means by UTC day unless the chart says
+otherwise. Gaps are left as gaps: a day with no observations, or with mostly bad
+ones (``_fit_to_show``), is never filled in.
 """
 from __future__ import annotations
 
@@ -48,7 +49,7 @@ DAILY_CHARTS: list[dict[str, Any]] = [
          ("SATURN-07, 1 m", "cmop_saturn", "saturn07", "salinity", "instantaneous", "saturn07_100_F_CT"),
      ]},
     {"id": "oxygen", "title": "Dissolved oxygen", "unit": "mg/L",
-     "note": "CMOP SATURN sensors. Readings that fail the plausibility screen are left out.",
+     "note": "CMOP SATURN sensors.",
      "series": [
          ("Mott Basin, 0.3 m", "cmop_saturn", "saturn04", "dissolved_oxygen", "instantaneous", "saturn04_30_F_Oxygen"),
          ("SATURN-03, 2.4 m", "cmop_saturn", "saturn03", "dissolved_oxygen", "instantaneous", "saturn03_240_A_Oxygen"),
@@ -153,11 +154,13 @@ STATION_NAMES: dict[tuple[str, str], str] = {
 
 FISHERY_CHARTS: list[dict[str, Any]] = [
     {"id": "buoy10", "title": "Buoy 10 salmon kept per day", "unit": "fish",
-     "note": "ODFW fishery estimates for the Oregon side, most recent season with estimates.",
+     "note": "ODFW fishery estimates for the Oregon side, most recent season with estimates. "
+             "Days without a count are left blank, not shown as zero.",
      "source_id": "odfw_buoy10", "station_id": "buoy10_odfw",
      "series": [("Chinook kept", "est_chinook_retained"), ("Coho kept", "est_coho_retained")]},
     {"id": "ocean", "title": "Ocean salmon landed per week, Columbia River area", "unit": "fish",
-     "note": "WDFW weekly quota reports, Leadbetter Point to Cape Falcon, most recent season.",
+     "note": "WDFW weekly quota reports, Leadbetter Point to Cape Falcon, most recent season. "
+             "Weeks without a count are left blank, not shown as zero.",
      "source_id": "wdfw_ocean_creel", "station_id": "ocean_ma1_columbia",
      "series": [("Chinook landed", "chinook_landed"), ("Coho landed", "coho_landed")]},
 ]
@@ -238,6 +241,20 @@ def _daily(days: dict[str, Day]) -> list[list[Any]]:
     """Daily means of usable readings for the days fit to show: [[YYYY-MM-DD, value], ...]."""
     return [[day, round(days[day].mean, 3)] for day in sorted(days)
             if days[day].usable and _fit_to_show(days, day)]
+
+
+def _left_out(days_by_series: list[dict[str, Day]]) -> str:
+    """One plain sentence on what a daily chart does not show."""
+    bad = sum(d.readings - d.usable for days in days_by_series for d in days.values())
+    blank = sum(len(days) - len(_daily(days)) for days in days_by_series)
+    if not bad:
+        return "No readings were left out."
+    text = (f"Left out: {bad:,} bad reading{'' if bad == 1 else 's'} (outside the plausible range, "
+            "or marked bad by the provider)")
+    if blank:
+        text += (f" and {blank:,} whole day{'' if blank == 1 else 's'} with mostly bad readings on or around "
+                 f"{'it' if blank == 1 else 'them'}")
+    return text + "."
 
 
 def _latest(db: sqlite3.Connection, s: Series) -> "tuple[str, float] | None":
@@ -395,7 +412,8 @@ def _tide(db: sqlite3.Connection, now: datetime) -> dict[str, Any]:
             "AND timestamp_utc BETWEEN ? AND ? ORDER BY timestamp_utc", (dataset, variable, start, end)).fetchall()
         series.append({"name": label, "points": [[t, round(v, 3)] for t, v in rows]})
     return {"id": "tide", "title": "Water level at Astoria", "unit": "m above MLLW",
-            "note": "Six-minute readings against NOAA's prediction. Times are Pacific.",
+            "note": "Six-minute readings against NOAA's prediction. Times are Pacific. "
+                    "Readings outside the plausible range are left out.",
             "now": now.strftime("%Y-%m-%dT%H:%M:%SZ"), "series": series}
 
 
@@ -426,15 +444,18 @@ def build_payload(db: sqlite3.Connection, now: "datetime | None" = None,
         titles = {sid: cls.title for sid, cls in REGISTRY.items()}
     charts = []
     for spec in DAILY_CHARTS:
-        series = [{"name": s[0], "points": _daily(_days(db, s))} for s in spec["series"]]
+        days = [_days(db, s) for s in spec["series"]]
+        series = [{"name": s[0], "points": _daily(d)} for s, d in zip(spec["series"], days)]
         charts.append({"id": spec["id"], "title": spec["title"], "unit": spec["unit"],
-                       "note": spec["note"], "series": series})
+                       "note": f"{spec['note']} {_left_out(days)}", "series": series})
     tiles = []
     for label, unit, decimals, s in TILES:
         latest = _latest(db, s)
+        age = _age_days(latest[0], now) if latest else 0
         tiles.append({"label": label, "unit": unit, "decimals": decimals,
                       "daily": s[4] == "daily_mean",
-                      "at": latest[0] if latest else None, "value": latest[1] if latest else None})
+                      "at": latest[0] if latest else None, "value": latest[1] if latest else None,
+                      "late_days": age if age > EXPECTED_LAG_DAYS[s[1]] else None})
     health = _health(db, now, titles)
     flagged = db.execute(
         "SELECT COUNT(*) FROM observations_screened WHERE screen_flag = 'out_of_plausible_range'").fetchone()[0]
