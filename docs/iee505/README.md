@@ -183,7 +183,10 @@ Run here with `--sqlite` pointing at the store in the owner's main checkout (ope
 
 11,760 + 9,100 = 20,860 observations. Each copy is recorded as one `cei.ingest_run` row per source
 with `mode = 'sqlite_copy'` (migration 0006), so it is told apart from a provider backfill. The full
-store (about 7.3 million observations) has **not** been copied. The independent verifier got the same
+store was copied into another local database on 2026-12-26: 7,344,345 observations from 16 sources in
+10 minutes 20 seconds, and 0.7 seconds to repeat it with nothing new. Every one of the 5,348 series
+(source, dataset, station, variable) then had the same row count, minimum, maximum, sum and first and
+last time in both stores. The independent verifier got the same
 row numbers at commit `c80ee9f` (`VERIFICATION.md` §3.2).
 
 **Run it again to refresh.** The same command took 0.3 seconds the second time and reported, for each

@@ -1062,5 +1062,5 @@ On a cluster created from empty (`scripts/pg_local.sh reset`), PostgreSQL 17.12,
 | Real record shapes | all 25 Sentinel-2 records in `results/first_scenes/` and one PlanetScope dry-run record inserted with a throwaway mapping in one transaction without a constraint violation, then **rolled back** |
 
 Not verified: anything on Supabase; performance at the size of the real store (7.3 million
-observations); PostgreSQL 15 and 16 (only 17.12 was available). The checks above were run by hand
+observations; measured later, on 2026-12-26, see `ARCHITECTURE.md` §10); PostgreSQL 15 and 16 (only 17.12 was available). The checks above were run by hand
 with `psql`; turning them into automated tests is the test deliverable.

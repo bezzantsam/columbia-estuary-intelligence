@@ -222,8 +222,9 @@ both. Manual review is pending on all 30.
   existing SQLite store.
 - **No hosted deployment.** No Supabase project is connected; portability was checked on local
   PostgreSQL 17.12 only. Docker is not installed and was not tested.
-- **No capacity claim.** The full SQLite store (about 7.3 million observations) has not been
-  copied; performance was checked on fixtures only.
+- **No capacity claim.** The full SQLite store (7,344,345 observations) was copied once into a local
+  database, in 10 minutes 20 seconds, and single API requests on it took 0.2 seconds or less. Load
+  from many users has not been measured.
 - **No result from the earlier forecast project** is evidence for this system.
 
 ## 8. Limitations
@@ -269,7 +270,7 @@ both. Manual review is pending on all 30.
    the database (`REQUIREMENTS.md` §9, question 4).
 2. With the owner's approval: verify the Planet account's entitlements and process one real
    PlanetScope scene through the existing bounded command, then load its record.
-3. Run live provider ingest into PostgreSQL, and copy the full SQLite store with batch commits.
+3. Run live provider ingest into PostgreSQL.
 4. If a hosted instance is wanted: a Supabase project, the migrations applied there, and
    authentication in front of the API (`ARCHITECTURE.md` §8).
 5. A decision on the season rule (`REQUIREMENTS.md` §9, question 1).

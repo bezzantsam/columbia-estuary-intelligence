@@ -354,7 +354,7 @@ A summary only; the full matrix is `TRACEABILITY.md`.
 | Real PlanetScope scene | **None processed.** The Planet path has run on the synthetic session only. No Planet key is on the development machine. Any download needs the owner's approval. |
 | Live provider ingest into PostgreSQL | **Not run.** Tested offline with recorded provider responses. |
 | Real data in PostgreSQL | Loaded on a fresh local database on 2026-12-26: the 30 Sentinel-2 record files (0 rejected) and one week (2026-10-18 to 2026-10-24) of NOAA CO-OPS and USGS observations copied from the SQLite store, 20,860 rows (`README.md` section 5). |
-| Full SQLite store (about 7.3 million rows) | **Not copied.** Performance at that size is unmeasured. The largest copy measured is 596,400 rows of one source, on 2026-12-26: 46 to 69 seconds in two runs, and 0.3 to 0.5 seconds to repeat it with nothing new. |
+| Full SQLite store (7,344,345 rows, 16 sources) | Copied once into a local database on 2026-12-26: 10 minutes 20 seconds, 3.9 GB, and 0.7 seconds to repeat it with nothing new. All 5,348 series agree with the SQLite store in count, minimum, maximum, sum and first and last time. `validate` took 8 seconds: 12 checks passed, and one warning lists 3,825 readings outside the plausible range, which are flagged, not removed. Single API requests on it took 0.2 seconds or less, one user at a time. Load from many users is unmeasured. |
 | Supabase | **No project connected.** Portability checked on local PostgreSQL 17.12 only. |
 | Docker | **Not installed, not tested, no container file.** |
 | Scene features | **Unvalidated reflectance proxies.** Manual review is `pending` on all 30 records. No analysis result, pattern or finding is claimed. |

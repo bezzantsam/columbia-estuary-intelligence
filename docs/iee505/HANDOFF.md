@@ -96,9 +96,9 @@ re-verified**):
   PostgreSQL 17.12 only; PostgreSQL 15 and 16 were not tried; the guarded grants for the `anon` and
   `authenticated` roles have run only in a local test that creates those roles.
 - **Docker is not installed**, so there is no container path.
-- **The full SQLite store has not been copied** (about 7.3 million rows by the discovery count); only
-  one week of two sources. The largest copy measured is 596,400 rows, on 2026-12-26: 46 to 69 seconds
-  in two runs.
+- **The full SQLite store was copied once, on 2026-12-26**, into a throwaway local database (7,344,345
+  rows, 10 minutes 20 seconds; `ARCHITECTURE.md` §10). No lasting PostgreSQL database holds it, and
+  load from many users is unmeasured.
 - **Performance** was timed on 34 scenes only (30 real, 4 synthetic).
 - **The API is local**: single-threaded, unauthenticated, no rate limit.
 - **Provider statements** in `API_ACCESS.md` that could not be confirmed from official pages are
