@@ -6,10 +6,12 @@ nothing here reaches GitHub. The store holds a few made-up rows.
 from __future__ import annotations
 
 from datetime import datetime, timedelta, timezone
+import gzip
 import hashlib
 import json
 import os
 from pathlib import Path
+import shutil
 import signal
 import subprocess
 import sys
@@ -62,13 +64,15 @@ p.add_argument("--title")
 p.add_argument("--notes")
 p.add_argument("--tag")
 p.add_argument("-D")
-p.add_argument("-p")
+p.add_argument("-p", action="append")
 p.add_argument("args", nargs="+")
 a = p.parse_intermixed_args(sys.argv[1:])
 command, args = " ".join(a.args[:2]), a.args[2:]
 if command in fault.get("offline", []):
     fail("error connecting to api.github.com")
-if command == "repo view":
+if command in fault.get("cut_off", []):
+    print('{{"assets": [{{"na')
+elif command == "repo view":
     pick({{"visibility": fault.get("visibility", "PRIVATE")}}, a.json)
 elif a.R != "{repo}":
     fail("wrong repository")
@@ -96,7 +100,8 @@ elif command == "release create":
             digest = "0" * 64
         if fault.get("size") and copy.name.startswith(fault["size"]):
             size -= 1
-        release["assets"].append({{"name": copy.name, "size": size, "digest": "sha256:" + digest}})
+        release["assets"].append({{"name": copy.name, "size": size,
+                                  "digest": None if fault.get("no_digest") else "sha256:" + digest}})
         save()
 elif command == "release edit":
     release = find(args[0])
@@ -107,7 +112,7 @@ elif command == "release edit":
 elif command == "release download":
     Path(a.D).mkdir(parents=True, exist_ok=True)
     for path in (home / "files" / find(args[0])["id"]).iterdir():
-        if a.p is None or fnmatch.fnmatch(path.name, a.p):
+        if a.p is None or any(fnmatch.fnmatch(path.name, p) for p in a.p):
             shutil.copy(path, a.D)
 else:
     fail("the stand-in does not know: " + command)
@@ -248,6 +253,8 @@ def test_a_tag_dated_in_the_future_does_not_put_backups_off(s):
     ({"digest": "cei-store"}, "cei-store.sqlite.gz"),
     ({"size": "raw-info"}, "raw-info.json"),
     ({"upload": "fail"}, "502"),
+    ({"no_digest": True}, "GitHub gave no checksum for cei-store.sqlite.gz"),
+    ({"cut_off": ["release view"]}, "could not read GitHub's list of files"),
     ({"offline": ["release view"]}, "release view"),
     ({"offline": ["release edit"]}, "release edit"),
 ])
@@ -276,6 +283,54 @@ def test_an_unreadable_release_list_is_a_failure_not_a_first_backup(s):
     s.fault(offline=["release list"])
     assert "release list" in s.fails()
     assert "release create" not in s.calls()
+
+
+@pytest.mark.parametrize("command, says", [
+    ("repo view", "could not read GitHub's answer about the repository"),
+    ("release list", "could not read GitHub's list of releases"),
+])
+def test_an_answer_that_was_cut_off_is_one_clear_line(s, command, says):
+    s.fault(cut_off=[command])
+    assert says in s.fails()
+    assert "release create" not in s.calls()
+
+
+def test_raw_files_are_packed_after_the_store_so_every_row_has_its_file(s, monkeypatch):
+    pack = sr.pack
+
+    def pack_while_an_ingest_finishes(*args, **kwargs):
+        manifest = pack(*args, **kwargs)
+        (s.root / "data" / "raw" / "noaa_coops" / "dataset" / "2026-12-21" / "late.json").write_text("{}")
+        return manifest
+
+    monkeypatch.setattr(sr, "pack", pack_while_an_ingest_finishes)
+    assert "3 raw files" in s.run()
+    with tarfile.open(next((s.github / "files" / "1").glob("raw-*.tar.gz"))) as tar:
+        assert "raw/noaa_coops/dataset/2026-12-21/late.json" in tar.getnames()
+
+
+def test_lost_and_skipped_raw_folders_are_named_but_do_not_stop_the_backup(s):
+    s.earlier_backup(8)
+    shutil.rmtree(s.root / "data" / "raw" / "wdfw_crc")
+    (s.root / "data" / "raw" / "retired_source").mkdir()
+    out = s.run()
+    assert f"fewer raw files than in {day(8)}: wdfw_crc (0 now)" in out
+    assert "not packed from data/raw: retired_source" in out
+    assert s.published() == [day(0), day(8)]
+
+
+def test_nothing_is_said_about_raw_folders_when_none_is_lost(s):
+    s.earlier_backup(8)
+    out = s.run()
+    assert "fewer raw files" not in out and "not packed" not in out
+
+
+def test_lost_raw_folders_are_named_against_the_first_backup_which_listed_none(s):
+    s.earlier_backup(8)
+    info = s.github / "files" / "1" / "raw-info.json"
+    info.write_text(json.dumps({k: v for k, v in json.loads(info.read_text()).items() if k != "sources"}))
+    shutil.rmtree(s.root / "data" / "raw" / "noaa_coops")          # the source that has rows in the store
+    assert f"fewer raw files than in {day(8)}: noaa_coops (0 now)" in s.run()
 
 
 def test_a_store_that_lost_rows_is_not_backed_up(s):
@@ -349,7 +404,7 @@ def test_check_fails_on_a_damaged_download_store_or_raw_archive(s):
     good_store, good_raw = (files / "cei-store.sqlite.gz").read_bytes(), raw.read_bytes()
     _replace_asset(s, "cei-store.sqlite.gz", good_store[:-9], honest=False)
     line = s.fails("--check")
-    assert "differs from what GitHub reports" in line and "cei-store.sqlite.gz" in line
+    assert "differs between here and GitHub" in line and "cei-store.sqlite.gz" in line
     _replace_asset(s, "cei-store.sqlite.gz", good_store[:-9], honest=True)
     assert "checksum mismatch" in s.fails("--check")
     _replace_asset(s, "cei-store.sqlite.gz", good_store, honest=True)
@@ -357,5 +412,7 @@ def test_check_fails_on_a_damaged_download_store_or_raw_archive(s):
         tar.add(s.root / "data" / "raw" / "noaa_coops" / "dataset" / "2026-12-21" / "abc.json", arcname="raw/abc.json")
     _replace_asset(s, raw.name, (s.root / "short.tar.gz").read_bytes(), honest=True)
     assert "raw files" in s.fails("--check")
+    _replace_asset(s, raw.name, gzip.compress(b"not a tar file" * 100), honest=True)
+    assert f"could not read {raw.name}" in s.fails("--check")
     _replace_asset(s, raw.name, good_raw, honest=True)
     s.run("--check")

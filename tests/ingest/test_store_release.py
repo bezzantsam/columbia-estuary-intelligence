@@ -13,6 +13,7 @@ import shutil
 import sqlite3
 import sys
 import tarfile
+import time
 
 import pytest
 
@@ -241,6 +242,34 @@ def test_pack_raw_size_bound_and_empty(tmp_path):
     assert info["status"] == "skipped_too_large"
     assert not list((tmp_path / "dist").glob("raw-*.tar*"))
     assert sr.pack_raw(tmp_path / "nothing", tmp_path / "dist", "t3")["status"] == "empty"
+
+
+def test_a_locked_store_is_called_locked_not_unreadable(packed, monkeypatch):
+    store, _, _ = packed
+    monkeypatch.setattr(sr, "LOCK_WAIT", 0.2)
+    writer = sqlite3.connect(store, isolation_level=None)
+    writer.execute("BEGIN EXCLUSIVE")
+    started = time.monotonic()
+    with pytest.raises(sr.StoreReleaseError, match="locked by another program") as caught:
+        sr.integrity_check(store)
+    writer.close()
+    assert "not a readable" not in str(caught.value)
+    assert time.monotonic() - started < 3               # it is LOCK_WAIT that is waited for, not SQLite's 5 s
+
+
+def test_pack_raw_counts_what_it_packed_not_what_it_saw_first(tmp_path, monkeypatch):
+    _raw_file(tmp_path / "raw", "noaa_coops")
+    add = tarfile.TarFile.add
+
+    def add_after_a_late_write(tar, name, *args, **kwargs):
+        Path(name).write_text("longer than it was when the files were listed, and still a made-up page")
+        add(tar, name, *args, **kwargs)
+
+    monkeypatch.setattr(tarfile.TarFile, "add", add_after_a_late_write)
+    info = sr.pack_raw(tmp_path / "raw", tmp_path / "dist", "t", compression="gzip")
+    with tarfile.open(tmp_path / "dist" / "raw-t.tar.gz") as tar:
+        assert info["uncompressed_bytes"] == sum(m.size for m in tar.getmembers())
+    assert info["sources"] == {"noaa_coops": 1}
 
 
 def _raw_file(raw: Path, source: str) -> None:

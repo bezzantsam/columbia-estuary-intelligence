@@ -61,6 +61,7 @@ TIME_COLUMNS = {
     "bathymetry_assets": "retrieved_at_utc",
 }
 CHUNK = 1024 * 1024
+LOCK_WAIT = 300                               # seconds to wait for an ingest that is writing to the store
 
 
 class StoreReleaseError(RuntimeError):
@@ -138,12 +139,15 @@ def decompress(src: Path, dst: Path, method: str) -> None:
 def integrity_check(path: Path) -> None:
     """Raise unless SQLite reports the file as a sound database."""
     try:
-        db = sqlite3.connect(f"file:{path}?mode=ro", uri=True)
+        db = sqlite3.connect(f"file:{path}?mode=ro", uri=True, timeout=LOCK_WAIT)
         try:
             rows = [r[0] for r in db.execute("PRAGMA integrity_check")]
         finally:
             db.close()
     except sqlite3.Error as exc:
+        if "locked" in str(exc):
+            raise StoreReleaseError(f"{path} was locked by another program for {LOCK_WAIT} seconds, probably "
+                                    "an ingest that is still writing; try again when it is done") from exc
         raise StoreReleaseError(f"{path} is not a readable SQLite database: {exc}") from exc
     if rows != ["ok"]:
         raise StoreReleaseError(f"integrity check failed for {path}: {'; '.join(rows[:5])}")
@@ -182,7 +186,7 @@ def store_counts(path: Path) -> dict:
 
 def backup_copy(src: Path, dst: Path) -> None:
     """Consistent snapshot of ``src`` at ``dst`` through the SQLite backup API."""
-    source = sqlite3.connect(f"file:{src}?mode=ro", uri=True)
+    source = sqlite3.connect(f"file:{src}?mode=ro", uri=True, timeout=LOCK_WAIT)
     try:
         target = sqlite3.connect(dst)
         try:
@@ -376,7 +380,7 @@ def pack_raw(raw_dir: Path, out_dir: Path, label: str, compression: str = "auto"
     raw_dir, out_dir = Path(raw_dir), Path(out_dir)
     sources = raw_sources()
     out_dir.mkdir(parents=True, exist_ok=True)
-    files, skipped, withheld = [], [], []
+    files, skipped, withheld, packed = [], [], [], {}
     if raw_dir.is_dir():
         for top in sorted(p for p in raw_dir.iterdir() if p.is_dir()):
             if top.name not in sources:
@@ -387,13 +391,12 @@ def pack_raw(raw_dir: Path, out_dir: Path, label: str, compression: str = "auto"
             if reason and not include_restricted:
                 withheld.append({"source": top.name, "files": len(found), "reason": reason})
                 continue
-            for path in found:
-                if path.name.lower().endswith(BLOCKED_SUFFIXES):
-                    skipped.append(str(path.relative_to(raw_dir)))
-                    continue
-                files.append(path)
+            blocked = [p for p in found if p.name.lower().endswith(BLOCKED_SUFFIXES)]
+            skipped += [str(p.relative_to(raw_dir)) for p in blocked]
+            files += [p for p in found if p not in blocked]
+            packed[top.name] = len(found) - len(blocked)
     total = sum(p.stat().st_size for p in files)
-    info: dict = {"label": label, "files": len(files), "uncompressed_bytes": total,
+    info: dict = {"label": label, "files": len(files), "uncompressed_bytes": total, "sources": packed,
                   "skipped": skipped[:50], "withheld": withheld, "max_bytes": max_bytes}
     if not files:
         info["status"] = "empty"
@@ -407,6 +410,8 @@ def pack_raw(raw_dir: Path, out_dir: Path, label: str, compression: str = "auto"
             with tarfile.open(tar_path, "w") as tar:
                 for path in files:
                     tar.add(path, arcname=str(Path("raw") / path.relative_to(raw_dir)), recursive=False)
+                # A file may have changed since it was listed; what counts is what went in.
+                info["uncompressed_bytes"] = sum(member.size for member in tar.getmembers())
             compress(tar_path, archive, method)
         finally:
             tar_path.unlink(missing_ok=True)

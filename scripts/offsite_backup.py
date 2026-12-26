@@ -18,6 +18,7 @@ the functions of store_release.py. See docs/DATA_STORE.md.
 from __future__ import annotations
 
 import argparse
+from contextlib import contextmanager
 from datetime import date, datetime, timedelta, timezone
 import json
 from pathlib import Path
@@ -43,6 +44,15 @@ class BackupError(RuntimeError):
     """The backup or the check failed; the message is one clear line."""
 
 
+@contextmanager
+def reading(what: str):
+    """Turn cut-off or damaged data into one clear line."""
+    try:
+        yield
+    except (ValueError, KeyError, tarfile.TarError) as exc:
+        raise BackupError(f"could not read {what}: {type(exc).__name__}: {exc}") from exc
+
+
 def gh(*args: str, timeout: int = QUICK) -> str:
     name = f"gh {args[0]} {args[1]}"
     try:
@@ -59,25 +69,49 @@ def gh(*args: str, timeout: int = QUICK) -> str:
 
 def releases_on_github(today: date) -> tuple[list[str], list[str]]:
     """Tags of the published backups, oldest first, and of the unpublished drafts."""
-    rows = json.loads(gh("release", "list", "-R", REPO, "--limit", "1000", "--json", "tagName,isDraft"))
-    # A tag dated after today (a wrong clock once) would otherwise put backups off until then.
-    backups = sorted(r["tagName"] for r in rows if not r["isDraft"] and BACKUP_TAG.fullmatch(r["tagName"])
-                     and r["tagName"] <= f"store-{today}")
-    return backups, [r["tagName"] for r in rows if r["isDraft"]]
+    answer = gh("release", "list", "-R", REPO, "--limit", "1000", "--json", "tagName,isDraft")
+    with reading("GitHub's list of releases"):
+        rows = json.loads(answer)
+        # A tag dated after today (a wrong clock once) would otherwise put backups off until then.
+        backups = sorted(r["tagName"] for r in rows if not r["isDraft"] and BACKUP_TAG.fullmatch(r["tagName"])
+                         and r["tagName"] <= f"store-{today}")
+        return backups, [r["tagName"] for r in rows if r["isDraft"]]
 
 
 def files_on_github(tag: str) -> dict[str, tuple]:
     """Name -> (size, digest) as GitHub reports them for one release."""
-    assets = json.loads(gh("release", "view", tag, "-R", REPO, "--json", "assets"))["assets"]
-    return {a["name"]: (a["size"], a.get("digest")) for a in assets}
+    answer = gh("release", "view", tag, "-R", REPO, "--json", "assets")
+    with reading(f"GitHub's list of files in {tag}"):
+        return {a["name"]: (a["size"], a.get("digest")) for a in json.loads(answer)["assets"]}
 
 
 def files_here(folder: Path) -> dict[str, tuple]:
     return {p.name: (p.stat().st_size, f"sha256:{sr.sha256_file(p)}") for p in folder.iterdir()}
 
 
-def differing(a: dict[str, tuple], b: dict[str, tuple]) -> str:
-    return ", ".join(sorted(name for name in a.keys() | b.keys() if a.get(name) != b.get(name)))
+def require_same(here: dict[str, tuple], github: dict[str, tuple], outcome: str) -> None:
+    """Raise unless both sides hold the same files with the same size and SHA-256."""
+    silent = sorted(name for name, (_, digest) in github.items() if not digest)
+    if silent:
+        raise BackupError(f"GitHub gave no checksum for {', '.join(silent)}, so the upload cannot be checked; {outcome}")
+    wrong = sorted(name for name in here.keys() | github.keys() if here.get(name) != github.get(name))
+    if wrong:
+        raise BackupError(f"size or SHA-256 differs between here and GitHub for {', '.join(wrong)}; {outcome}")
+
+
+def report_raw_folders(raw: dict, newest: str | None, previous: Path) -> None:
+    """Name raw folders that were not packed, or that hold fewer files than in the last backup."""
+    if raw["skipped"]:
+        print(f"not packed from data/raw: {', '.join(raw['skipped'])}")
+    if newest:
+        with reading(f"raw-info.json of {newest}"):
+            before = json.loads((previous / "raw-info.json").read_text(encoding="utf-8")).get("sources")
+        if before is None:      # the first backup listed no folders; every source in its store had one
+            before = dict.fromkeys(sr.load_manifest(previous / sr.MANIFEST_NAME).get("sources", {}), 1)
+        now = raw["sources"]
+        fewer = [f"{name} ({now.get(name, 0)} now)" for name, files in before.items() if now.get(name, 0) < files]
+        if fewer:
+            print(f"fewer raw files than in {newest}: {', '.join(fewer)}")
 
 
 def require_space(folder: str, needed: int) -> None:
@@ -89,7 +123,9 @@ def require_space(folder: str, needed: int) -> None:
 
 
 def back_up(store: Path, raw_dir: Path, now: bool, allow_shrink: bool) -> None:
-    visibility = json.loads(gh("repo", "view", REPO, "--json", "visibility"))["visibility"]
+    answer = gh("repo", "view", REPO, "--json", "visibility")
+    with reading("GitHub's answer about the repository"):
+        visibility = json.loads(answer)["visibility"]
     if visibility != "PRIVATE":
         raise BackupError(f"{REPO} is {visibility}, not PRIVATE; nothing was uploaded")
     today = datetime.now(timezone.utc).date()
@@ -114,26 +150,27 @@ def back_up(store: Path, raw_dir: Path, now: bool, allow_shrink: bool) -> None:
         # The plain copies of the store and of the raw files are never there at the same time.
         # The compressed ones are; they came to 8% of the originals on 2026-12-25, a quarter is allowed for.
         require_space(tmp, max(store_bytes, raw_bytes) + (store_bytes + raw_bytes) // 4)
-        previous = None
+        previous = Path(tmp, "previous")
         if newest:
-            gh("release", "download", newest, "-R", REPO, "-p", sr.MANIFEST_NAME, "-D", f"{tmp}/previous")
-            previous = Path(tmp, "previous", sr.MANIFEST_NAME)
+            gh("release", "download", newest, "-R", REPO, "-p", sr.MANIFEST_NAME, "-p", "raw-info.json",
+               "-D", str(previous))
         out = Path(tmp, "backup")
+        # The store comes first: an ingest writes a raw file before its rows, so whatever it adds
+        # meanwhile, no row in this copy of the store lacks its raw file.
+        manifest = sr.pack(store, out, previous_manifest=previous / sr.MANIFEST_NAME if newest else None,
+                           allow_shrink=allow_shrink)
         # No bound on the plain size: what counts is GitHub's limit per file, which pack_raw checks.
         raw = sr.pack_raw(raw_dir, out, f"{today:%Y%m%d}-full", max_bytes=sys.maxsize, include_restricted=True)
         if raw["status"] != "packed":
             raise BackupError(f"the raw files in {raw_dir} could not be packed: {raw['status']}")
-        manifest = sr.pack(store, out, previous_manifest=previous, allow_shrink=allow_shrink,
-                           raw_info=out / "raw-info.json")
+        report_raw_folders(raw, newest, previous)
         local = files_here(out)
 
         draft = f"incomplete-{tag}-{datetime.now(timezone.utc):%H%M%S}"
         gh("release", "create", draft, *(str(out / name) for name in sorted(local)), "-R", REPO, "--draft",
            "--title", f"Unfinished backup, do not use ({draft})",
            "--notes", "Being uploaded, or left behind by a failed attempt. Not a backup.", timeout=TRANSFER)
-        wrong = differing(local, files_on_github(draft))
-        if wrong:
-            raise BackupError(f"size or SHA-256 on GitHub differs for {wrong}; not published, left as draft {draft}")
+        require_same(local, files_on_github(draft), f"not published, left as draft {draft}")
         summary = (f"{manifest['observation_rows']:,} observation rows from {len(manifest['sources'])} sources "
                    f"and {raw['files']:,} raw files")
         gh("release", "edit", draft, "-R", REPO, "--draft=false", "--tag", tag,
@@ -155,17 +192,17 @@ def check_newest() -> None:
         require_space(tmp, sum(size for size, _ in remote.values()))
         down = Path(tmp, "download")
         gh("release", "download", tag, "-R", REPO, "-D", str(down), timeout=TRANSFER)
-        wrong = differing(files_here(down), remote)
-        if wrong:
-            raise BackupError(f"the download of {tag} differs from what GitHub reports for {wrong}")
+        require_same(files_here(down), remote, f"{tag} was not restored")
         manifest = sr.load_manifest(down / sr.MANIFEST_NAME)
-        raw = json.loads((down / "raw-info.json").read_text(encoding="utf-8"))
-        require_space(tmp, manifest["store"]["bytes"] + raw["uncompressed_bytes"])
+        with reading("raw-info.json"):
+            raw = json.loads((down / "raw-info.json").read_text(encoding="utf-8"))
+            plain_bytes = manifest["store"]["bytes"] + raw["uncompressed_bytes"]
+        require_space(tmp, plain_bytes)
 
         sr.restore(down / manifest["archive"]["name"], down / sr.MANIFEST_NAME, Path(tmp, "restored", "cei.sqlite"))
         plain = Path(tmp, "raw.tar")
         sr.decompress(down / raw["name"], plain, raw["compression"])
-        with tarfile.open(plain) as tar:
+        with reading(raw["name"]), tarfile.open(plain) as tar:
             sizes = [member.size for member in tar if member.isfile()]
         if (len(sizes), sum(sizes)) != (raw["files"], raw["uncompressed_bytes"]):
             raise BackupError(f"{raw['name']} holds {len(sizes)} raw files ({sum(sizes)} bytes), "
