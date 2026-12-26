@@ -23,7 +23,11 @@ limit passing their documents on:
 So the raw files of every WDFW and ODFW source are left out of the public release and of the
 public workflow artifacts. A source counts as one of theirs if its id or title names the agency,
 so a new one is left out without being listed anywhere. `raw-info.json`, and `raw_archive` in the
-manifest, list what was withheld and why.
+manifest, list what was withheld and why. The capture workflow (`capture.yml`) commits what it
+saves to a public branch, so `scripts/ci_capture.py` refuses these agencies' jobs and web
+addresses when it runs on GitHub; capture their files on your own machine and keep them out of git.
+This covers the code from 2026-12-26 on. It does not remove files that older branches, artifacts
+or test fixtures already hold.
 
 This covers the agencies' files. The store holds numbers read out of those files, and whether the
 same limits cover the numbers has **not been settled**. The public store has none of them today
@@ -131,17 +135,35 @@ What it does, in order:
 1. Asks GitHub whether the repository is private, and stops if the answer is anything else.
 2. Checks the free disk space. It needs room for a temporary copy, about 4.4 GB at the current
    size, and prints the number.
-3. Packs a snapshot of the store and the raw files. It stops if any source or table has fewer
-   rows than in the newest backup. If rows were removed on purpose, run it once by hand with
-   `--allow-shrink`.
+3. Packs a snapshot of the store, then the raw files, so every row's raw file is in the archive
+   even if an ingest is running. It stops if any source or table has fewer rows than in the newest
+   backup. If rows were removed on purpose, run it once by hand with `--allow-shrink`. Raw folders
+   that were not packed, or that hold fewer files than in the newest backup, are named in the
+   output but do not stop it.
 4. Uploads to an unpublished draft named `incomplete-store-...`, then compares the size and
    SHA-256 that GitHub reports for each file with the files on the Mac.
 5. Only if all of them match, gives the draft its real name and publishes it.
 
-The temporary copy is deleted whether it worked or not. A failure is one line starting with
-`[fail]` in the day's log (`outputs/logs/update_*.log`) and makes the daily run end with an error,
-but does not stop the ingest or the dashboard. The next daily run tries again. Nothing sends a
-message about a failure, so look at the log or at the date of the newest release.
+The temporary copy is deleted when the backup is done, when it fails and when it is stopped
+normally. A forced stop (`kill -9`) or a power cut leaves it behind: a folder of up to about 4 GB
+named `cei-offsite-backup-...` or `cei-offsite-check-...` in the temporary folder (`$TMPDIR`, or
+`/tmp`). It can be deleted by hand; the next backup does not need it and does not mention it.
+
+A failure is one line starting with `[fail]` in the day's log (`outputs/logs/update_*.log`) and
+makes the daily run end with an error, but does not stop the ingest or the dashboard. The next
+daily run tries again.
+
+**When something fails, the Mac shows one notification** at the end of the daily run, for example
+"1 source failed: erddap_oisst. Dashboard rebuilt. Backup not due." The same sentence is the last
+line of the log. It needs notifications to be allowed for Script Editor (System Settings >
+Notifications), because macOS shows them under that name. There is no notification if the run
+never starts or is stopped halfway, so look at the date of the newest release now and then.
+
+**Sleep.** A backup takes about 15 minutes. `daily_update.sh` asks macOS not to go to sleep for
+lack of use while it runs (`caffeinate -i`), and the request ends with the script. It does not
+cover a closed lid, a low battery, or a Mac that was already asleep at 06:15 and only woke briefly
+for the job: macOS ignores the request then, and the run continues when somebody wakes the Mac. A
+backup that is cut off this way is not published and is tried again the next day.
 
 The script never deletes anything on GitHub. A failed upload leaves its draft behind; it is not a
 backup, does not get in the way, and can be deleted by hand on the repository's Releases page. Old
@@ -227,4 +249,6 @@ guard, the raw archive's folder allowlist and size bound, and that WDFW and ODFW
 `tests/test_offsite_backup.py` (offline, against a stand-in for `gh`): the weekly backup and its
 check, including a public repository, wrong checksums, failed uploads, drafts left behind, a store
 that lost rows, too little disk space and being stopped halfway. `tests/test_daily_update_script.py`:
-the daily job runs the backup last and reports its failure.
+the daily job runs the backup last, reports a failure in one notification and keeps the Mac awake
+only while it runs. `tests/ingest/test_ci_capture.py`: the capture script refuses WDFW and ODFW on
+a GitHub runner.
