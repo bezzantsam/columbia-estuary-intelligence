@@ -62,9 +62,19 @@ NDWI is computed with green and NIR floored at zero. A negative NIR means "not m
 The scene classification often calls hazy water and water in sun glint clear. The check uses the 1.6 µm band (B11): water absorbs so strongly there that it stays dark however much sediment it carries, so light that does come back was added at or above the surface. That is why it does not reject a real plume, which near-infrared brightness could.
 
 - **Measure:** median 1.6 µm surface reflectance over the pixels the scene classification calls water, west of 124.09°W. That line is seaward of both jetties and of the surf, so no flat, beach or breaking wave is judged.
-- **Limit:** 0.0215. A scene above it fails `offshore_haze_measure_within_limit` and is not usable. A scene with no offshore water in view fails too.
+- **Limit:** 0.0215. A scene above it fails `offshore_haze_measure_within_limit` and is not usable. A scene with fewer offshore water pixels in view than the water-pixel minimum (50,000 by default) fails too, because a few clear pixels cannot vouch for a scene under cloud.
 - **Where the limit comes from:** Wang and Shi (2006, doi:10.1109/TGRS.2006.876293) give 2.15% at 1640 nm as the coastal equivalent of the 2.7% near-infrared cloud test used over open ocean, because turbid water is dark in the shortwave infrared. ACOLITE, a widely used processor for coastal water, uses 0.0215 near 1600 nm as its default. It was not fitted to these scenes, and no turbidity or river-flow value was used.
-- **How sure it is:** the band and the order of size of the limit are well founded; the exact cut is not. Both sources apply it before aerosol correction, and this product is already corrected, so the two scales can differ by some percent. The 30 scenes spread evenly across the limit with no gap, so scenes near it could fall either way.
+- **What is this project's own choice:** both sources use the limit pixel by pixel, to mask cloud or anything that is not water. Neither grades a whole scene with it. Failing a scene when its median is above the limit, that is when more than half of its offshore water is, was decided here.
+- **How sure it is:** the band and the order of size of the limit are well founded; the exact cut is not. Both sources apply it before aerosol correction, and this product is already corrected, so the two scales can differ by some percent. The 30 scenes spread evenly across the limit with no gap, so scenes near it could fall either way. Counted from the 30 records, with everything else unchanged:
+
+  | Limit | Usable scenes | Image checks passed |
+  |---:|---:|---:|
+  | 0.015 | 14 | 17 |
+  | 0.020 | 17 | 20 |
+  | **0.0215 (in use)** | **18** | **21** |
+  | 0.025 | 18 | 23 |
+  | 0.030 | 21 | 26 |
+
 - **What a pass means:** haze or glint does not cover more than half of the offshore water in view. It does not mean there is none. The measure itself is in the record (`usability.haze_check`) for that reason.
 
 ## Usable scene

@@ -49,7 +49,9 @@ FLOOR_DN = 1
 # coastal water: 2.15% at 1640 nm, the equivalent of the 2.7% NIR cloud test used at sea (Wang and
 # Shi 2006, doi:10.1109/TGRS.2006.876293); ACOLITE masks non-water at 0.0215 near 1600 nm by default.
 # Both apply it before aerosol correction; this product has had some haze removed already, so what
-# exceeds the limit here is what the correction left behind.
+# exceeds the limit here is what the correction left behind. Both also use it pixel by pixel, to mask
+# cloud or non-water. Judging a whole scene by the median, so that it fails when more than half of
+# its offshore water is above the limit, is this project's own choice (docs/FIRST_SCENE.md).
 HAZE_SWIR16_LIMIT = 0.0215
 # Seaward of both Columbia jetties and the surf line, so no tidal flat, beach or breaker is judged.
 OFFSHORE_WEST_OF_LON = -124.09

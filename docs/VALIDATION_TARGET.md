@@ -46,6 +46,8 @@ Not checked: USGS discrete water-quality samples, Washington Ecology or Oregon D
 
 Figures from the private pilot ledgers as of the last checkpoint: 15 targeted July to October overpasses, of which nine passed the pixel gate, four failed and two Landsat dates are blocked on raster access. One passing date (October 6) is on hold after a cloud-screen audit. A supplemental November 15 date passed and November 25 failed. That leaves **nine optically usable independent dates, eight of them with all four station drivers matched**. All are between July and November of one year, from three Sentinel-2 platforms, and the shared water mask across dates is strongly reduced in the eastern half.
 
+These nine dates were counted before the pixel rule was corrected and before the haze and glint check existed (both 2026-12-26), and the figures of about 21 more dates for Target A and about 15 for Target B rest on them, so the pilot dates must be run again under both rules before any of these counts is used. The pilot code has the corrected pixel rule but no haze check yet. One of the pilot's scenes, 2026-07-13, is already known to change: its first-scene record is now rejected for haze or glint.
+
 Every target below needs more dates than that.
 
 **First-scene records (counted 2026-12-26).** Separately from the pilot, `results/first_scenes/` holds 30 Sentinel-2 records on 30 dates, from 2025-01-19 to 2026-10-21. Of these, 21 pass every automated image check and 18 are usable by all the automated criteria (three more lack only an Astoria wind reading). Nine are rejected for haze, thin cloud or sun glint over the offshore water, and all nine fall between 11 May and 2 August, when the sun is highest. The usable set is therefore thin in exactly the season of the spring freshet. No person has reviewed any of them. The pilot and the records use different pixel gates and may share dates, so their counts must not be added.
@@ -86,7 +88,7 @@ Whether the image has usable water pixels beside each mooring on those dates has
 - *Adjacency and bottom.* Bright land, jetties, breaking waves and shallow sand near the shore contaminate water pixels. The one-cell shoreline erosion already in the pipeline is the minimum control.
 - *Cloud selection.* Clear days are not a random sample of weather or flow.
 
-**Missing today.** About 21 more usable dates in the pilot ledger, or about 12 more than the 18 usable first-scene records once the same cell set has been read on them. Winter and freshet coverage. A pre-specified lag. A fixed cell set with adequate eastern coverage. A decision on whether to extend backward into earlier years, since the turbidity record starts in November 2015.
+**Missing today.** About 21 more usable dates in the pilot ledger (a count that must be redone, see above), or about 12 more than the 18 usable first-scene records once the same cell set has been read on them. Winter and freshet coverage. A pre-specified lag. A fixed cell set with adequate eastern coverage. A decision on whether to extend backward into earlier years, since the turbidity record starts in November 2015.
 
 ## Target B: tide stage inside the AOI (construct check)
 
@@ -106,7 +108,7 @@ Whether the image has usable water pixels beside each mooring on those dates has
 
 **Confounders.** Discharge sets how much sediment the ebb carries. Wind and waves resuspend sediment on the western shoals. Spring-neap phase changes mixing. Glint, adjacency and cloud selection apply as in Target A. Water level is a driver, not an optical quantity, so this target can only show sensitivity to tides.
 
-**Missing today.** About 15 more dates with both regions usable. The first-scene records already hold the three-hour change at Cape Disappointment; the pilot ledger still uses Astoria, which is outside the AOI and lags the mouth. A tide-class balance check on the dates already held.
+**Missing today.** About 15 more dates with both regions usable (from the same pilot count, to be redone). The first-scene records already hold the three-hour change at Cape Disappointment; the pilot ledger still uses Astoria, which is outside the AOI and lags the mouth. A tide-class balance check on the dates already held.
 
 ## Target C: co-located turbidity (calibration, short of dates)
 

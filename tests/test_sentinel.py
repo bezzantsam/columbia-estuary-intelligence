@@ -240,6 +240,16 @@ def test_haze_that_defeats_the_water_index_is_still_measured(tmp_path, monkeypat
     assert row["median_swir16_reflectance_offshore_water"] == pytest.approx(0.06, abs=1e-6)
 
 
+def test_haze_measure_leaves_out_offshore_water_without_a_measured_value(tmp_path, monkeypatch):
+    # No data (0) and the clamped floor (1) are not dark water: counted, they would pull a hazy scene under the limit.
+    item, aoi = _synthetic_scene(tmp_path, monkeypatch, [
+        _block(swir16=0), _block(swir16=1), _block(swir16=1), _block(swir16=1600), _block()], offshore_blocks=4)
+    row, _, _, _ = sentinel.process_item_with_masks(item, aoi)
+    assert row["offshore_water_pixel_count"] == PER_BLOCK
+    assert row["median_swir16_reflectance_offshore_water"] == pytest.approx(0.06, abs=1e-6)
+    assert row["offshore_water_fraction_above_haze_limit"] == 1
+
+
 def test_haze_measure_has_no_value_without_offshore_water(tmp_path, monkeypatch):
     item, aoi = _synthetic_scene(tmp_path, monkeypatch, [_block(scl=9), _block()], offshore_blocks=1)
     row, _, _, _ = sentinel.process_item_with_masks(item, aoi)
