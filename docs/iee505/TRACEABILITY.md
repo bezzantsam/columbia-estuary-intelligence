@@ -19,7 +19,7 @@ What the tests run on, so no row is read as more than it is:
 - The database tests run on PostgreSQL 17.12 on the development machine. Nothing has been run on a
   hosted Supabase project; no other PostgreSQL version was available.
 - Observation ingest is tested offline with recorded NOAA CO-OPS and USGS responses
-  (`tests/ingest/fixtures`). Live ingest from the providers into PostgreSQL has not been run.
+  (`tests/ingest/fixtures`). Live ingest into PostgreSQL was run by hand once, on 2026-12-26 (note 1).
 - The scene records in `results/first_scenes/` are real Sentinel-2 L2A records. Their features are
   unvalidated reflectance proxies and manual review is pending on every one. The PlanetScope path
   has only ever run on synthetic data; no real PlanetScope scene exists. The tests check that values
@@ -86,11 +86,14 @@ What the tests run on, so no row is read as more than it is:
 
 Stated plainly; none of these is hidden behind a "Covered".
 
-1. **FR-11 — live ingest not run (Partial).** The store is exercised with the parsers for two of the
-   16 registered sources (NOAA CO-OPS, USGS Water Data) and only with recorded responses. No test
-   runs the other 14 parsers through `PgStore`, and no live request has been made to any provider
-   into PostgreSQL. The parsers themselves are covered by the earlier suite under `tests/ingest/`
-   against the SQLite store. There is no acceptance criterion written for FR-11.
+1. **FR-11 — automated for two sources, by hand for all (Partial).** The tests run the parsers of two of
+   the 16 registered sources (NOAA CO-OPS, USGS Water Data) through `PgStore`, with recorded responses.
+   On 2026-12-26 every source was fetched live into a throwaway local PostgreSQL database for a short
+   window (3 days to 12 months): 16 runs succeeded and 58,013 rows were stored. Each of them was also in
+   the SQLite store with the same value. One row was only in the SQLite store: NOAA leaves out a
+   predicted current event in the last minute of the days asked for, and the daily update reads that day
+   again. The parsers themselves are covered by the suite under `tests/ingest/` against the SQLite store.
+   There is no acceptance criterion written for FR-11.
 2. **NFR-02, NFR-10, AC-23 — clean-machine run is manual and pending.** Nobody has yet followed the
    README on a fresh checkout with networking disabled. The recorded runs in `TEST_RESULTS.md` were
    made in the working tree on the development machine.

@@ -217,9 +217,9 @@ both. Manual review is pending on all 30.
 - **No PlanetScope result.** No real PlanetScope scene has been processed. The PlanetScope path has
   run on synthetic data only.
 - **No reviewed scenes.** Manual review is pending on all 30 records.
-- **No live ingest into PostgreSQL.** Provider ingestion into PostgreSQL was tested offline with
-  recorded responses; real observations reached PostgreSQL only by copying one week from the
-  existing SQLite store.
+- **Live ingest into PostgreSQL ran once, by hand.** On 2026-12-26 all 16 sources were fetched into a
+  throwaway local database (58,013 rows, each equal to the SQLite store's value). The automated tests
+  use recorded responses, and nothing runs this on a schedule: the daily job writes to SQLite.
 - **No hosted deployment.** No Supabase project is connected; portability was checked on local
   PostgreSQL 17.12 only. Docker is not installed and was not tested.
 - **No capacity claim.** The full SQLite store (7,344,345 observations) was copied once into a local
@@ -270,7 +270,7 @@ both. Manual review is pending on all 30.
    the database (`REQUIREMENTS.md` §9, question 4).
 2. With the owner's approval: verify the Planet account's entitlements and process one real
    PlanetScope scene through the existing bounded command, then load its record.
-3. Run live provider ingest into PostgreSQL.
+3. If PostgreSQL becomes the main store, run the daily job against it.
 4. If a hosted instance is wanted: a Supabase project, the migrations applied there, and
    authentication in front of the API (`ARCHITECTURE.md` §8).
 5. A decision on the season rule (`REQUIREMENTS.md` §9, question 1).

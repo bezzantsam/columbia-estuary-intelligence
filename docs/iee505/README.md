@@ -31,8 +31,9 @@ How to build the PostgreSQL database, load it, check it and query it from a fres
 
 **Do not run the Planet command without `--dry-run` unless the owner has approved it.** It needs
 `PLANET_API_KEY` (or `PL_API_KEY`), which is not set on the development machine, and it has never
-been run against Planet (`docs/FIRST_SCENE.md`, `API_ACCESS.md` §2). The live `ingest` command has
-not been run into PostgreSQL either; it is covered by offline tests with recorded responses. With
+been run against Planet (`docs/FIRST_SCENE.md`, `API_ACCESS.md` §2). The live `ingest` command
+ran once for all 16 sources on 2026-12-26 (`TRACEABILITY.md`, note 1); the automated tests use
+recorded responses only. With
 `--mode update` and no dates it also reads the last 60 days again once a week, as a second run, for the
 five sources named in `API_ACCESS.md` §3.2.
 

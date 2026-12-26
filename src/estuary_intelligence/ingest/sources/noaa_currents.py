@@ -11,6 +11,9 @@ observed-current station in the estuary. The default response gives one row per 
 (maximum flood, maximum ebb, slack). ``Velocity_Major`` is cm/s along the principal axis,
 positive on flood and negative on ebb; it is stored in m/s with its sign. The provider limits
 one request to 31 days. Predictions exist for past and future dates (e.g. 2000 verified).
+The answer leaves out an event in the last minute (23:59) of the last day asked for (seen on
+2026-12-26). The daily update reads that day again, so only a long backfill can miss one, where
+two of its chunks meet.
 """
 from __future__ import annotations
 

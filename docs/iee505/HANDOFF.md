@@ -90,8 +90,8 @@ re-verified**):
   synthetic session. No Planet key was present, no Planet request was made, and nothing was downloaded.
 - **Scene features are unvalidated reflectance proxies.** The 30 Sentinel-2 records are real, manual
   review is pending on all of them, and no analysis result, pattern or finding is claimed anywhere.
-- **Live provider ingest into PostgreSQL has not been run.** The `ingest` command is tested only with
-  recorded responses, and only for NOAA CO-OPS and USGS; the other 14 sources have no PostgreSQL test.
+- **Live provider ingest into PostgreSQL has run only once, by hand**, on 2026-12-26: all 16 sources
+  (`TRACEABILITY.md`, note 1). The automated tests use recorded responses, for NOAA CO-OPS and USGS only.
 - **Supabase is untested.** No project was created or connected. The migrations were run on local
   PostgreSQL 17.12 only; PostgreSQL 15 and 16 were not tried; the guarded grants for the `anon` and
   `authenticated` roles have run only in a local test that creates those roles.
