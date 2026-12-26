@@ -47,13 +47,13 @@ WARN_FRACTION = 0.75                          # manifest carries a warning past 
 DEFAULT_RAW_MAX_BYTES = 1024 ** 3             # uncompressed raw responses packed per run, at most
 # Never packed, whatever folder they are in (imagery and bulk downloads).
 BLOCKED_SUFFIXES = (".tif", ".tiff", ".jp2", ".zip", ".part", ".sqlite")
-# Agencies whose files must not go into a public release, and why. A source belongs to one if
-# its id or title names it, so a new source is covered without being listed here.
-RESTRICTED_AGENCIES = {
-    "wdfw": "WDFW allows its documents to be passed on only for non-commercial use and with a set "
-            "notice (wdfw.wa.gov/privacy, section H)",
-    "odfw": 'ODFW pages say "All rights reserved"',
-}
+# Agencies whose files must not be made public here, and why. A source belongs to one if its id,
+# title or web address names it, so a new source is covered without being listed here.
+RESTRICTED_AGENCIES = (
+    (("wdfw", "dfw.wa.gov"), "WDFW allows its documents to be passed on only for non-commercial use and "
+                             "with a set notice (wdfw.wa.gov/privacy, section H)"),
+    (("odfw", "dfw.state.or.us"), 'ODFW pages say "All rights reserved"'),
+)
 # Timestamp column per table, for first/last values in the manifest.
 TIME_COLUMNS = {
     "observations": "timestamp_utc", "raw_files": "retrieved_at_utc",
@@ -357,10 +357,10 @@ def raw_sources() -> dict[str, str]:
     return {**{source_id: cls.title for source_id, cls in REGISTRY.items()}, SOURCE_ID: "Bathymetry catalog"}
 
 
-def withheld_reason(source_id: str, title: str = "") -> str | None:
-    """Why this source's files may not be published, or None if they may."""
-    text = f"{source_id} {title}".lower()
-    return next((why for agency, why in RESTRICTED_AGENCIES.items() if agency in text), None)
+def withheld_reason(*names: str) -> str | None:
+    """Why files of the source with this id, title or address may not be published, or None if they may."""
+    text = " ".join(names).lower()
+    return next((why for marks, why in RESTRICTED_AGENCIES if any(m in text for m in marks)), None)
 
 
 def pack_raw(raw_dir: Path, out_dir: Path, label: str, compression: str = "auto",

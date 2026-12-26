@@ -7,6 +7,10 @@ pages, are fetched.
 ``python scripts/ci_capture.py`` runs every job; ``python scripts/ci_capture.py odfw_ocean_salmon estuary_salinity``
 (any of the names in ``JOBS``) runs only the named ones, so a new parser's files can be captured
 without asking every other provider again.
+
+On a GitHub runner the files are committed to a public branch, so nothing from WDFW or ODFW is
+fetched there: those agencies limit republication (``withheld_reason`` in store_release.py). Run
+their jobs on your own machine; ``captures/`` is git-ignored, and its files stay out of git.
 """
 from __future__ import annotations
 
@@ -16,6 +20,7 @@ from html.parser import HTMLParser
 import importlib.util
 import io
 import json
+import os
 from pathlib import Path
 import re
 import sys
@@ -24,6 +29,9 @@ from urllib.parse import urljoin, urlparse
 import zipfile
 
 import requests
+
+sys.path.insert(0, str(Path(__file__).resolve().parent))     # not there when a test loads this file by path
+from store_release import withheld_reason
 
 UA = "ColumbiaEstuaryIntelligence-capture/0.1 (research data pipeline)"
 MAX_FILE = 15_000_000
@@ -79,6 +87,21 @@ COOPS = "https://api.tidesandcurrents.noaa.gov/api/prod/datagetter"
 USGS_SERIES = "https://api.waterdata.usgs.gov/ogcapi/v1/collections/time-series-metadata/items"
 
 
+def refusal(name: str) -> str | None:
+    """Why the job or address ``name`` may not be captured here, or None if it may."""
+    return withheld_reason(name) if os.environ.get("GITHUB_ACTIONS") == "true" else None
+
+
+class Session(requests.Session):
+    """Refuses agency addresses on a runner. Every request and every redirect passes through ``send``."""
+
+    def send(self, request, **kwargs):
+        reason = refusal(request.url)
+        if reason:
+            raise requests.RequestException(f"refused on a public runner: {request.url}: {reason}")
+        return super().send(request, **kwargs)
+
+
 class Links(HTMLParser):
     def __init__(self):
         super().__init__()
@@ -105,7 +128,7 @@ class Capture:
         root.mkdir(parents=True, exist_ok=True)
         self.manifest: list[dict] = []
         self.total = 0
-        self.session = requests.Session()
+        self.session = Session()
         self.session.headers["User-Agent"] = UA
 
     def get(self, url: str, name: str, params: dict | None = None, keep: bool = True,
@@ -429,11 +452,19 @@ JOBS = {
 
 
 def main(argv: list[str] | None = None) -> int:
-    names = list(sys.argv[1:] if argv is None else argv) or list(JOBS)
+    argv = sys.argv[1:] if argv is None else argv
+    names = list(argv) or list(JOBS)
     unknown = [n for n in names if n not in JOBS]
     if unknown:
         print(f"unknown capture job(s) {unknown}; choose from {sorted(JOBS)}", file=sys.stderr)
         return 2
+    refused = [n for n in names if refusal(n)]
+    if refused and argv:
+        print(f"refused on a public runner: {refused}: {refusal(refused[0])}", file=sys.stderr)
+        return 2
+    if refused:
+        print(f"left out on a public runner: {', '.join(refused)}")
+        names = [n for n in names if n not in refused]
     day = datetime.now(timezone.utc).strftime("%Y-%m-%d")
     cap = Capture(Path("captures") / day)
     for name in names:

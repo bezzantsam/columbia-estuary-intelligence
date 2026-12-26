@@ -1,5 +1,6 @@
 /data/raw/*
 /data/processed/*
+/captures/
 !/data/raw/.gitkeep
 !/data/processed/.gitkeep
 /outputs/*

@@ -3,6 +3,7 @@ name: Capture provider files
 # Saves real provider files to captures/ on claude/capture-* branches so parsers can be
 # built against them. Runs only on those branches; never on main. No secrets beyond the
 # workflow's own token, which it uses to commit the captures back to the same branch.
+# Those branches are public, so the script leaves out WDFW and ODFW files here.
 on:
   push:
     branches: ["claude/capture-*"]

@@ -8,6 +8,7 @@ from __future__ import annotations
 import importlib.util
 import json
 from pathlib import Path
+import re
 import shutil
 import sqlite3
 import sys
@@ -310,9 +311,87 @@ def test_every_source_that_reads_a_wdfw_or_odfw_site_is_withheld():
             assert sr.withheld_reason(source_id, cls.title), f"{source_id} reads an agency site but would be published"
 
 
-def test_no_public_workflow_publishes_restricted_raw_files():
-    for path in (_PATH.parents[1] / ".github" / "workflows").glob("*.yml"):
-        commands = [line.strip() for line in path.read_text(encoding="utf-8").splitlines()
-                    if not line.strip().startswith("#")]
-        assert not [c for c in commands if "--include-restricted" in c], path.name
-        assert not [c for c in commands if c.startswith("data/raw")], f"{path.name} uploads data/raw unfiltered"
+WORKFLOWS = _PATH.parents[1] / ".github" / "workflows"
+RAW_FILE = "data/raw/wdfw_crc/report/2026-12-21/abc.pdf"
+_STEP = re.compile(r"^\s*- (?=(?:name|id|if|uses|run|env|with|shell|working-directory|timeout-minutes)\s*:)")
+_ACTION = re.compile(r"\buses:\s*(?!actions/(?:checkout|setup-python)@)")
+_SENDS = re.compile(r"\bgit (?:add|commit|push)\b|\bgh \w|\bcurl\b")
+_WORKSPACE = re.compile(r"\$\{\{\s*github\.workspace\s*\}\}|\$\{?GITHUB_WORKSPACE\}?")
+_EVERYTHING = ("", ".", "*", "**")
+
+
+def _path(word: str) -> str:
+    return re.sub(r"^(?:\./)+", "", word).rstrip("/")
+
+
+def _takes_in_raw_files(path: str) -> bool:
+    """Whether naming ``path`` (a file, folder or glob) hands over something under data/raw."""
+    glob = "".join({"**": ".*", "*": "[^/]*", "?": "[^/]"}.get(part) or re.escape(part)
+                   for part in re.split(r"(\*\*|\*|\?)", path))
+    return path.startswith("data/raw/") or re.fullmatch(f"{glob}(?:/.*)?", RAW_FILE) is not None
+
+
+def raw_files_published(workflow: str) -> list[str]:
+    """Words in a workflow that hand unfiltered raw files to somebody else.
+
+    ``data/raw`` may only be named as the input of pack-raw, which filters it. A step that
+    publishes (any action except checkout and setup-python; git, gh or curl) may not name a
+    parent folder or a glob that takes it in either, however the path is written.
+    """
+    steps: list[list[str]] = [[]]
+    for line in workflow.splitlines():
+        if _STEP.match(line):
+            steps.append([])
+        if not line.lstrip().startswith("#"):
+            steps[-1].append(line)
+    found = []
+    for lines in steps[1:]:
+        step = _WORKSPACE.sub(".", "\n".join(lines))
+        action = _ACTION.search(step) is not None
+        words = [w for w in re.split(r"[\s'\"=;,|&()<>]+", step) if w]
+        for before, word in zip(["", *words], words):
+            path = _path(word)
+            if before in ("--raw-dir", "--data-dir") and path in ("data", "data/raw"):
+                continue
+            if path in _EVERYTHING:
+                bad = action                         # in a shell command "." is mostly not a path
+            else:
+                bad = _takes_in_raw_files(path) and (action or path.startswith("data/raw") or _SENDS.search(step))
+            if bad or word == "--include-restricted":
+                found.append(word)
+        for arguments in re.findall(r"\bgit add\b([^\n;&|]*)", step):
+            found += [w for w in arguments.split() if _path(w) in _EVERYTHING or w in ("-A", "--all", "-u")]
+    return found
+
+
+@pytest.mark.parametrize("path", sorted(WORKFLOWS.glob("*.yml")), ids=lambda p: p.name)
+def test_no_public_workflow_publishes_restricted_raw_files(path):
+    assert raw_files_published(path.read_text(encoding="utf-8")) == []
+
+
+@pytest.mark.parametrize("bad", [
+    "          path: data/raw/", "          path: data", "          path: .", '          path: "data/**"',
+    "          path: ./data/raw/wdfw_crc", "          path: data/r*/", "          path: |\n            data/raw/",
+    "          path: ${{ github.workspace }}/data",
+])
+def test_the_workflow_check_sees_every_way_of_naming_an_upload(bad):
+    text = (WORKFLOWS / "live-ingest.yml").read_text(encoding="utf-8")
+    good = "          path: |\n            data/processed/cei.sqlite\n            outputs/live_run/"
+    assert text.count(good) == 1
+    assert raw_files_published(text.replace(good, bad))
+
+
+@pytest.mark.parametrize("command", [
+    "git add -f data/raw", "git add -A", "git add .", "gh release upload x data/raw/odfw_halibut/a.html",
+    "tar -cf dist/all.tar data/raw", "cp -r data/raw/wdfw_crc dist",
+    "python scripts/store_release.py pack-raw --raw-dir data/raw --out dist --label x --include-restricted",
+])
+def test_the_workflow_check_sees_commits_and_copies(command):
+    assert raw_files_published(f"    steps:\n      - run: {command}\n")
+
+
+def test_captures_are_committed_only_by_the_script_that_refuses_agency_files():
+    texts = {p.name: p.read_text(encoding="utf-8") for p in WORKFLOWS.glob("*.yml")}
+    assert [name for name, text in texts.items() if "captures" in text] == ["capture.yml"]
+    assert "scripts/ci_capture.py" in texts["capture.yml"]
+    assert not [name for name, text in texts.items() if "GITHUB_ACTIONS" in text]   # what the refusal looks at
