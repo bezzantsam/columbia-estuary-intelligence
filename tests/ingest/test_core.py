@@ -266,5 +266,5 @@ def test_cli_prints_a_line_for_a_run_that_stored_nothing(tmp_path, monkeypatch, 
         assert cli.main(["--data-dir", str(tmp_path), *window]) == 0        # not a failure by itself
         out, err = capsys.readouterr()
         assert json.loads(out)["observations"] == stored
-        assert err == ("" if stored else "[note] ndbc 2026-01-01..2026-01-02: 0 observations stored; "
+        assert err == ("" if stored else "[note] tiny 2026-01-01..2026-01-02: 0 observations stored; "
                                          "data requests made: 1\n")

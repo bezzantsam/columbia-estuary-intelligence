@@ -30,7 +30,7 @@ import requests
 
 SCHEMA_VERSION = "1.3"   # bump with a MIGRATIONS entry; see Store._migrate
 REREAD_DAYS = 60         # how far back a sensor source reads again ...
-REREAD_EVERY_DAYS = 7    # ... and how often; see update_window
+REREAD_EVERY_DAYS = 7    # ... and how often; see reread_window
 USER_AGENT = "ColumbiaEstuaryIntelligence-ingest/0.1 (research data pipeline)"
 
 # Time basis vocabulary (see docs/DATA_DICTIONARY.md).
@@ -687,13 +687,7 @@ def run_source(source: Source, start: date, end: date, store: Store, fetcher: Fe
 
 
 def update_window(store: Store, source: Source, today: date | None = None) -> tuple[date, date]:
-    """Window for an incremental run: from the newest stored day minus the overlap, to today (UTC).
-
-    The newest stored day is the newest of the whole source, so a station that was silent for longer
-    than the overlap and then delivers what it missed would keep its gap. A source with
-    ``reread_days`` therefore reads that many days again once a week. The run list decides when: only
-    a succeeded run counts, so a wide run that failed is tried again by the next update.
-    """
+    """Window for an incremental run: from the newest stored day minus the overlap, to today (UTC)."""
     today = today or utc_now().date()
     # A source that also stores a faster preliminary dataset names the authoritative
     # one in ``update_dataset``, so the preliminary tail cannot hide days the final
@@ -704,11 +698,26 @@ def update_window(store: Store, source: Source, today: date | None = None) -> tu
     # Predictions can be stored for days still to come; resume from today at the
     # latest, so observed products of the same source never skip a day.
     newest = min(date.fromisoformat(latest[:10]), today)
-    start = newest - timedelta(days=source.update_overlap_days)
-    reread_days = getattr(source, "reread_days", 0)
-    last_reread = getattr(store, "last_reread", None)      # the PostgreSQL store does not have it yet
-    if reread_days and last_reread is not None:
-        last = last_reread(source.source_id, reread_days)
-        if last is None or today - last >= timedelta(days=REREAD_EVERY_DAYS):
-            start = min(start, today - timedelta(days=reread_days))
-    return start, today
+    return newest - timedelta(days=source.update_overlap_days), today
+
+
+def reread_window(store: Store, source: Source, today: date | None = None) -> tuple[date, date] | None:
+    """The last ``reread_days`` days, if it is time to read them again; otherwise None.
+
+    ``update_window`` starts from the newest stored day of the whole source, so a station that was
+    silent for longer than the overlap and then delivers what it missed would keep its gap. A source
+    with ``reread_days`` therefore reads that many days again once a week. The run list decides when:
+    only a succeeded run that reached back that far counts, so the usual short run does not, and a
+    re-read that failed is due again the next day.
+
+    Run it after the usual window, as a run of its own. In place of the usual window, one old day that
+    fails every time would keep all new data out until that day is more than ``reread_days`` old.
+    """
+    days = getattr(source, "reread_days", 0)
+    if not days:
+        return None
+    today = today or utc_now().date()
+    last = store.last_reread(source.source_id, days)
+    if last is not None and today - last < timedelta(days=REREAD_EVERY_DAYS):
+        return None
+    return today - timedelta(days=days), today

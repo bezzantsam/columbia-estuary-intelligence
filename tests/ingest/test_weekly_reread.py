@@ -1,16 +1,18 @@
 """Once a week the sensor sources read their last 60 days again.
 
 ``update`` resumes from the newest stored day of the whole source, so a station that was silent
-for longer than the overlap and delivers late would keep its gap for good. The rows below are
+for longer than the overlap and delivers late would keep its gap for good. The re-read is a run of
+its own after the usual one, so a fault in an old day cannot hold back new data. The rows below are
 invented; only the recorded NDBC lines come from a real file.
 """
 from datetime import date, datetime, timedelta, timezone
+import json
 
 import pytest
 
-from estuary_intelligence.ingest import core
+from estuary_intelligence.ingest import cli, core
 from estuary_intelligence.ingest.core import (Fetcher, Observation, ParseResult, Request, SourceUnavailable,
-                                              run_source, update_window)
+                                              reread_window, run_source, update_window)
 from estuary_intelligence.ingest.sources import REGISTRY
 from estuary_intelligence.ingest.sources.ndbc import Ndbc
 
@@ -66,26 +68,37 @@ def _source_with_history(store, clock):
     return source
 
 
-def test_window_is_wide_when_no_wide_run_ever_succeeded(store, clock):
+def test_due_when_no_wide_run_ever_succeeded_and_the_usual_window_stays_short(store, clock):
     source = _source_with_history(store, clock)
-    assert update_window(store, source) == (SIXTY_BACK, TODAY)
+    assert reread_window(store, source) == (SIXTY_BACK, TODAY)
+    assert update_window(store, source) == (date(2026, 12, 22), TODAY)
 
 
-def test_window_is_narrow_for_six_days_after_a_wide_run_and_wide_on_the_seventh(store, clock):
+def test_due_again_on_the_seventh_day_after_a_wide_run(store, clock):
     source = _source_with_history(store, clock)
-    _run(store, source, *update_window(store, source))
-    starts = []
+    _run(store, source, *reread_window(store, source))
+    due = []
     for n in range(1, 15):
         day = TODAY + timedelta(days=n)
         clock(day)
-        start, end = update_window(store, source)
-        assert end == day
-        starts.append((day - start).days)
         source.delivered[("A", day.isoformat())] = 1.0
-        _run(store, source, start, end)
-    assert [n for n, back in enumerate(starts, 1) if back == 60] == [7, 14]
-    # On the other days: from the newest stored day (two days old at first) minus the 3-day overlap.
-    assert [back for back in starts if back != 60] == [5] + [4] * 11
+        _run(store, source, *update_window(store, source))
+        window = reread_window(store, source)
+        if window:
+            assert window == (day - timedelta(days=60), day)
+            due.append(n)
+            _run(store, source, *window)
+    assert due == [7, 14]
+
+
+def test_the_usual_short_run_never_counts_as_the_reread(store, clock):
+    source = _source_with_history(store, clock)
+    for n in range(10):
+        day = TODAY + timedelta(days=n)
+        clock(day)
+        source.delivered[("A", day.isoformat())] = 1.0
+        assert _run(store, source, *update_window(store, source)).status == "succeeded"
+        assert reread_window(store, source) == (day - timedelta(days=60), day)
 
 
 @pytest.mark.parametrize("ending", ["failed", "interrupted"])
@@ -93,20 +106,31 @@ def test_wide_run_that_did_not_succeed_is_tried_again_the_next_day(store, clock,
     source = _source_with_history(store, clock)
     if ending == "failed":
         with pytest.raises(SourceUnavailable):
-            _run(store, source, *update_window(store, source), status=400)
+            _run(store, source, *reread_window(store, source), status=400)
     else:
-        store.start_run(source.source_id, "update", *update_window(store, source))    # never finished
+        store.start_run(source.source_id, "update", *reread_window(store, source))    # never finished
     clock(TODAY + timedelta(days=1))
-    assert update_window(store, source) == (SIXTY_BACK + timedelta(days=1), TODAY + timedelta(days=1))
+    assert reread_window(store, source) == (SIXTY_BACK + timedelta(days=1), TODAY + timedelta(days=1))
 
 
 def test_a_backfill_counts_only_if_it_covered_the_last_60_days(store, clock):
     source = _source_with_history(store, clock)
     _run(store, source, date(2020, 1, 1), date(2020, 12, 31))      # reaches back, but not over recent days
     _run(store, source, date(2026, 10, 28), date(2026, 12, 25))    # one day short
-    assert update_window(store, source) == (SIXTY_BACK, TODAY)
+    assert reread_window(store, source) == (SIXTY_BACK, TODAY)
     _run(store, source, date(2024, 1, 1), date(2026, 12, 25))      # ends yesterday, as backfills do
-    assert update_window(store, source) == (date(2026, 12, 22), TODAY)
+    assert reread_window(store, source) is None
+
+
+def test_usual_run_of_a_long_silent_source_that_covered_the_60_days_counts(store, clock):
+    source = TwoStations()
+    source.delivered[("A", "2026-08-01")] = 1.0
+    clock(TODAY)
+    _run(store, source, date(2026, 8, 1), date(2026, 8, 1))
+    usual = update_window(store, source)
+    assert usual == (date(2026, 7, 29), TODAY)
+    _run(store, source, *usual)
+    assert reread_window(store, source) is None
 
 
 def test_another_source_s_wide_run_does_not_count(store, clock):
@@ -115,36 +139,115 @@ def test_another_source_s_wide_run_does_not_count(store, clock):
     other.source_id = "other"
     other.delivered[("A", "2026-12-25")] = 1.0
     _run(store, other, SIXTY_BACK, TODAY)
-    assert update_window(store, source) == (SIXTY_BACK, TODAY)
-
-
-def test_wide_run_never_shortens_a_window_that_already_reaches_further(store, clock):
-    source = TwoStations()
-    source.delivered[("A", "2026-08-01")] = 1.0
-    clock(TODAY)
-    _run(store, source, date(2026, 8, 1), date(2026, 8, 1))
-    assert update_window(store, source) == (date(2026, 7, 29), TODAY)
-
-
-def test_late_data_of_a_quiet_station_is_stored_within_a_week(store, clock):
-    source = _source_with_history(store, clock)
-    _run(store, source, *update_window(store, source))              # B is silent, so nothing of B is stored
-    source.delivered[("B", "2026-12-10")] = 7.0                     # then B delivers what it had measured
-    stored_on = None
-    for n in range(1, 8):
-        day = TODAY + timedelta(days=n)
-        clock(day)
-        source.delivered[("A", day.isoformat())] = 1.0
-        _run(store, source, *update_window(store, source))
-        if stored_on is None and store.db.execute("SELECT 1 FROM observations WHERE station_id='B'").fetchone():
-            stored_on = n
-    assert stored_on == 7
+    assert reread_window(store, source) == (SIXTY_BACK, TODAY)
 
 
 def test_exactly_the_sensor_sources_reread():
     """The current predictions are computed, not measured, so no late data exists to pick up."""
     assert {sid for sid, cls in REGISTRY.items() if getattr(cls, "reread_days", 0)} == SENSORS
     assert {REGISTRY[sid].reread_days for sid in SENSORS} == {60}
+
+
+# --- the update command: usual run first, re-read after it -------------------------
+
+class Provider:
+    """Answers every request, except one that covers a day in ``bad``: that gets HTTP 400."""
+
+    def __init__(self, bad=()):
+        self.bad = {day.isoformat() for day in bad}
+
+    def get(self, url, params=None, timeout=None, headers=None):
+        hit = any(params["start"] <= day <= params["end"] for day in self.bad)
+        return FakeResponse(b"{}", 400 if hit else 200)
+
+
+@pytest.fixture
+def update(tmp_path, monkeypatch, clock, capsys):
+    """Run ``update --source all`` on a day over invented sources; return exit code, stdout reports,
+    stderr lines and that day's runs from the store."""
+    fetchers = []
+
+    def run(day, *sources, bad=()):
+        clock(day)
+        by_id = {source.source_id: source for source in sources}
+        monkeypatch.setattr(cli, "REGISTRY", by_id)
+        monkeypatch.setattr(cli, "get_source", by_id.get)
+        provider = Provider(bad)
+        monkeypatch.setattr(cli, "Fetcher", lambda archive, min_interval: fetchers.append(archive) or Fetcher(
+            None, session=provider, sleep=lambda s: None))
+        code = cli.main(["--data-dir", str(tmp_path), "update", "--source", "all"])
+        out, err = capsys.readouterr()
+        with core.sqlite3.connect(tmp_path / "processed" / "cei.sqlite") as db:
+            runs = db.execute("SELECT source_id, window_start, window_end, status FROM ingest_runs "
+                              "WHERE date(started_at_utc)=? ORDER BY rowid", (day.isoformat(),)).fetchall()
+            newest = dict(db.execute("SELECT source_id, MAX(timestamp_utc) FROM observations GROUP BY 1"))
+        return code, [json.loads(line) for line in out.splitlines()], err.splitlines(), runs, newest
+
+    run.fetchers = fetchers
+    run.path = tmp_path / "processed" / "cei.sqlite"
+    return run
+
+
+def _named(source_id, update, clock):
+    """A source whose newest stored day is 25 December."""
+    source = TwoStations()
+    source.source_id = source_id
+    source.delivered[("A", "2026-12-25")] = 1.0
+    clock(date(2026, 12, 25))
+    store = core.Store(update.path)
+    _run(store, source, date(2026, 12, 20), date(2026, 12, 25))
+    store.close()
+    return source
+
+
+def test_today_is_stored_when_an_old_day_fails_every_time(update, clock):
+    source = _named("a", update, clock)
+    for n in range(5):
+        day = TODAY + timedelta(days=n)
+        source.delivered[("A", day.isoformat())] = 1.0
+        code, reports, err, runs, newest = update(day, source, bad=[date(2026, 12, 5)])
+        assert newest["a"] == f"{day}T00:00:00Z"                    # new data is in
+        assert code == 1                                            # and the fault still shows
+        assert [(r["source_id"], r["status"]) for r in reports] == [("a", "succeeded")]
+        back = day - timedelta(days=60)
+        assert len(err) == 1 and err[0].startswith(f"[fail] a {back}..{day} (weekly re-read): SourceUnavailable")
+        assert [(start, status) for _, start, _, status in runs] == [
+            (runs[0][1], "succeeded"), (back.isoformat(), "failed")]
+        assert runs[0][1] >= "2026-12-22"
+
+
+def test_reread_is_a_second_recorded_run_and_not_repeated_the_next_day(update, clock):
+    source = _named("a", update, clock)
+    source.delivered[("A", TODAY.isoformat())] = 1.0
+    source.delivered[("B", "2026-11-20")] = 7.0                     # delivered late
+    code, reports, err, runs, _ = update(TODAY, source)
+    assert code == 0 and err == []
+    assert [(r["start"], r["end"]) for r in reports] == [("2026-12-22", "2026-12-26"), ("2026-10-27", "2026-12-26")]
+    assert [status for *_, status in runs] == ["succeeded", "succeeded"]
+    assert reports[1]["observations"] == reports[0]["observations"] + 1
+    assert len(update(TODAY + timedelta(days=1), source)[1]) == 1
+
+
+def test_every_source_gets_its_new_days_before_any_reread(update, clock):
+    a, b = _named("a", update, clock), _named("b", update, clock)
+    runs = update(TODAY, a, b)[3]
+    assert [(source, start) for source, start, *_ in runs] == [
+        ("a", "2026-12-22"), ("b", "2026-12-22"), ("a", "2026-10-27"), ("b", "2026-10-27")]
+
+
+def test_no_reread_on_a_day_the_usual_run_failed(update, clock):
+    """It would ask for the same recent days again. It stays due, so the next good day does it."""
+    source = _named("a", update, clock)
+    code, reports, err, runs, _ = update(TODAY, source, bad=[TODAY])
+    assert code == 1 and reports == [] and len(err) == 1 and "re-read" not in err[0]
+    assert [status for *_, status in runs] == ["failed"]
+    assert len(update(TODAY + timedelta(days=1), source)[1]) == 2
+
+
+def test_both_runs_share_one_fetcher_so_the_pause_between_requests_holds(update, clock):
+    a, b = _named("a", update, clock), _named("b", update, clock)
+    update(TODAY, a, b)
+    assert len(update.fetchers) == 2
 
 
 # --- NDBC in January: last year's annual file is not out yet --------------------

@@ -40,7 +40,7 @@ Dates are inclusive UTC dates; a run is limited to 28 days. Do not commit run ou
 
 ## Daily source update on the Mac
 
-`scripts/daily_update.sh` runs `python -m estuary_intelligence.ingest update --source all` against the local store and writes a log to `outputs/logs/`. It is separate from the GitHub Actions workflow above. Each source prints one JSON line. The exit code is 1 if any source failed or was skipped, and the other sources still run.
+`scripts/daily_update.sh` runs `python -m estuary_intelligence.ingest update --source all` against the local store and writes a log to `outputs/logs/`. It is separate from the GitHub Actions workflow above. Each source prints one JSON line, or two when its weekly re-read is due. The exit code is 1 if any source failed or was skipped, and the other sources still run.
 
 **What makes a source fail.** The run is recorded as `failed` in `ingest_runs` with the reason, the log has a `[fail]` line, and rows already stored for the date chunk that failed are left as they were.
 
@@ -57,9 +57,13 @@ In both cases compare the raw response or page with what the source file expects
 
 In a `backfill` over an off-season window this is normal. When links are on the page but none falls in the window, the `notes` in the JSON line say so. In the daily `update` it is unusual, because the window always includes the newest stored day (or today, if predictions are stored further ahead): the provider returned nothing even for a day it gave before. None of the 103 `update` runs up to 2026-12-25 did that. Look at the provider's site.
 
-NCEI leaves an element out of a day that has no value for it. If an element is missing from every day of a response, the note names it.
+NCEI leaves an element out of a day that has no value for it. If an element is missing from every day of a response, the `notes` in the JSON line name it. If the response also has a field the pipeline does not know, that is taken as a renamed element and the run fails.
 
-**Weekly 60-day re-read.** `update` normally starts a few days before the newest stored day of the source. A single station that was silent for longer and then delivers what it missed would keep its gap. So once a week `cmop_saturn`, `ndbc`, `noaa_coops`, `usgs_waterdata` and `ncei_ghcnd` start 60 days back instead. There is nothing to schedule: `update` looks in `ingest_runs` for a succeeded run that covered the last 60 days, and widens this run if there is none in the past 7 days. A `backfill` that covered those days counts. A wide run that failed does not, so the next day tries again. The window is read oldest day first, so until it succeeds a fault in an old day also holds back that source's new days. Do not leave a `[fail]` line for later.
+**Weekly 60-day re-read.** `update` normally starts a few days before the newest stored day of the source. A single station that was silent for longer and then delivers what it missed would keep its gap. So once a week `cmop_saturn`, `ndbc`, `noaa_coops`, `usgs_waterdata` and `ncei_ghcnd` read their last 60 days again.
+
+The re-read is a second run of the same `update` command, with its own JSON line and its own row in `ingest_runs`. It starts only after every source has had its usual run, so a fault in an old day does not hold back new data. If it fails, the log has a `[fail]` line marked `(weekly re-read)`, the exit code is 1, and the next `update` tries again, every day until it succeeds or the bad day is more than 60 days old. Until then gaps in that source may stay open, so look at the reason. A source whose usual run failed gets no re-read that day.
+
+There is nothing to schedule. `update` looks in `ingest_runs` for a succeeded run that covered the last 60 days, and does the re-read if there is none in the past 7 days. A `backfill` that covered those days counts. The usual short run does not.
 
 Measured on 2026-12-26 with the window 2026-10-27 to 2026-12-26, on a busy Mac, into an empty store. "Usual" is the live `update` of 2026-12-25.
 
@@ -71,9 +75,9 @@ Measured on 2026-12-26 with the window 2026-10-27 to 2026-12-26, on a busy Mac, 
 | `ndbc` | 10 | 27 s | 6 s | 1.4 MB |
 | `ncei_ghcnd` | 1 | 6 s | 1 s | under 0.1 MB |
 
-So the re-read adds about five and a half minutes and 40 MB of raw files a week.
+The re-read comes on top of the usual run, so it adds about seven and a half minutes and 47 MB of raw files a week.
 
-Gaps older than 60 days still need a `backfill`. The PostgreSQL route (`python -m estuary_intelligence.pg ingest --mode update`) does not do the weekly re-read yet.
+Gaps older than 60 days still need a `backfill`. The PostgreSQL route (`python -m estuary_intelligence.pg ingest --mode update`) does not do the weekly re-read.
 
 **Check without writing.** `python -m estuary_intelligence.ingest check --source all` makes one small request per source, after reading its index page if it has one. `reachable` is good. `unreachable` means no usable answer. `format_changed` means the site answered but its index page no longer has the links the source needs. `nothing_planned` means there is nothing to request at this time of year. The exit code is 1 for `unreachable` and `format_changed`.
 

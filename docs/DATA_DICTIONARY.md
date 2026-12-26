@@ -113,7 +113,7 @@ Index `obs_var_time (variable, timestamp_utc)`.
 | `observations` | INTEGER | NOT NULL | rows parsed from this page |
 | `note` | TEXT | yes | e.g. `provider reported no data: …`, `not published by NDBC (HTTP 404): …`, `provider reported no data for this window (HTTP 404 no matching results)` (CMOP), `page has no creel rows in this window …` (WDFW) |
 
-**`ingest_runs`** — one row per source per CLI run.
+**`ingest_runs`** — one row per source per CLI run; an `update` that also does the weekly re-read adds a second.
 
 | column | type | null? | meaning |
 |---|---|---|---|
@@ -316,7 +316,7 @@ disk; for eHydro ZIPs the datum is read as above and also written to `.meta.json
   WDFW creel 14 d, WDFW ocean 28 d, CMOP 3 d, ODFW Buoy 10 21 d, NWFSC 366 d (survey years are published after the season),
   ODFW LCR summary 366 d (one PDF per finished year; `plan` selects PDFs by calendar year, so an update re-reads the latest linked year),
   ODFW halibut 90 d (season pages are revised in season and after it — 2016's was last updated Feb 2017; `plan` selects pages by season year, so an update re-reads every season the window touches).
-  Once a week CMOP, NDBC, CO-OPS, USGS and NCEI read the last 60 days instead (`reread_days`; see OPERATIONS.md).
+  Once a week CMOP, NDBC, CO-OPS, USGS and NCEI also read their last 60 days again, in a second run (`reread_days`; see OPERATIONS.md).
   Older revisions are picked up only by re-running `backfill` over that window.
   The newest date is taken across all stations/datasets of the source.
 - **NDBC realtime vs archive:** realtime2, annual and monthly files are all stored under
