@@ -139,10 +139,11 @@ STOPPED_AFTER_DAYS = 30
 # Our own variable names for forecasts end like this (docs/DATA_DICTIONARY.md 3).
 PREDICTED = "_predicted"
 
-# Names used in the charts, for stations whose stored name is missing or hard to read.
+# Plain names, as in the charts, for stations whose stored name is missing or hard to read.
 STATION_NAMES: dict[tuple[str, str], str] = {
     ("cmop_saturn", "saturn02"): "SATURN-02 (offshore buoy)",
     ("cmop_saturn", "saturn03"): "SATURN-03",
+    ("ncei_ghcnd", "USW00094224"): "Astoria airport",
     ("ndbc", "46029"): "Bar buoy",
     ("ndbc", "46243"): "Clatsop Spit buoy",
     ("noaa_coops", "9439040"): "Astoria",
@@ -171,8 +172,9 @@ FISHERY_CHARTS: list[dict[str, Any]] = [
 # meaning is "bad" belong here. These say something else, so their readings stay in:
 #   USGS Provisional / Approved and the ESTIMATED qualifier: how the value was reviewed or made.
 #   NDBC realtime_unqc / ndbc_archive_qc: whether NDBC has checked the file yet.
-#   CO-OPS p / v (preliminary, verified), and its 0/1 data flags, which mark a tolerance test
-#   that tripped or an inferred value, not a reading NOAA rejected.
+#   CO-OPS p / v (preliminary, verified), and its data flags, which mark a tolerance limit that
+#   was exceeded or an inferred value, not a reading NOAA rejected
+#   (https://api.tidesandcurrents.noaa.gov/api/prod/responseHelp.html, read 2026-12-26).
 BAD_FLAGS: dict[str, tuple[str, ...]] = {"cmop_saturn": ("4", "5")}
 
 
@@ -230,7 +232,8 @@ def _fit_to_show(days: dict[str, Day], day: str) -> bool:
     day before to the day after. The second test is for a sensor that has been broken for days
     and drifts back into the possible range for some hours: SATURN-07 read below 0 mg/L of
     oxygen for weeks, and on 2025-08-21 60% of its readings crept just above, a false crash to
-    0.7 mg/L. A real event does not trip either test, because its readings are possible values.
+    0.7 mg/L. The price is an odd good day lost beside a broken stretch. A real low-oxygen event
+    at a working sensor passes both tests, because its readings are possible values.
     """
     around = [days[d] for d in (_shift(day, -1), day, _shift(day, 1)) if d in days]
     return all(2 * sum(d.usable for d in group) >= sum(d.readings for d in group)
