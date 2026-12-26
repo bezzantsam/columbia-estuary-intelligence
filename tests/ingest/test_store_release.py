@@ -10,11 +10,13 @@ import json
 from pathlib import Path
 import shutil
 import sqlite3
+import sys
 import tarfile
 
 import pytest
 
 from estuary_intelligence.ingest.core import INSTANT, SCHEMA_VERSION, Observation, Station, Store
+from estuary_intelligence.ingest.sources import REGISTRY
 
 _PATH = Path(__file__).resolve().parents[2] / "scripts" / "store_release.py"
 _spec = importlib.util.spec_from_file_location("store_release", _PATH)
@@ -238,3 +240,79 @@ def test_pack_raw_size_bound_and_empty(tmp_path):
     assert info["status"] == "skipped_too_large"
     assert not list((tmp_path / "dist").glob("raw-*.tar*"))
     assert sr.pack_raw(tmp_path / "nothing", tmp_path / "dist", "t3")["status"] == "empty"
+
+
+def _raw_file(raw: Path, source: str) -> None:
+    folder = raw / source / "dataset" / "2026-12-21"
+    folder.mkdir(parents=True)
+    (folder / "abc.html").write_text(f"made-up page of {source}")
+
+
+def _names(archive: Path) -> set[str]:
+    with tarfile.open(archive) as tar:
+        return {name.split("/")[1] for name in tar.getnames()}
+
+
+def test_pack_raw_withholds_every_wdfw_and_odfw_source_and_says_why(tmp_path):
+    raw = tmp_path / "raw"
+    for source in REGISTRY:
+        _raw_file(raw, source)
+    info = sr.pack_raw(raw, tmp_path / "dist", "t1", compression="gzip")
+    restricted = {s for s in REGISTRY if s.startswith(("wdfw", "odfw"))}
+    assert len(restricted) >= 8                      # the registry holds both agencies today
+    assert _names(tmp_path / "dist" / "raw-t1.tar.gz") == set(REGISTRY) - restricted
+    assert {w["source"] for w in info["withheld"]} == restricted
+    assert all(w["files"] == 1 for w in info["withheld"])
+    reasons = {w["source"]: w["reason"] for w in info["withheld"]}
+    assert "non-commercial" in reasons["wdfw_crc"] and "All rights reserved" in reasons["odfw_halibut"]
+    assert json.loads((tmp_path / "dist" / "raw-info.json").read_text()) == info
+
+
+def test_pack_raw_includes_restricted_sources_only_when_told_to(tmp_path, capsys):
+    raw = tmp_path / "raw"
+    _raw_file(raw, "noaa_coops")
+    _raw_file(raw, "wdfw_crc")
+    args = ["pack-raw", "--raw-dir", str(raw), "--compression", "gzip", "--out"]
+    assert sr.main([*args, str(tmp_path / "public"), "--label", "t"]) == 0
+    assert _names(tmp_path / "public" / "raw-t.tar.gz") == {"noaa_coops"}
+    assert sr.main([*args, str(tmp_path / "private"), "--label", "t", "--include-restricted"]) == 0
+    assert _names(tmp_path / "private" / "raw-t.tar.gz") == {"noaa_coops", "wdfw_crc"}
+    assert json.loads((tmp_path / "private" / "raw-info.json").read_text())["withheld"] == []
+
+
+def test_a_run_of_only_restricted_sources_packs_nothing(tmp_path):
+    _raw_file(tmp_path / "raw", "odfw_buoy10")
+    info = sr.pack_raw(tmp_path / "raw", tmp_path / "dist", "t", compression="gzip")
+    assert info["status"] == "empty"
+    assert [w["source"] for w in info["withheld"]] == ["odfw_buoy10"]
+    assert not list((tmp_path / "dist").glob("raw-*.tar*"))
+
+
+@pytest.mark.parametrize("source_id, title", [
+    ("wdfw_new_survey", "Weekly survey"),                    # agency only in the id
+    ("coast_crab", "ODFW crab landings by port (PDF)"),      # agency only in the title
+])
+def test_a_newly_registered_agency_source_is_withheld_without_being_listed(tmp_path, monkeypatch, source_id, title):
+    new = type("NewSource", (), {"source_id": source_id, "title": title})
+    monkeypatch.setitem(REGISTRY, source_id, new)
+    _raw_file(tmp_path / "raw", source_id)
+    _raw_file(tmp_path / "raw", "noaa_coops")
+    info = sr.pack_raw(tmp_path / "raw", tmp_path / "dist", "t", compression="gzip")
+    assert [w["source"] for w in info["withheld"]] == [source_id]
+    assert _names(tmp_path / "dist" / "raw-t.tar.gz") == {"noaa_coops"}
+
+
+def test_every_source_that_reads_a_wdfw_or_odfw_site_is_withheld():
+    # Catches a new source whose id and title both forget to name the agency.
+    for source_id, cls in REGISTRY.items():
+        code = Path(sys.modules[cls.__module__].__file__).read_text(encoding="utf-8")
+        if "wdfw.wa.gov" in code or "dfw.state.or.us" in code:
+            assert sr.withheld_reason(source_id, cls.title), f"{source_id} reads an agency site but would be published"
+
+
+def test_no_public_workflow_publishes_restricted_raw_files():
+    for path in (_PATH.parents[1] / ".github" / "workflows").glob("*.yml"):
+        commands = [line.strip() for line in path.read_text(encoding="utf-8").splitlines()
+                    if not line.strip().startswith("#")]
+        assert not [c for c in commands if "--include-restricted" in c], path.name
+        assert not [c for c in commands if c.startswith("data/raw")], f"{path.name} uploads data/raw unfiltered"

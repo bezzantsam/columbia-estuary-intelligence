@@ -5,7 +5,8 @@ name: Store backfill (durable data store)
 # outlasts the 14-day workflow artifacts. See docs/DATA_STORE.md.
 #
 # No secrets: only the workflow's own GITHUB_TOKEN, with contents: write to manage the release.
-# Nothing is committed to the repository. No satellite imagery is ever packed.
+# Nothing is committed to the repository. No satellite imagery is ever packed, and the raw
+# files of WDFW and ODFW are left out because those agencies limit republication.
 #
 # Trigger: run by hand (Actions > Store backfill > Run workflow). It was proven before merge by
 # two runs on claude/durable-store-20261221 (runs 50853946377 and 50854334537, 2026-12-21).
@@ -155,6 +156,7 @@ jobs:
           set -euo pipefail
           stamp=$(date -u +%Y%m%dT%H%M%SZ)
           label="${stamp}-run${GITHUB_RUN_ID}"
+          # This release is public: never add --include-restricted here.
           python scripts/store_release.py pack-raw --raw-dir data/raw --out dist --label "$label"
           note=$(python -c "import json,os; e=os.environ; print(json.dumps({'sources': e['SOURCES'].split(), 'start': e['START'], 'end': e['END'], 'failed_sources': e['FAILED'].split(), 'workflow_run_id': e['GITHUB_RUN_ID'], 'run_attempt': e['GITHUB_RUN_ATTEMPT'], 'event': e['GITHUB_EVENT_NAME'], 'ref': e['GITHUB_REF_NAME']}))")
           args=(--store "$STORE" --out dist --raw-info dist/raw-info.json --run-note "$note")

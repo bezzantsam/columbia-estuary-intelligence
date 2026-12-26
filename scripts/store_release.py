@@ -16,7 +16,9 @@ then moves it into place. It refuses to overwrite an existing store unless ``--f
 
 ``pack-raw`` archives the raw provider responses of one run (``data/raw``) as a separate,
 size-bounded file. Only folders named after a registered ingestion source are included, so
-nothing from ``captures/``, no downloaded bathymetry files and no imagery can get in.
+nothing from ``captures/``, no downloaded bathymetry files and no imagery can get in. Files
+from WDFW and ODFW are left out as well, because those agencies limit republication;
+``--include-restricted`` adds them, for private storage only.
 
 Standard library only. zstd is used through the ``zstd`` command when it is installed
 (GitHub-hosted runners have it); otherwise gzip. See docs/DATA_STORE.md.
@@ -45,6 +47,13 @@ WARN_FRACTION = 0.75                          # manifest carries a warning past 
 DEFAULT_RAW_MAX_BYTES = 1024 ** 3             # uncompressed raw responses packed per run, at most
 # Never packed, whatever folder they are in (imagery and bulk downloads).
 BLOCKED_SUFFIXES = (".tif", ".tiff", ".jp2", ".zip", ".part", ".sqlite")
+# Agencies whose files must not go into a public release, and why. A source belongs to one if
+# its id or title names it, so a new source is covered without being listed here.
+RESTRICTED_AGENCIES = {
+    "wdfw": "WDFW allows its documents to be passed on only for non-commercial use and with a set "
+            "notice (wdfw.wa.gov/privacy, section H)",
+    "odfw": 'ODFW pages say "All rights reserved"',
+}
 # Timestamp column per table, for first/last values in the manifest.
 TIME_COLUMNS = {
     "observations": "timestamp_utc", "raw_files": "retrieved_at_utc",
@@ -337,42 +346,55 @@ def restore(archive: Path, manifests: list[Path] | Path, store: Path, force: boo
 
 # ----------------------------------------------------------------------------- raw archive
 
-def allowed_raw_dirs() -> set[str]:
-    """Top-level ``data/raw`` folders that may be packed: one per registered source."""
+def raw_sources() -> dict[str, str]:
+    """Top-level ``data/raw`` folders that hold source files: every registered source and its title."""
     sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "src"))
     try:
         from estuary_intelligence.ingest.sources import REGISTRY
         from estuary_intelligence.ingest.bathymetry_catalog import SOURCE_ID
     finally:
         sys.path.pop(0)
-    return set(REGISTRY) | {SOURCE_ID}
+    return {**{source_id: cls.title for source_id, cls in REGISTRY.items()}, SOURCE_ID: "Bathymetry catalog"}
+
+
+def withheld_reason(source_id: str, title: str = "") -> str | None:
+    """Why this source's files may not be published, or None if they may."""
+    text = f"{source_id} {title}".lower()
+    return next((why for agency, why in RESTRICTED_AGENCIES.items() if agency in text), None)
 
 
 def pack_raw(raw_dir: Path, out_dir: Path, label: str, compression: str = "auto",
-             max_bytes: int = DEFAULT_RAW_MAX_BYTES, allowed: set[str] | None = None) -> dict:
+             max_bytes: int = DEFAULT_RAW_MAX_BYTES, include_restricted: bool = False) -> dict:
     """Archive one run's raw responses as ``raw-<label>.tar.<ext>``.
 
-    Returns a small description (also written as ``raw-info.json``). When there is nothing to
-    pack, or the files exceed ``max_bytes``, no archive is written and ``status`` says why; the
-    store is unaffected either way (it records each response's SHA-256 and source URL).
+    Returns a small description (also written as ``raw-info.json``). Files that may not be
+    republished are left out and listed under ``withheld`` unless ``include_restricted`` is set,
+    which is for private storage only. When there is nothing to pack, or the files exceed
+    ``max_bytes``, no archive is written and ``status`` says why; the store is unaffected either
+    way (it records each response's SHA-256 and source URL).
     """
     raw_dir, out_dir = Path(raw_dir), Path(out_dir)
-    allowed = allowed_raw_dirs() if allowed is None else set(allowed)
+    sources = raw_sources()
     out_dir.mkdir(parents=True, exist_ok=True)
-    files, skipped = [], []
+    files, skipped, withheld = [], [], []
     if raw_dir.is_dir():
         for top in sorted(p for p in raw_dir.iterdir() if p.is_dir()):
-            if top.name not in allowed:
+            if top.name not in sources:
                 skipped.append(top.name)
                 continue
-            for path in sorted(p for p in top.rglob("*") if p.is_file() and not p.is_symlink()):
+            found = sorted(p for p in top.rglob("*") if p.is_file() and not p.is_symlink())
+            reason = withheld_reason(top.name, sources[top.name])
+            if reason and not include_restricted:
+                withheld.append({"source": top.name, "files": len(found), "reason": reason})
+                continue
+            for path in found:
                 if path.name.lower().endswith(BLOCKED_SUFFIXES):
                     skipped.append(str(path.relative_to(raw_dir)))
                     continue
                 files.append(path)
     total = sum(p.stat().st_size for p in files)
     info: dict = {"label": label, "files": len(files), "uncompressed_bytes": total,
-                  "skipped": skipped[:50], "max_bytes": max_bytes}
+                  "skipped": skipped[:50], "withheld": withheld, "max_bytes": max_bytes}
     if not files:
         info["status"] = "empty"
     elif total > max_bytes:
@@ -443,6 +465,8 @@ def main(argv: list[str] | None = None) -> int:
     w.add_argument("--label", required=True)
     w.add_argument("--compression", choices=["auto", "zstd", "gzip"], default="auto")
     w.add_argument("--max-bytes", type=int, default=DEFAULT_RAW_MAX_BYTES)
+    w.add_argument("--include-restricted", action="store_true",
+                   help="also pack WDFW and ODFW files; only for an archive kept in private storage")
     args = p.parse_args(argv)
     try:
         if args.command == "pack":
@@ -458,7 +482,8 @@ def main(argv: list[str] | None = None) -> int:
                   f"schema {manifest.get('schema_version')}, built {manifest['built_at_utc']}, "
                   f"SHA-256 {manifest['store']['sha256']} (verified against {manifest['_manifest_file']})")
         else:
-            info = pack_raw(args.raw_dir, args.out, args.label, args.compression, args.max_bytes)
+            info = pack_raw(args.raw_dir, args.out, args.label, args.compression, args.max_bytes,
+                            args.include_restricted)
             print(json.dumps(info))
     except StoreReleaseError as exc:
         print(f"[fail] {exc}", file=sys.stderr)
