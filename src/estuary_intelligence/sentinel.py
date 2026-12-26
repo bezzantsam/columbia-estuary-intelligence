@@ -30,12 +30,29 @@ import requests
 
 STAC_SEARCH = "https://earth-search.aws.element84.com/v1/search"
 COLLECTION = "sentinel-2-c1-l2a"
-ASSETS = {"green": "green", "red": "red", "nir": "nir", "scl": "scl"}
+ASSETS = {"green": "green", "red": "red", "nir": "nir", "swir16": "swir16", "scl": "scl"}
 # Exclude no-data, defective/saturated, cloud shadow, unclassified/cloud,
 # cirrus, and snow/ice. Class 2 dark pixels are deliberately excluded because
 # they can be shadow or dark water. Classes 4/5/6 remain as clear candidates.
 CLEAR_SCL = (4, 5, 6)
 WATER_SCL = 6
+# Digital number 0 is the no-data code. 1 is the lowest number the product can store, reflectance
+# -0.0999 after the -0.1 offset; anything darker is clamped to it, so it is a limit, not a measurement.
+# Every number above it is one. ESA added the offset so that the slightly negative reflectances that
+# noise and atmospheric correction leave over dark surfaces are kept: dropping them keeps only the
+# brighter part of dark water and raises every median.
+FLOOR_DN = 1
+# Haze and sun-glint measure: median reflectance at 1.6 um (band B11) over offshore water.
+# Water absorbs so strongly at 1.6 um that it stays dark even when loaded with sediment, so light
+# that does come back there was added at or above the surface: haze, thin cloud, sun glint or foam.
+# NIR cannot make that split, because sediment brightens it too. The limit is the published one for
+# coastal water: 2.15% at 1640 nm, the equivalent of the 2.7% NIR cloud test used at sea (Wang and
+# Shi 2006, doi:10.1109/TGRS.2006.876293); ACOLITE masks non-water at 0.0215 near 1600 nm by default.
+# Both apply it before aerosol correction; this product has had some haze removed already, so what
+# exceeds the limit here is what the correction left behind.
+HAZE_SWIR16_LIMIT = 0.0215
+# Seaward of both Columbia jetties and the surf line, so no tidal flat, beach or breaker is judged.
+OFFSHORE_WEST_OF_LON = -124.09
 
 
 def load_aoi(path: str | Path) -> dict:
@@ -160,6 +177,29 @@ def _valid_asset_href(asset: dict) -> str:
     return href
 
 
+def water_index(green: np.ndarray, nir: np.ndarray) -> np.ndarray:
+    """NDWI, (green - NIR) / (green + NIR), with each band floored at zero.
+
+    A reflectance below zero means "not measurably above zero". Left negative it would push the index
+    outside -1 to 1 and, near a zero sum, to any size. Floored, dark water with no measurable NIR
+    reads 1, the ceiling. Where neither band is above zero the index has no value (NaN).
+    """
+    g, n = np.maximum(green, 0), np.maximum(nir, 0)
+    total = g + n
+    return np.divide(g - n, total, out=np.full(total.shape, np.nan, dtype="float32"), where=total > 1e-6)
+
+
+def offshore_mask(aoi: dict, crs: Any, shape: tuple[int, int], affine: Any) -> np.ndarray:
+    """Pixels of the grid west of OFFSHORE_WEST_OF_LON, within the bounds of the AOI."""
+    west, south, east, north = rasterio.features.bounds(aoi)
+    limit = min(east, OFFSHORE_WEST_OF_LON)
+    if limit <= west:
+        return np.zeros(shape, dtype=bool)
+    ring = [[west, south], [limit, south], [limit, north], [west, north], [west, south]]
+    box = transform_geom("EPSG:4326", crs, {"type": "Polygon", "coordinates": [ring]})
+    return geometry_mask([box], out_shape=shape, transform=affine, invert=True)
+
+
 def process_item(item: dict, aoi: dict, ndwi_threshold: float = 0.0) -> tuple[dict, np.ndarray, np.ndarray]:
     """Read only AOI windows from public COGs and calculate optical proxies."""
     row, ndwi, ndwi_water, _ = process_item_with_masks(item, aoi, ndwi_threshold)
@@ -170,8 +210,8 @@ def process_item_with_masks(item: dict, aoi: dict, ndwi_threshold: float = 0.0) 
     """As process_item, and also return the quality layers on the same grid.
 
     masks: ``scl`` (Scene Classification Layer, nearest-neighbour on the 10 m grid),
-    ``inside`` (AOI), ``valid`` (inside, all bands present, SCL class 4/5/6,
-    reflectance in range).
+    ``inside`` (AOI), ``valid`` (inside, SCL class 4/5/6, a measured value in all
+    three bands: above FLOOR_DN and at most reflectance 1.5).
     """
     assets = item.get("assets", {})
     missing = [name for name in ASSETS.values() if name not in assets]
@@ -198,31 +238,37 @@ def process_item_with_masks(item: dict, aoi: dict, ndwi_threshold: float = 0.0) 
                 if ds.crs != red_ds.crs:
                     raise ValueError(f"{name} band CRS differs from red band")
                 raw = ds.read(1, window=window, boundless=True, fill_value=0).astype("float32")
-                mask = ds.read_masks(1, window=window, boundless=True) > 0
+                mask = (ds.read_masks(1, window=window, boundless=True) > 0) & (raw > FLOOR_DN)
                 scale, offset = _asset_scale_offset(assets[ASSETS[name]])
                 return raw * scale + offset, mask
         green, green_mask = read_scaled("green")
         red, red_mask = read_scaled("red")
         nir, nir_mask = read_scaled("nir")
-        with rasterio.open(source["scl"]) as scl_ds:
-            scl = np.zeros((height, width), dtype="uint8")
-            reproject(
-                source=rasterio.band(scl_ds, 1), destination=scl,
-                src_transform=scl_ds.transform, src_crs=scl_ds.crs,
-                dst_transform=out_transform, dst_crs=red_ds.crs,
-                resampling=Resampling.nearest, src_nodata=0, dst_nodata=0,
-            )
+        def read_20m(name: str) -> np.ndarray:
+            """A 20 m layer as stored, nearest neighbour on the 10 m grid; 0 where it has no data."""
+            with rasterio.open(source[name]) as ds:
+                values = np.zeros((height, width), dtype=ds.dtypes[0])
+                reproject(
+                    source=rasterio.band(ds, 1), destination=values,
+                    src_transform=ds.transform, src_crs=ds.crs,
+                    dst_transform=out_transform, dst_crs=red_ds.crs,
+                    resampling=Resampling.nearest, src_nodata=0, dst_nodata=0,
+                )
+            return values
+        scl = read_20m("scl")
+        swir16_dn = read_20m("swir16")
+        scale, offset = _asset_scale_offset(assets[ASSETS["swir16"]])
+        swir16 = swir16_dn.astype("float32") * scale + offset
         inside = geometry_mask([geom_proj], out_shape=(height, width), transform=out_transform, invert=True)
         valid = inside & green_mask & red_mask & nir_mask & np.isin(scl, CLEAR_SCL)
-        valid &= np.isfinite(green) & np.isfinite(red) & np.isfinite(nir)
-        valid &= (green > 0) & (red > 0) & (nir >= 0)
         valid &= (green <= 1.5) & (red <= 1.5) & (nir <= 1.5)
-        ndwi = np.full(green.shape, np.nan, dtype="float32")
-        denom = green + nir
-        idx = valid & (denom > 1e-6)
-        ndwi[idx] = (green[idx] - nir[idx]) / denom[idx]
-        ndwi_water = idx & (ndwi > ndwi_threshold)
+        ndwi = water_index(green, nir)
+        ndwi[~valid] = np.nan
+        ndwi_water = ndwi > ndwi_threshold
         scl_water = valid & (scl == WATER_SCL)
+        # Judged on the scene classification's water, not on NDWI water: haze lifts NIR above green,
+        # so NDWI drops exactly the hazy pixels this has to see.
+        offshore = scl_water & (swir16_dn > FLOOR_DN) & offshore_mask(aoi, red_ds.crs, scl.shape, out_transform)
         def median(values: np.ndarray, mask: np.ndarray) -> float | None:
             return float(np.median(values[mask])) if mask.any() else None
         ratio = np.full(green.shape, np.nan, dtype="float32")
@@ -244,6 +290,10 @@ def process_item_with_masks(item: dict, aoi: dict, ndwi_threshold: float = 0.0) 
             "median_red_reflectance_ndwi_water": median(red, ndwi_water),
             "median_green_reflectance_ndwi_water": median(green, ndwi_water),
             "median_red_green_ratio_ndwi_water": median(ratio, ndwi_water),
+            "offshore_water_pixel_count": int(offshore.sum()),
+            "median_swir16_reflectance_offshore_water": median(swir16, offshore),
+            "offshore_water_fraction_above_haze_limit":
+                float((swir16[offshore] > HAZE_SWIR16_LIMIT).mean()) if offshore.any() else None,
             "reflectance_scale_offset_source": "STAC raster:bands scale/offset, band-specific",
             "quality_mask": "SCL classes 4/5/6; class 2, clouds, shadow, cirrus, snow, defective excluded",
             "interpretation": "exploratory optical proxies only; not calibrated turbidity, plume extent, or fishing prediction",

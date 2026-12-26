@@ -3,7 +3,7 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>Columbia River plume</title>
+<title>Columbia River mouth: Sentinel-2 passes</title>
 <style>
   :root { color-scheme: dark; --page: #07090c; --panel: #11151b; --line: rgba(255,255,255,0.10);
           --ink: #eef1f4; --ink-2: #9aa3ad; --accent: #7fd1c4; }
@@ -43,6 +43,10 @@
             border-radius: 10px; padding: 9px 11px; font-size: 11.5px; width: 240px; }
   .legend .bar { height: 10px; border-radius: 3px; margin: 6px 0 3px; }
   .legend .ends { display: flex; justify-content: space-between; color: var(--ink-2); font-variant-numeric: tabular-nums; }
+  .legend .key { display: flex; align-items: center; gap: 7px; margin-top: 6px; color: var(--ink-2); }
+  .legend .key i { width: 12px; height: 12px; border-radius: 3px; flex: none; }
+  .rejected { position: absolute; top: 48px; left: 12px; right: 12px; margin: 0 auto; width: fit-content; max-width: 560px;
+              padding: 9px 14px; border-radius: 10px; background: #5c1f1b; color: #fff; font-size: 13px; text-align: center; }
   aside { display: grid; gap: 10px; }
   .scenes { display: grid; gap: 6px; }
   .scenes button { text-align: left; border: 1px solid var(--line); background: var(--panel); color: var(--ink);
@@ -54,6 +58,7 @@
   .play { width: 100%; margin-bottom: 8px; border: 1px solid var(--accent); background: #16222a; color: var(--ink);
           border-radius: 8px; padding: 9px 12px; font: inherit; font-weight: 600; cursor: pointer; }
   .scenes small { color: var(--ink-2); font-variant-numeric: tabular-nums; }
+  .scenes small.bad { color: #f2a59d; font-weight: 600; }
   .card { background: var(--panel); border: 1px solid var(--line); border-radius: 10px; padding: 12px 14px; }
   .card h2 { font-size: 12px; text-transform: uppercase; letter-spacing: 0.07em; color: var(--ink-2); font-weight: 600; margin: 0 0 8px; }
   .fact { display: flex; justify-content: space-between; align-items: baseline; gap: 10px; padding: 6px 0; border-top: 1px solid var(--line); }
@@ -70,7 +75,7 @@
 <main>
   <header>
     <div>
-      <h1>Columbia River plume</h1>
+      <h1>Columbia River mouth: Sentinel-2 passes</h1>
       <p id="sub"></p>
       <p><a href="../dashboard/index.html" style="color:var(--accent)">Open the data dashboard</a></p>
     </div>
@@ -90,6 +95,7 @@
       <div id="places"></div>
       <div class="scale" id="scale"></div>
       <div class="legend" id="legend"></div>
+      <div class="rejected" id="rejected" role="status" hidden></div>
     </div>
     <aside>
       <button type="button" id="play" class="play" aria-pressed="false">▶ Play passes in order</button>
@@ -97,6 +103,10 @@
       <div class="card">
         <h2>At the moment of the image</h2>
         <div id="facts"></div>
+      </div>
+      <div class="card">
+        <h2>Checks on this pass</h2>
+        <div id="checks"></div>
       </div>
       <div class="card note" id="read"></div>
     </aside>
@@ -111,11 +121,16 @@ const $ = (tag, attrs = {}, text) => { const el = document.createElement(tag);
   if (text !== undefined) el.textContent = text; return el; };
 const num = (v, d = 0) => v.toLocaleString('en-US', { minimumFractionDigits: d, maximumFractionDigits: d });
 const fmt = (iso, opts) => new Intl.DateTimeFormat('en-US', { timeZone: PT, ...opts }).format(Date.parse(iso));
-const STATE = { scene: DATA.scenes.length - 1, mode: 'split', pos: 50 };
 const el = id => document.getElementById(id);
+const imageOk = DATA.scenes.filter(s => !s.status.image_rejected).length;
+const pending = DATA.scenes.filter(s => s.status.review_pending).length;
+/* open on the latest pass whose image was not rejected */
+const latest = DATA.scenes.map(s => !s.status.image_rejected).lastIndexOf(true);
+const STATE = { scene: latest >= 0 ? latest : DATA.scenes.length - 1, mode: 'split', pos: 50 };
 
-document.getElementById('sub').textContent =
-  `${DATA.scenes.length} clear Sentinel-2 passes over the river mouth, ${num(DATA.width_km)} km across at ${DATA.resolution_m} m per pixel.`;
+el('sub').textContent =
+  `${DATA.scenes.length} Sentinel-2 passes, ${num(DATA.width_km)} km across at ${DATA.resolution_m} m per pixel. ` +
+  `${imageOk} passed the automated image checks, ${DATA.scenes.length - imageOk} did not. ${pending} not reviewed by a person.`;
 
 /* places, scale bar, legend: fixed for every scene */
 for (const p of DATA.places) {
@@ -133,15 +148,25 @@ legend.append($('div', {}, 'Red-band surface reflectance over water'));
 legend.append($('div', { class: 'bar', style: 'background:linear-gradient(90deg,' +
   DATA.proxy_ramp.map(([s, c]) => `${c} ${s * 100}%`).join(',') + ')' }));
 const ends = $('div', { class: 'ends' });
-ends.append($('span', {}, `${DATA.proxy_range[0].toFixed(2)} clearer`), $('span', {}, `more turbid ${DATA.proxy_range[1].toFixed(2)}+`));
+ends.append($('span', {}, `${DATA.proxy_range[0].toFixed(2)} or less`), $('span', {}, `${DATA.proxy_range[1].toFixed(2)} or more`));
 legend.append(ends);
+const words = $('div', { class: 'ends' });
+words.append($('span', {}, 'lower red reflectance'), $('span', {}, 'higher red reflectance'));
+legend.append(words);
+for (const [colour, text] of [[DATA.haze_colour, 'Water not judged: haze, glint, foam, thin cloud or shoreline'],
+                              [DATA.cloud_colour, 'Cloud or cloud shadow']]) {
+  const key = $('div', { class: 'key' });
+  key.append($('i', { style: `background:${colour}` }), $('span', {}, text));
+  legend.append(key);
+}
 
 const sceneBtns = DATA.scenes.map((s, i) => {
   const b = $('button', { type: 'button' });
   b.append($('span', {}, fmt(s.acquired_utc, { month: 'short', day: 'numeric', year: 'numeric' })));
   const c = s.context;
-  b.append($('small', {}, [c.tide_direction ? `${c.tide_direction} tide` : null,
-    c.flow_m3s !== null ? `${num(c.flow_m3s)} m³/s` : null].filter(Boolean).join(' · ')));
+  b.append(s.status.image_rejected ? $('small', { class: 'bad' }, 'Image rejected')
+    : $('small', {}, [c.tide_direction ? `${c.tide_direction} tide` : null,
+      c.flow_m3s !== null ? `${num(c.flow_m3s)} m³/s` : null].filter(Boolean).join(' · ')));
   b.addEventListener('click', () => { stopPlay(); STATE.scene = i; render(); });
   el('scenes').append(b);
   return b;
@@ -187,22 +212,33 @@ function render() {
       c.flow_ft3s ? `${num(c.flow_ft3s)} ft³/s, tides filtered out` : ''),
     fact('Wind at Astoria', c.wind_ms !== null ? `${c.wind_ms.toFixed(1)} m/s` : 'No reading',
       c.wind_ms !== null && c.wind_direction_deg !== null && c.wind_direction_deg !== undefined ? `from ${compass(c.wind_direction_deg)}` : ''));
+  const why = s.status.image_failed.join('; '), missing = s.status.station_missing;
+  el('rejected').hidden = !s.status.image_rejected;
+  el('rejected').textContent = `Rejected by automated checks: ${why}. Its water is not put on the colour scale.`;
+  el('checks').replaceChildren(
+    fact('Image', s.status.image_rejected ? 'Rejected' : 'Passed', 'automated checks, study area only'),
+    ...(why ? [$('p', { class: 'note', style: 'margin:4px 0' }, `Failed: ${why}.`)] : []),
+    ...(missing.length ? [fact('Station readings', 'Incomplete', missing.join('; '))] : []),
+    fact('Human review', s.status.review_pending ? 'Not done' : 'Done',
+      s.status.review_pending ? 'not reviewed by a person' : ''));
   const st = s.stats, read = el('read');
   read.replaceChildren();
   const p1 = $('p', { style: 'margin:0 0 8px' });
   p1.append($('strong', {}, 'How to read it. '),
-    'Muddy river water reflects more red light than clear ocean water, so it shows lighter. ' +
-    'The colour scale is the same for every pass.');
+    'Lighter means the water sent back more red light. Suspended sediment raises it; so do faint haze and glint, foam and ' +
+    'a shallow bottom, and this layer cannot tell them apart. The colour scale is the same for every pass.');
   const p2 = $('p', { style: 'margin:0' });
   p2.append($('strong', {}, 'What it is not. '),
-    'This is an uncalibrated optical proxy. It is not measured turbidity or sediment, sun glint and thin cloud brighten it too, ' +
+    'This is an uncalibrated optical proxy. It is not measured turbidity or sediment, it does not mark the edge of the river plume, ' +
     'and it has not been checked against water samples.');
   read.append(p1, p2);
-  if (st.red_median_water !== null) {
-    read.append($('p', { style: 'margin:8px 0 0' },
-      `This pass: median ${st.red_median_water.toFixed(3)}, 95th percentile ${st.red_p95_water.toFixed(3)} over ` +
-      `${num(st.water_pixels)} water pixels; ${(st.cloud_pixels / st.data_pixels * 100).toFixed(1)}% of the frame is cloud or shadow.`));
-  }
+  const share = (part, whole) => `${(part / whole * 100).toFixed(1)}%`;
+  read.append($('p', { style: 'margin:8px 0 0' },
+    (st.red_median_water === null ? 'This pass: no red values are given. '
+      : `This pass: median red reflectance ${st.red_median_water.toFixed(3)}, 95th percentile ${st.red_p95_water.toFixed(3)} over ` +
+        `${num(st.water_pixels - st.haze_pixels)} water pixels. `) +
+    (st.water_pixels ? `${share(st.haze_pixels, st.water_pixels)} of the water in this frame is above the haze and glint limit ` +
+      `(${DATA.haze_limit} at 1.6 µm); ` : '') + `${share(st.cloud_pixels, st.data_pixels)} of the frame is cloud or shadow.`));
   el('foot').textContent = `${s.tiles.join(' + ')} · ${DATA.attribution} Flow is at Port Westward, about 56 km upstream.`;
 }
 

@@ -378,7 +378,7 @@ def test_every_scene_record_hash_equals_the_file_and_the_path_is_relative(loaded
         assert not path.is_absolute() and ".." not in path.parts and not record_path.startswith(("/", "~"))
         assert record_path == f"results/first_scenes/{scene_id}/first_scene_record.json"
         assert hashlib.sha256((REPO_ROOT / path).read_bytes()).hexdigest() == record_sha
-        assert version == json.loads((REPO_ROOT / path).read_text(encoding="utf-8"))["schema_version"] == "1.1"
+        assert version == json.loads((REPO_ROOT / path).read_text(encoding="utf-8"))["schema_version"] == "1.2"
         assert (mode, source, status, requests, written) == ("scene_load", "scene_records", "succeeded", N_REAL, N_REAL)
     # All point at the run of the latest load, which exists once.
     assert _one(conn, "SELECT count(DISTINCT load_run_id) FROM cei.scene WHERE data_origin = 'real'") == 1

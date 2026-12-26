@@ -5,9 +5,10 @@ from estuary_intelligence import plume_view as pv
 
 
 def _bands():
-    red = np.array([[0.00, 0.03, 0.06, 0.20], [np.nan, 0.03, 0.03, 0.03]], "float32")
+    red = np.array([[-0.002, 0.03, 0.06, 0.20], [np.nan, 0.03, 0.03, 0.03]], "float32")
     scl = np.array([[6, 6, 6, 6], [0, 4, 9, 6]], "uint8")   # water x4 / none, land, cloud, water
-    return {"red": red, "green": red.copy(), "blue": red.copy(), "scl": scl}
+    swir16 = np.array([[-0.001, 0.002, 0.002, 0.06], [np.nan, 0.2, 0.2, 0.004]], "float32")   # [0, 3] is hazy
+    return {"red": red, "green": red.copy(), "blue": red.copy(), "swir16": swir16, "scl": scl}
 
 
 def test_ramp_is_clipped_to_the_fixed_range_and_monotonic_in_brightness():
@@ -18,17 +19,62 @@ def test_ramp_is_clipped_to_the_fixed_range_and_monotonic_in_brightness():
     assert list(brightness) == sorted(brightness)
 
 
-def test_water_colour_only_paints_classified_water_with_positive_reflectance():
+def test_water_colour_paints_only_classified_water_without_haze():
     bands = _bands()
     base = pv.true_colour(bands)
     img, stats = pv.water_colour(bands, base)
     assert tuple(img[1, 0]) == (16, 18, 22)                       # no tile data
     assert tuple(img[1, 2]) == (118, 124, 134)                    # cloud stays flat grey
     assert img[1, 1, 0] == img[1, 1, 1] == img[1, 1, 2]           # land is grey, never on the colour scale
-    assert tuple(img[0, 2]) == pv.PROXY_RAMP[-1][1] == tuple(img[0, 3])
-    # red == 0 is not a usable reflectance, so that water pixel is not counted or painted.
-    assert stats["water_pixels"] == 4 and stats["cloud_pixels"] == 1 and stats["data_pixels"] == 7
-    assert abs(stats["red_median_water"] - 0.045) < 1e-6
+    assert tuple(img[0, 2]) == pv.PROXY_RAMP[-1][1]
+    # Dark water whose red came out slightly below zero is water: painted at the dark end and counted.
+    assert tuple(img[0, 0]) == pv.PROXY_RAMP[0][1]
+    # Bright at 1.6 um over water is haze, cloud, glint or foam: flat grey, never the bright end of the scale.
+    assert tuple(img[0, 3]) == pv.HAZE_COLOUR
+    assert stats["water_pixels"] == 5 and stats["haze_pixels"] == 1
+    assert stats["cloud_pixels"] == 1 and stats["data_pixels"] == 7
+    assert abs(stats["red_median_water"] - 0.03) < 1e-6
+
+
+def test_a_rejected_scene_is_never_painted_on_the_colour_scale():
+    bands = _bands()
+    img, stats = pv.water_colour(bands, pv.true_colour(bands), rejected=True)
+    assert {tuple(img[r, c]) for r, c in ((0, 0), (0, 1), (0, 2), (0, 3), (1, 3))} == {pv.HAZE_COLOUR}
+    assert stats["red_median_water"] is None and stats["red_p95_water"] is None
+
+
+def _record(**failed):
+    checks = {name: True for name in ("clear_water_fraction_at_least_minimum", "water_level_matched", "wind_matched",
+                                      "discharge_matched", "tile_covers_aoi", "offshore_haze_measure_within_limit")}
+    checks.update({name: False for name in failed})
+    return {"usability": {"checks": checks, "manual_review": "pending: inspect the preview"}}
+
+
+def test_scene_status_separates_a_rejected_image_from_a_missing_station_reading():
+    passed = pv.scene_status(_record())
+    assert passed == {"image_rejected": False, "image_failed": [], "station_missing": [], "review_pending": True}
+    hazy = pv.scene_status(_record(offshore_haze_measure_within_limit=False, wind_matched=False))
+    assert hazy["image_rejected"] is True
+    # The reason given for a rejected image names only what is wrong with the image.
+    assert hazy["image_failed"] == ["haze, thin cloud or sun glint over most of the offshore water in view"]
+    assert hazy["station_missing"] == ["no wind reading"]
+    calm = pv.scene_status(_record(wind_matched=False))
+    assert calm["image_rejected"] is False and calm["station_missing"] == ["no wind reading"]
+    # A check this page has no wording for is shown by its own name and rejects the image.
+    unknown = _record()
+    unknown["usability"]["checks"]["synthetic_new_check"] = False
+    assert pv.scene_status(unknown)["image_failed"] == ["synthetic_new_check"]
+    assert pv.scene_status(unknown)["image_rejected"] is True
+
+
+def test_page_and_video_wording_says_what_is_measured_and_shows_rejections():
+    page = pv.TEMPLATE.read_text(encoding="utf-8")
+    text = page.lower()
+    for claim in ("more turbid", "clearer", "clear sentinel-2 passes", "muddy"):
+        assert claim not in text, claim
+    for needed in ("lower red reflectance", "higher red reflectance", "passed the automated image checks",
+                   "rejected by automated checks", "not reviewed by a person"):
+        assert needed in text, needed
 
 
 def test_same_pass_keeps_only_tiles_of_that_acquisition_inshore_first():
@@ -75,8 +121,13 @@ def test_video_frame_has_both_pictures_and_an_even_size_for_the_encoder():
     bands = _bands()
     base = pv.true_colour(bands)
     proxy, _ = pv.water_colour(bands, base)
-    frame = pv.video_frame(base, proxy, "2025-04-14T19:22:02+00:00", {"flow_ft3s": 1.0, "tide_direction": "falling"})
+    context = {"flow_ft3s": 1.0, "tide_direction": "falling"}
+    status = pv.scene_status(_record())
+    frame = pv.video_frame(base, proxy, "2025-04-14T19:22:02+00:00", context, status)
     w, h = pv.VIDEO_PANEL
+    rejected = pv.video_frame(base, proxy, "2025-04-14T19:22:02+00:00", context,
+                              pv.scene_status(_record(offshore_haze_measure_within_limit=False)))
+    assert rejected.size == frame.size and rejected.tobytes() != frame.tobytes()     # the rejection is written on it
     assert frame.size == (2 * w, h + pv.VIDEO_CAPTION_H) and frame.size[0] % 8 == 0 and frame.size[1] % 8 == 0
     assert frame.getpixel((w + w // 4, h // 8)) == pv.PROXY_RAMP[1][1] or frame.getpixel((w + 10, h - 10)) != (12, 14, 18)
 

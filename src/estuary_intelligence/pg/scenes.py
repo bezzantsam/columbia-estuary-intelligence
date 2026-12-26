@@ -1,6 +1,6 @@
 """Load ``first_scene_record.json`` files into the ``cei.scene*`` tables.
 
-Reads the Sentinel-2 record (schema 1.1, ``first_scene_sentinel.py``) and the PlanetScope
+Reads the Sentinel-2 record (schema 1.1 or 1.2, ``first_scene_sentinel.py``) and the PlanetScope
 record (schema 1.0, ``first_scene.py``) and writes ``scene``, ``scene_check``,
 ``scene_feature``, ``scene_condition`` and ``scene_tide_change`` exactly as mapped in
 ``docs/iee505/DATA_MODEL.md`` sections 3.8-3.12.

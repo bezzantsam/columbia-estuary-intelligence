@@ -1,7 +1,12 @@
 from datetime import date
 
+import numpy as np
 import pytest
+import rasterio
+from rasterio.transform import from_origin
+from rasterio.warp import transform, transform_geom
 
+from estuary_intelligence import sentinel
 from estuary_intelligence.sentinel import (
     COLLECTION, STAC_SEARCH, _asset_scale_offset, _valid_asset_href,
     search_scenes, select_scene,
@@ -124,3 +129,120 @@ def test_missing_cloud_cover_does_not_break_selection_and_signed_assets_are_refu
     assert select_scene(items, aoi)["id"] == "clear"
     with pytest.raises(ValueError, match="signed"):
         _valid_asset_href({"href": "https://sentinel-cogs.s3.us-west-2.amazonaws.com/B04.tif?X-Amz-Signature=x"})
+
+
+# --- pixel rule, on a small obviously synthetic scene (20 m blocks of constant digital numbers) ---
+
+def _synthetic_scene(tmp_path, monkeypatch, blocks, *, offshore_blocks=0):
+    """Write a one-row Sentinel-like scene and return (item, aoi).
+
+    ``blocks`` holds one dict of digital numbers (green, red, nir, swir16, scl) per 20 m block.
+    The first ``offshore_blocks`` of them lie west of the offshore limit, the others east of it.
+    """
+    limit_x, limit_y = transform("EPSG:4326", "EPSG:32610", [sentinel.OFFSHORE_WEST_OF_LON], [46.26])
+    left, top, rows = limit_x[0] - 20 * offshore_blocks, limit_y[0], 8
+    assets = {}
+    for name in ("green", "red", "nir", "swir16", "scl"):
+        size = 10 if name in ("green", "red", "nir") else 20
+        line = np.repeat([block[name] for block in blocks], 20 // size)
+        data = np.tile(line, (rows * 20 // size, 1)).astype("uint8" if name == "scl" else "uint16")
+        path = tmp_path / f"{name}.tif"
+        with rasterio.open(path, "w", driver="GTiff", width=data.shape[1], height=data.shape[0], count=1,
+                           dtype=data.dtype, crs="EPSG:32610", transform=from_origin(left, top, size, size)) as dst:
+            dst.write(data, 1)
+        assets[name] = {"href": str(path)}
+        if name != "scl":
+            assets[name]["raster:bands"] = [{"nodata": 0, "scale": 0.0001, "offset": -0.1}]
+    monkeypatch.setattr(sentinel, "_valid_asset_href", lambda asset: asset["href"])
+    right, bottom = left + 20 * len(blocks), top - 20 * rows
+    ring = [(left, top), (right, top), (right, bottom), (left, bottom), (left, top)]
+    aoi = transform_geom("EPSG:32610", "EPSG:4326", {"type": "Polygon", "coordinates": [ring]}, precision=9)
+    return {"id": "SYNTHETIC_S2", "properties": {"datetime": "2026-01-19T19:21:42Z"}, "assets": assets}, aoi
+
+
+def _block(green=1250, red=1080, nir=1020, swir16=1010, scl=6):
+    return {"green": green, "red": red, "nir": nir, "swir16": swir16, "scl": scl}
+
+
+PER_BLOCK = 2 * 16      # 10 m pixels in one 20 m block over the eight rows
+
+
+def test_dark_water_with_slightly_negative_near_infrared_is_kept(tmp_path, monkeypatch):
+    # Two blocks of dark clear water (NIR -0.0012) and one brighter block. Dropping the dark ones
+    # leaves only the bright block and moves the median red from 0.0060 to 0.0200.
+    dark = _block(green=1210, red=1060, nir=988)
+    item, aoi = _synthetic_scene(tmp_path, monkeypatch, [dark, dark, _block(green=1400, red=1200, nir=1050)])
+    row, _ndwi, _water, masks = sentinel.process_item_with_masks(item, aoi)
+    assert masks["valid"].sum() == masks["inside"].sum() == 3 * PER_BLOCK
+    assert row["ndwi_water_pixel_count"] == 3 * PER_BLOCK
+    assert row["median_red_reflectance_ndwi_water"] == pytest.approx(0.0060, abs=1e-6)
+
+
+def test_dark_water_with_slightly_negative_red_or_green_is_kept(tmp_path, monkeypatch):
+    item, aoi = _synthetic_scene(tmp_path, monkeypatch, [
+        _block(red=995), _block(green=998, red=1005, nir=985), _block()])
+    row, _, _, masks = sentinel.process_item_with_masks(item, aoi)
+    assert masks["valid"].sum() == 3 * PER_BLOCK
+    # The middle block has neither green nor NIR above zero, so NDWI cannot call it water; the
+    # median is over the other two: (-0.0005 + 0.0080) / 2.
+    assert row["ndwi_water_pixel_count"] == 2 * PER_BLOCK
+    assert row["median_red_reflectance_ndwi_water"] == pytest.approx(0.00375, abs=1e-6)
+
+
+def test_no_data_and_values_clamped_at_the_encoding_floor_are_not_measurements(tmp_path, monkeypatch):
+    # Digital number 0 is the no-data code; 1 is where the product clamps anything darker than -0.0999.
+    item, aoi = _synthetic_scene(tmp_path, monkeypatch, [_block(nir=0), _block(nir=1), _block(red=1), _block()])
+    row, _, water, masks = sentinel.process_item_with_masks(item, aoi)
+    assert masks["valid"].sum() == water.sum() == PER_BLOCK
+    assert row["median_red_reflectance_ndwi_water"] == pytest.approx(0.0080, abs=1e-6)
+
+
+def test_index_stays_between_minus_one_and_one_when_a_band_is_negative():
+    green = np.array([0.02, 0.02, 0.0002, -0.0004, 0.02, -0.001], "float32")
+    nir = np.array([-0.0012, 0.01, -0.0003, 0.02, 0.0, -0.002], "float32")
+    ndwi = sentinel.water_index(green, nir)
+    assert ndwi[:5] == pytest.approx([1.0, 1 / 3, 1.0, -1.0, 1.0], abs=1e-6)
+    assert np.isnan(ndwi[5])            # neither band is above zero: the index has no value, not a guess
+
+
+def test_red_green_ratio_keeps_a_slightly_negative_red(tmp_path, monkeypatch):
+    item, aoi = _synthetic_scene(tmp_path, monkeypatch, [_block(green=1200, red=1100), _block(green=1200, red=990)])
+    row, _, _, _ = sentinel.process_item_with_masks(item, aoi)
+    assert row["median_red_green_ratio_ndwi_water"] == pytest.approx((0.5 - 0.05) / 2, abs=1e-5)
+
+
+# --- haze and glint measure ---
+
+def test_haze_measure_is_the_median_shortwave_infrared_over_offshore_water_only(tmp_path, monkeypatch):
+    hazy, clean = _block(swir16=1300), _block(swir16=1010)
+    item, aoi = _synthetic_scene(tmp_path, monkeypatch, [hazy, hazy, clean, clean, clean, clean], offshore_blocks=3)
+    row, _, _, _ = sentinel.process_item_with_masks(item, aoi)
+    assert row["offshore_water_pixel_count"] == 3 * PER_BLOCK
+    assert row["median_swir16_reflectance_offshore_water"] == pytest.approx(0.03, abs=1e-6)
+    assert row["offshore_water_fraction_above_haze_limit"] == pytest.approx(2 / 3)
+
+
+def test_haze_measure_ignores_sediment_that_brightens_red_and_near_infrared(tmp_path, monkeypatch):
+    # Very turbid water: red 0.12 and NIR 0.05, but the 1.6 um band stays dark because water absorbs it.
+    item, aoi = _synthetic_scene(tmp_path, monkeypatch, [
+        _block(green=2100, red=2200, nir=1500, swir16=1020)] * 2, offshore_blocks=2)
+    row, _, _, _ = sentinel.process_item_with_masks(item, aoi)
+    assert row["median_swir16_reflectance_offshore_water"] < sentinel.HAZE_SWIR16_LIMIT
+    assert row["offshore_water_fraction_above_haze_limit"] == 0
+
+
+def test_haze_that_defeats_the_water_index_is_still_measured(tmp_path, monkeypatch):
+    # Haze lifts NIR above green, so NDWI no longer says water; the scene classification still does.
+    item, aoi = _synthetic_scene(tmp_path, monkeypatch, [
+        _block(green=1900, red=1850, nir=1950, swir16=1600), _block()], offshore_blocks=1)
+    row, _, _, _ = sentinel.process_item_with_masks(item, aoi)
+    assert row["ndwi_water_pixel_count"] == PER_BLOCK
+    assert row["median_swir16_reflectance_offshore_water"] == pytest.approx(0.06, abs=1e-6)
+
+
+def test_haze_measure_has_no_value_without_offshore_water(tmp_path, monkeypatch):
+    item, aoi = _synthetic_scene(tmp_path, monkeypatch, [_block(scl=9), _block()], offshore_blocks=1)
+    row, _, _, _ = sentinel.process_item_with_masks(item, aoi)
+    assert row["offshore_water_pixel_count"] == 0
+    assert row["median_swir16_reflectance_offshore_water"] is None
+    assert row["offshore_water_fraction_above_haze_limit"] is None
