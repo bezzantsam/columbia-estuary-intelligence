@@ -23,7 +23,7 @@ from operator import attrgetter
 from pathlib import Path
 import sqlite3
 import time
-from typing import Any, Callable, Iterable, Protocol
+from typing import Any, Callable, Iterable, Mapping, Protocol
 import uuid
 
 import requests
@@ -145,6 +145,19 @@ def parse_number(text: Any, missing: Iterable[str] = ()) -> float | None:
     if value != value or value in (float("inf"), float("-inf")):
         return None
     return value
+
+
+def require_fields(record: Mapping, fields: Iterable[str], source_id: str, dataset: str) -> None:
+    """Raise if ``record`` lacks any of ``fields``.
+
+    A field that is present but null or empty is a gap in the provider's data and is stored as
+    null. A field that is absent means the provider changed its format. Read with ``.get`` it would
+    turn every value into null, and since a re-run replaces rows, null would overwrite good numbers.
+    """
+    missing = [name for name in fields if name not in record]
+    if missing:
+        raise ValueError(f"{source_id} {dataset}: the provider's format changed, a record lacks "
+                         f"{', '.join(map(repr, missing))} (it has {sorted(record)})")
 
 
 def chunk_windows(start: date, end: date, max_days: int) -> list[tuple[date, date]]:

@@ -117,6 +117,13 @@ def parse_stdmet(text: str, station: str, dataset: str, lat: float, lon: float,
     year_col = next((c for c in ("YY", "YYYY") if c in idx), None)
     if year_col is None or "MM" not in idx or "DD" not in idx or "hh" not in idx:
         raise ValueError(f"unrecognized NDBC header: {header}")
+    # Every header vintage carries all of these (a buoy without the sensor prints missing markers),
+    # so a variable with no column means a column was renamed, not that there is nothing to report.
+    found = {COLUMNS[col][0] for col in header if col in COLUMNS}
+    lost = [col for col, (variable, _, _) in COLUMNS.items() if variable not in found]
+    if lost:
+        raise ValueError(f"{SOURCE_ID} {dataset}: the provider's format changed, the header lacks "
+                         f"{', '.join(map(repr, lost))}: {header}")
     rows = []
     for line in body:
         f = line.split()
@@ -131,7 +138,7 @@ def parse_stdmet(text: str, station: str, dataset: str, lat: float, lon: float,
         if not lo <= stamp.date() <= hi:
             continue
         for col, (variable, unit, missing) in COLUMNS.items():
-            if col not in idx:
+            if col not in idx:           # the other spelling of WD/WDIR or BAR/PRES
                 continue
             raw = f[idx[col]]
             value, canon = to_canonical(variable, parse_number(raw, missing), unit)

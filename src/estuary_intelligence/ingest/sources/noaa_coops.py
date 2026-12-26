@@ -15,7 +15,8 @@ from __future__ import annotations
 from datetime import date, datetime, timedelta, timezone
 import json
 
-from ..core import INSTANT, Observation, ParseResult, RawPayload, Request, Station, iso_utc, parse_number
+from ..core import (INSTANT, Observation, ParseResult, RawPayload, Request, Station, iso_utc, parse_number,
+                    require_fields)
 from ..units import to_canonical
 
 URL = "https://api.tidesandcurrents.noaa.gov/api/prod/datagetter"
@@ -32,6 +33,9 @@ SERIES = {
 PROVIDER_UNITS = {"water_level": "m", "water_level_predicted": "m", "air_temperature": "degC",
                   "water_temperature": "degC", "wind_speed": "m/s", "wind_gust": "m/s",
                   "wind_direction": "deg_true"}
+# Flags beside the value: ``f`` on every observed product, ``q`` (preliminary/verified) on water level
+# only, none on predictions.
+FLAG_FIELDS = {"water_level": ("q", "f"), "predictions": ()}
 DATUM = "MLLW"
 
 
@@ -75,20 +79,24 @@ class NoaaCoops:
         records = doc.get("predictions") if req.dataset == "predictions" else doc.get("data")
         if not isinstance(records, list):
             raise ValueError("CO-OPS response has no data array")
-        meta = doc.get("metadata") or {}
-        lat, lon = parse_number(meta.get("lat")), parse_number(meta.get("lon"))
         stations = []
-        if meta:
-            self._coords[req.station_id] = (lat, lon)
-            stations.append(Station(SOURCE_ID, req.station_id, meta.get("name"), lat, lon))
-        else:
+        if req.dataset == "predictions":
             lat, lon = self._coords.get(req.station_id, (None, None))
+        else:
+            require_fields(doc, ("metadata",), SOURCE_ID, req.dataset)
+            meta = doc["metadata"]
+            require_fields(meta, ("name", "lat", "lon"), SOURCE_ID, req.dataset)
+            lat, lon = parse_number(meta["lat"]), parse_number(meta["lon"])
+            self._coords[req.station_id] = (lat, lon)
+            stations.append(Station(SOURCE_ID, req.station_id, meta["name"], lat, lon))
         fields = self.series[(req.station_id, req.dataset)]
+        expected = ("t", *(key for _, key in fields), *FLAG_FIELDS.get(req.dataset, ("f",)))
         rows = []
         for rec in records:
+            require_fields(rec, expected, SOURCE_ID, req.dataset)
             stamp = datetime.strptime(rec["t"], "%Y-%m-%d %H:%M").replace(tzinfo=timezone.utc)
             for variable, key in fields:
-                raw = rec.get(key)
+                raw = rec[key]
                 value, unit = to_canonical(variable, parse_number(raw), PROVIDER_UNITS[variable])
                 rows.append(Observation(
                     source_id=SOURCE_ID, dataset=req.dataset, station_id=req.station_id,

@@ -16,7 +16,8 @@ import json
 import os
 from urllib.parse import urljoin, urlsplit
 
-from ..core import INSTANT, LOCAL_STANDARD_DAY, Observation, ParseResult, RawPayload, Request, Station, iso_utc, parse_number
+from ..core import (INSTANT, LOCAL_STANDARD_DAY, Observation, ParseResult, RawPayload, Request, Station, iso_utc,
+                    parse_number, require_fields)
 from ..units import to_canonical
 
 BASE = "https://api.waterdata.usgs.gov/ogcapi/v1/collections/"
@@ -31,6 +32,10 @@ PARAMETERS = {
 }
 STATISTICS = {"00011": "instantaneous", "00003": "daily_mean", "00001": "daily_max",
               "00002": "daily_min", "00008": "daily_median"}
+
+# Present on every record of all 1.57 million archived up to 2026-12-25; ``qualifier`` is usually null.
+RECORD_FIELDS = ("monitoring_location_id", "parameter_code", "statistic_id", "time", "value", "unit_of_measure",
+                 "approval_status", "qualifier")
 
 # (collection, site, parameter, statistic or None)
 SERIES = [
@@ -85,17 +90,20 @@ class UsgsWaterData:
         features = doc.get("features")
         if not isinstance(features, list):
             raise ValueError("USGS response lacks GeoJSON features")
+        require_fields(doc, ("links",), SOURCE_ID, req.dataset)   # without them later pages are lost
         param = req.context["parameter"]
         variable = PARAMETERS[param]
         rows, stations = [], {}
         for feat in features:
-            p = feat.get("properties") or {}
-            if p.get("monitoring_location_id") != req.station_id or p.get("parameter_code") != param:
+            require_fields(feat, ("properties", "geometry"), SOURCE_ID, req.dataset)
+            p = feat["properties"]
+            require_fields(p, RECORD_FIELDS, SOURCE_ID, req.dataset)
+            if p["monitoring_location_id"] != req.station_id or p["parameter_code"] != param:
                 raise ValueError("USGS response contains an unexpected site or parameter")
             lon, lat = _coords(feat)
             if req.station_id not in stations:
                 stations[req.station_id] = Station(SOURCE_ID, req.station_id, None, lat, lon)
-            raw, unit = p.get("value"), p.get("unit_of_measure")
+            raw, unit = p["value"], p["unit_of_measure"]
             value, canon = to_canonical(variable, parse_number(raw), unit)
             if req.dataset == "continuous":
                 stamp = datetime.fromisoformat(p["time"].replace("Z", "+00:00"))
@@ -104,27 +112,27 @@ class UsgsWaterData:
                 ts, basis = iso_utc(stamp), INSTANT
             else:
                 ts, basis = f"{date.fromisoformat(p['time'][:10]).isoformat()}T00:00:00Z", LOCAL_STANDARD_DAY
-            qualifier = p.get("qualifier")
+            qualifier = p["qualifier"]
             rows.append(Observation(
                 source_id=SOURCE_ID, dataset=req.dataset, station_id=req.station_id,
                 timestamp_utc=ts, time_basis=basis, variable=variable,
-                aggregation=STATISTICS.get(p.get("statistic_id"), str(p.get("statistic_id"))),
+                aggregation=STATISTICS.get(p["statistic_id"], str(p["statistic_id"])),
                 value=value, unit=canon, original_value=None if raw is None else str(raw),
                 original_unit=unit, latitude=lat, longitude=lon,
-                quality_flag=p.get("approval_status"),
+                quality_flag=p["approval_status"],
                 qualifier=json.dumps(qualifier) if isinstance(qualifier, list) else qualifier,
                 raw_sha256=payload.sha256))
         return ParseResult(rows, list(stations.values()), next_request=_next(req, doc, features))
 
 
 def _coords(feature: dict) -> tuple[float | None, float | None]:
-    geom = feature.get("geometry") or {}
+    geom = feature["geometry"] or {}
     c = geom.get("coordinates") if geom.get("type") == "Point" else None
     return (float(c[0]), float(c[1])) if c and len(c) >= 2 else (None, None)
 
 
 def _next(req: Request, doc: dict, features: list) -> Request | None:
-    hrefs = [l.get("href") for l in doc.get("links", []) if l.get("rel") == "next"]
+    hrefs = [l.get("href") for l in doc["links"] if l.get("rel") == "next"]
     if not hrefs:
         return None
     if not features:

@@ -4,13 +4,19 @@ API: https://www.ncei.noaa.gov/access/services/data/v1  (dataset=daily-summaries
 GHCN-Daily values cover the station's local standard-time day (not the UTC day).
 ``<ELEMENT>_ATTRIBUTES`` = "measurement flag,quality flag,source flag[,obs time]";
 a non-blank quality flag means the value failed an NCEI check and is kept but flagged.
+
+A day with no value for an element comes without that element's two fields (55 of the 1,146 daily
+records archived up to 2026-12-25 have no AWND), so an absent element is a gap here, not an error. It
+is an error when the same record carries a field this pipeline does not know, because that is what a
+renamed element looks like. An element absent from every record of a response is named in the note.
 """
 from __future__ import annotations
 
 from datetime import date
 import json
 
-from ..core import LOCAL_STANDARD_DAY, Observation, ParseResult, RawPayload, Request, Station, parse_number
+from ..core import (LOCAL_STANDARD_DAY, Observation, ParseResult, RawPayload, Request, Station, parse_number,
+                    require_fields)
 from ..units import to_canonical
 
 URL = "https://www.ncei.noaa.gov/access/services/data/v1"
@@ -25,6 +31,9 @@ ELEMENTS = {
     "WSF2": ("wind_speed", "daily_fastest_2min", "m/s"),
     "WDF2": ("wind_direction", "daily_fastest_2min", "deg_true"),
 }
+# On every record, whatever was measured that day.
+STATION_FIELDS = ("STATION", "NAME", "LATITUDE", "LONGITUDE", "ELEVATION", "DATE")
+KNOWN_FIELDS = {*STATION_FIELDS, *ELEMENTS, *(f"{element}_ATTRIBUTES" for element in ELEMENTS)}
 
 
 class NceiGhcnd:
@@ -53,25 +62,33 @@ class NceiGhcnd:
             return ParseResult(note="provider returned no records for this window")
         rows, station = [], None
         for rec in doc:
-            if rec.get("STATION") != req.station_id:
+            unknown = set(rec) - KNOWN_FIELDS
+            # The attributes carry the quality flag: a value without them would lose its flag.
+            require_fields(rec, (*STATION_FIELDS, *(ELEMENTS if unknown else ()),
+                                 *(f"{element}_ATTRIBUTES" for element in ELEMENTS if element in rec)),
+                           SOURCE_ID, req.dataset)
+            if rec["STATION"] != req.station_id:
                 raise ValueError("NCEI response contains an unexpected station")
-            lat, lon = parse_number(rec.get("LATITUDE")), parse_number(rec.get("LONGITUDE"))
+            lat, lon = parse_number(rec["LATITUDE"]), parse_number(rec["LONGITUDE"])
             if station is None:
-                station = Station(SOURCE_ID, req.station_id, rec.get("NAME"), lat, lon,
-                                  extra={"elevation_m": parse_number(rec.get("ELEVATION"))})
+                station = Station(SOURCE_ID, req.station_id, rec["NAME"], lat, lon,
+                                  extra={"elevation_m": parse_number(rec["ELEVATION"])})
             day = date.fromisoformat(rec["DATE"][:10])
             for element, (variable, aggregation, unit) in ELEMENTS.items():
                 if element not in rec:
                     continue
                 raw = rec[element]
                 value, canon = to_canonical(variable, parse_number(raw), unit)
-                attrs = (rec.get(f"{element}_ATTRIBUTES") or "").split(",")
+                attributes = rec[f"{element}_ATTRIBUTES"]
+                attrs = (attributes or "").split(",")
                 qflag = attrs[1].strip() if len(attrs) > 1 else ""
                 rows.append(Observation(
                     source_id=SOURCE_ID, dataset="daily-summaries", station_id=req.station_id,
                     timestamp_utc=f"{day.isoformat()}T00:00:00Z", time_basis=LOCAL_STANDARD_DAY,
                     variable=variable, aggregation=aggregation, value=value, unit=canon,
                     original_value=str(raw).strip(), original_unit=unit, latitude=lat, longitude=lon,
-                    quality_flag=qflag or None, qualifier=rec.get(f"{element}_ATTRIBUTES"),
+                    quality_flag=qflag or None, qualifier=attributes,
                     raw_sha256=payload.sha256))
-        return ParseResult(rows, [station] if station else [])
+        never = [element for element in ELEMENTS if not any(element in rec for rec in doc)]
+        note = f"no {', '.join(never)} in any of the {len(doc)} daily records" if never else None
+        return ParseResult(rows, [station] if station else [], note=note)
