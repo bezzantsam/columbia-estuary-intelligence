@@ -89,7 +89,7 @@ the limits above; the error names the parameter. The API applies no rate limit.
 No parameters. Reports whether the database answers and how many migrations are applied.
 
 ```json
-{"status":"ok","api_version":"1.1.0","read_only":true,"database":{"reachable":true,"migrations_applied":8,"latest_migration":"0008_crab_per_tow_and_copy_record.sql"}}
+{"status":"ok","api_version":"1.1.0","read_only":true,"database":{"reachable":true,"migrations_applied":9,"latest_migration":"0009_sentinel_medians_at_or_below_zero.sql"}}
 ```
 
 ### 3.2 `GET /scenes`
@@ -223,7 +223,7 @@ Field notes:
 
 | Field | Meaning |
 |---|---|
-| `usable_by_automated_criteria`, `failed_checks`, `checks` | The automated minimums stated by the scene record (`scene_check`). They are not a review: see `manual_review_status`. |
+| `usable_by_automated_criteria`, `failed_checks`, `checks` | The automated minimums stated by the scene record (`scene_check`). They are not a review: see `manual_review_status`. `offshore_haze_measure_within_limit` also fails for sun glint and thin cloud, so its name is not a diagnosis: for most of the nine scenes that fail it today, sun glint fits better than haze (`results/first_scenes/README.md`). The API returns the check, not the value it judged; that is in the record file. |
 | `conditions[]` | One entry per recorded variable (`scene_condition`). `matched: false` means no non-null observation lay within `tolerance_minutes`; `value`, `original_value` and `matched_timestamp_utc` are then `null`. `offset_minutes` is the distance from `acquired_utc`. Nothing is interpolated. |
 | `tide_changes[]` | Difference of two observed water levels (`at_overpass` minus `before`) at one station; `change.value` is `null` when either reading is missing. |
 | `features.values` | The stored columns of `scene_feature`, each `{value, unit}`. Unvalidated proxies; the two providers' numbers are not interchangeable (`feature_extent`, `DATA_MODEL.md` §3.10). |

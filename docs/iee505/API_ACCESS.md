@@ -17,7 +17,7 @@ IEE 505 deliverable 4. Written 2026-12-22 against branch `feature/iee505-informa
 | # | Source (`source_id`) | Provider | Base URL (constant, file) | Auth | Environment variables (names only) | Format | Client module | Real fixture or record in repo |
 |---|---|---|---|---|---|---|---|---|
 | 1 | PlanetScope scenes (no `source_id`; scene path) | Planet Labs PBC, Data API v1 | `https://api.planet.com/data/v1/quick-search` (`API_URL`, `search.py`) | HTTP Basic, key as user name, empty password | `PLANET_API_KEY`, then `PL_API_KEY` (`first_scene.py`); `PL_API_KEY` only (`search.py`, `pilot.py`) | GeoJSON, GeoTIFF | `search.py`, `pilot.py`, `first_scene.py` | **None.** Synthetic only (`synthetic.py`) |
-| 2 | Sentinel-2 L2A scenes (scene path) | Element 84 Earth Search STAC v1 | `https://earth-search.aws.element84.com/v1/search` (`STAC_SEARCH`, `sentinel.py`) | none | none | STAC GeoJSON, COG | `sentinel.py`, `first_scene_sentinel.py`, `public_acquisitions.py` | 25 real records, `results/first_scenes/` |
+| 2 | Sentinel-2 L2A scenes (scene path) | Element 84 Earth Search STAC v1 | `https://earth-search.aws.element84.com/v1/search` (`STAC_SEARCH`, `sentinel.py`) | none | none | STAC GeoJSON, COG | `sentinel.py`, `first_scene_sentinel.py`, `public_acquisitions.py` | 30 real records, `results/first_scenes/` |
 | 3 | Landsat C2 L2 metadata (catalogue only) | USGS LandsatLook STAC | `https://landsatlook.usgs.gov/stac-server` (`CATALOGS["landsat"]`, `public_acquisitions.py`) | none | none | STAC GeoJSON | `public_acquisitions.py` | none |
 | 4 | `noaa_coops` | NOAA CO-OPS | `https://api.tidesandcurrents.noaa.gov/api/prod/datagetter` (`URL`, `ingest/sources/noaa_coops.py`; `NOAA_URL`, `insitu.py`) | none | none | JSON | `ingest/sources/noaa_coops.py`, `insitu.py` | 5 files `coops_*` |
 | 5 | `noaa_currents` | NOAA CO-OPS | same URL (`URL`, `ingest/sources/noaa_currents.py`) | none | none | JSON | `ingest/sources/noaa_currents.py` | `coops_currents_predictions_PCT1106_20261201.json` |
@@ -38,12 +38,12 @@ Fixtures are in `tests/ingest/fixtures/`. Their README states that each is a rea
 | **Planet Data API** (quick-search, item assets, subscriptions, activation, download) | **Never run against Planet.** Only the synthetic session has answered these requests. No real PlanetScope scene has been processed. | `docs/FIRST_SCENE.md` line 5: "Exercised on synthetic data only; no real PlanetScope scene has been processed." `synthetic.py` (`SyntheticSession`). Tests `tests/test_first_scene.py`, `tests/test_pilot.py`, `tests/test_search_pagination.py` use fakes. |
 | Planet key on this machine | **Absent.** `PLANET_API_KEY` and `PL_API_KEY` were both unset in the shell used to write this document (2026-12-22; names checked, no value read). | shell check, this session |
 | Planet response field tables in §4 | From the parser and the synthetic session only. **Not checked against a real Planet response.** | `search.py`, `pilot.py`, `first_scene.py`, `synthetic.py` |
-| **Sentinel-2 L2A via Earth Search** | Real. 25 scene records, processed 2026-12-21, each with `mode: "live"`. | `results/first_scenes/README.md`; 25 folders `results/first_scenes/S2*_T10TDS_*_L2A/first_scene_record.json` |
-| Scene-time station reads (`insitu.py`: CO-OPS 9439040 and 9440581, USGS 14246900) | Real values are inside the 25 Sentinel records (`station_context`, `tide_context`). | same records; `results/first_scenes/candidate_dates_2025-01-01_2026-12-20.csv` |
+| **Sentinel-2 L2A via Earth Search** | Real. 30 scene records, first processed on 2026-12-21 and 2026-12-22 and all processed again on 2026-12-26 (record schema 1.2), each with `mode: "live"`. | `results/first_scenes/README.md`; 30 folders `results/first_scenes/S2*_T10TDS_*_L2A/first_scene_record.json` |
+| Scene-time station reads (`insitu.py`: CO-OPS 9439040 and 9440581, USGS 14246900) | Real values are inside the 30 Sentinel records (`station_context`, `tide_context`). | same records; `results/first_scenes/candidate_dates_2025-01-01_2026-12-20.csv` |
 | Landsat STAC | Catalogue search reported complete from the project Mac; no Landsat pixel path in the IEE 505 scope. | `docs/INSITU_DATA.md` lines 70–72 |
 | `noaa_coops`, `noaa_currents`, `usgs_waterdata`, `ndbc`, `ncei_ghcnd`, `erddap_oisst`, `cmop_saturn` | Real captured responses are committed as fixtures (table in §1). Module docstrings and the fixtures README record live checks in December 2026. **None was re-run for this document.** | `tests/ingest/fixtures/README.md`; docstrings of each `ingest/sources/*.py` |
 | `USGS_API_KEY` | Unset on this machine (name checked only). The keyed path has an offline test for redaction only. | `tests/ingest/test_core.py::test_api_key_never_reaches_archive_or_store` |
-| PostgreSQL loading | Built (`src/estuary_intelligence/pg/`). **Live provider ingest into PostgreSQL has not been run**: `pg ingest` is tested offline with the recorded fixtures only. Real rows have reached PostgreSQL two ways, both offline: the 25 Sentinel-2 record files (`pg load-scenes`) and one week of `noaa_coops` and `usgs_waterdata` observations copied from the SQLite store (`pg copy-sqlite`). The Planet path has loaded a synthetic dry-run record only. | `tests/pg/test_store.py`, `tests/pg/test_scene_loader.py`; `docs/iee505/README.md` §5 |
+| PostgreSQL loading | Built (`src/estuary_intelligence/pg/`). **Live provider ingest into PostgreSQL has not been run**: `pg ingest` is tested offline with the recorded fixtures only. Real rows have reached PostgreSQL two ways, both offline: the 30 Sentinel-2 record files (`pg load-scenes`) and one week of `noaa_coops` and `usgs_waterdata` observations copied from the SQLite store (`pg copy-sqlite`). The Planet path has loaded a synthetic dry-run record only. | `tests/pg/test_store.py`, `tests/pg/test_scene_loader.py`; `docs/iee505/README.md` §5 |
 
 ---
 
@@ -98,6 +98,8 @@ Tests: `tests/ingest/test_fetcher_redaction.py` (error text of a failed fetch), 
 | `cmop_saturn` | 31 | none | 3 | "QC can revise recent values" |
 
 Values are class attributes in each `ingest/sources/<source>.py`.
+
+**Weekly re-read.** Five of these seven also set `reread_days` = 60: `noaa_coops`, `usgs_waterdata`, `ndbc`, `ncei_ghcnd` and `cmop_saturn`. Once a week, an `update` without dates reads their last 60 days again as a second run after the usual one, so that a station that delivers late does not keep its gap (`reread_window` in `ingest/core.py`; `docs/OPERATIONS.md`). The SQLite command and, since 2026-12-26, `pg ingest --mode update` follow the same rule; the PostgreSQL route is tested offline only (`tests/pg/test_weekly_reread.py`).
 
 ---
 
@@ -303,7 +305,7 @@ Example values are from the real record `results/first_scenes/S2C_T10TDS_2025082
 | `properties.platform` | string | – | satellite | `_write_bundle` | `sentinel-2c` |
 | `properties.s2:processing_baseline` | string | – | processing baseline | `_write_bundle` | `05.11` |
 | `properties.view:sun_elevation` | number | degrees | sun elevation | `_write_bundle` | `53.13…` |
-| `assets.{green,red,nir,scl}.href` | string | URL | band file | `_valid_asset_href` | not stored |
+| `assets.{green,red,nir,swir16,scl}.href` | string | URL | band file; `swir16` (1.6 µm) is read only for the haze and sun-glint check | `_valid_asset_href` | not stored |
 | `assets.<band>.raster:bands[0].scale`, `.offset` | number | – | reflectance scale and offset per band | `_asset_scale_offset` | – |
 | `links[rel=next]` (`href`, `method`, `body`, `merge`) | object | – | next page | `search_scenes` | – |
 | `properties.landsat:cloud_cover_land` | number | percent | Landsat land cloud cover | `public_acquisitions._collect_scenes` | no example in repo |
@@ -339,7 +341,7 @@ Example values are from the real record `results/first_scenes/S2C_T10TDS_2025082
 
 ### 5.8 Source-to-model mapping
 
-A Sentinel-2 scene reaches the database as a record file (schema 1.1) read by `pg/scenes.py`. `r` is the parsed record. The 25 records in `results/first_scenes/` load with 0 rejected (`docs/iee505/README.md` §5.3).
+A Sentinel-2 scene reaches the database as a record file (schema 1.2) read by `pg/scenes.py`. `r` is the parsed record. The 30 records in `results/first_scenes/` load with 0 rejected (`docs/iee505/README.md` §5.3).
 
 | Provider or pipeline field | CEI column | Conversion |
 |---|---|---|
@@ -356,6 +358,7 @@ A Sentinel-2 scene reaches the database as a record file (schema 1.1) read by `p
 | `r.features.aoi_pixels_full`, `pixel_count_in_aoi` | `cei.scene_feature.pixel_count`, `covered_pixel_count` | – |
 | `r.features.tile_coverage_of_aoi`, `clear_valid_pixel_fraction`, `scl_water_pixel_count`, `ndwi_water_pixel_count`, `scl_water_pixels_ndwi_would_exclude` | `cei.scene_feature.tile_coverage_of_aoi`, `clear_valid_fraction`, `scl_water_pixel_count`, `water_pixel_count`, `water_pixels_ndwi_would_exclude` | – |
 | `r.features.median_ndwi_ndwi_water`, `median_red_reflectance_ndwi_water`, `median_green_reflectance_ndwi_water`, `median_red_green_ratio_ndwi_water` | `cei.scene_feature.median_ndwi_water`, `median_red_reflectance_water`, `median_green_reflectance_water`, `median_red_green_ratio_water`; `feature_extent` = `aoi`; whole dictionary in `provider_features` | reflectance = raw × scale + offset per band is applied upstream (`sentinel.py`) |
+| `r.features.offshore_water_pixel_count`, `median_swir16_reflectance_offshore_water`, `offshore_water_fraction_above_haze_limit` | no column of their own; kept in `cei.scene_feature.provider_features` | the check they decide is the `cei.scene_check` row `offshore_haze_measure_within_limit`; the block `r.usability.haze_check` is not stored |
 | `r.quality_mask.*` (`clear_valid_pixels`, `excluded_pixels`, per-class pixel counts), `r.features.quality_mask` (rule text) | `cei.scene_feature.clear_valid_pixel_count`, `excluded_pixel_count`, `quality_mask` (jsonb, whole summary), `quality_mask_rule` | – |
 | `r.station_context.<feed>` | `cei.scene_condition`, one row per scene and variable | see §12.2 |
 | `r.tide_context.<station>` (`lookback_hours`, `match_tolerance_minutes`, `at_overpass`, `before`, `change_m`, `direction`) | `cei.scene_tide_change`: `lookback_hours`, `tolerance_minutes`, `at_timestamp_utc`, `at_value_m`, `before_timestamp_utc`, `before_value_m`, `change_m`, `direction`, `vertical_datum`, `record_key`; one row per scene and tide station | – |

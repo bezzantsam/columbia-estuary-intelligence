@@ -13,10 +13,11 @@ Schema `cei`, PostgreSQL 15+ (developed on 17.12), Supabase-compatible. Defined 
 | `db/migrations/0006_revoke_truncate_and_sqlite_copy_mode.sql` | no new object: revokes every table privilege except `SELECT` from `PUBLIC` (and from `anon` / `authenticated` where they exist), corrects the header comment of 0005 (section 7), and adds `sqlite_copy` to the `ingest_run.mode` CHECK |
 | `db/migrations/0007_dataset_screening_ranges.sql` | `dataset_range` with six reference rows (SATURN-02 salinity), its read-only policy and grants; replaces the view `observations_screened` so that it uses them |
 | `db/migrations/0008_crab_per_tow_and_copy_record.sql` | view `nwfsc_dungeness_per_tow`; `sqlite_copy` with its read-only policy and grants; a CHECK that `observation.depth_m` is finite |
+| `db/migrations/0009_sentinel_medians_at_or_below_zero.sql` | no new object: replaces the CHECKs on `scene_feature.median_red_reflectance_water` and `median_red_green_ratio_water`, so that a Sentinel-2 scene may have a median red at or just below 0 (section 3.10) |
 | `db/seeds/synthetic_seed.sql` | optional fixture rows, all synthetic (section 9) |
 
 **What is and is not in the database.** The migrations create an empty schema plus vocabulary rows;
-the seed adds only synthetic rows. Real rows enter only when someone runs `load-scenes` (the 25 real
+the seed adds only synthetic rows. Real rows enter only when someone runs `load-scenes` (the 30 real
 Sentinel-2 record files in `results/first_scenes/`), `copy-sqlite` or `ingest`
 (`src/estuary_intelligence/pg/cli.py`; see `docs/iee505/README.md`). Section 10 records the
 architect's own checks, which used a rolled-back transaction. The PlanetScope path has only ever run on synthetic data. Scene
@@ -275,7 +276,7 @@ existing field and the file that defines it. Abbreviations for files:
 - **units** = `src/estuary_intelligence/ingest/units.py`
 - **registry** = `src/estuary_intelligence/ingest/sources/__init__.py`
 - **fs** = `src/estuary_intelligence/first_scene.py` (PlanetScope record, schema 1.0)
-- **fss** = `src/estuary_intelligence/first_scene_sentinel.py` (Sentinel-2 record, schema 1.1)
+- **fss** = `src/estuary_intelligence/first_scene_sentinel.py` (Sentinel-2 record, schema 1.2)
 - **insitu** = `src/estuary_intelligence/insitu.py` (shape of the station rows inside a record)
 - **analyze** = `src/estuary_intelligence/analyze.py`, **sentinel** = `src/estuary_intelligence/sentinel.py`, **prov** = `src/estuary_intelligence/provenance.py`
 
@@ -323,7 +324,7 @@ A test compares them with `SITE_RANGES`, so a change in the code needs a new mig
 |---|---|---|---|---|---|---|
 | `run_id` | text | no | | PK | uuid4 hex | **core** `Store.start_run` |
 | `source_id` | text | no | | FK `source` | | `ingest_runs.source_id` |
-| `mode` | text | no | | `backfill` \| `update` \| `catalog` \| `scene_load` \| `sqlite_copy` (CHECK `ingest_run_mode_check`, widened by migration 0006) | first three are the values in the existing store; `scene_load` is new for scene loads; `sqlite_copy` is a copy from the SQLite store by `pg copy-sqlite`, so that a copy is not mistaken for a provider backfill. Copies made before 0006 were recorded as `backfill` and are not rewritten | `ingest_runs.mode` |
+| `mode` | text | no | | `backfill` \| `update` \| `catalog` \| `scene_load` \| `sqlite_copy` (CHECK `ingest_run_mode_check`, widened by migration 0006) | first three are the values in the existing store; `scene_load` is new for scene loads; `sqlite_copy` is a copy from the SQLite store by `pg copy-sqlite`, so that a copy is not mistaken for a provider backfill. Copies made before 0006 were recorded as `backfill` and are not rewritten. The weekly re-read of the last 60 days is a second `update` run with its own row | `ingest_runs.mode` |
 | `window_start`, `window_end` | date | no | | end ≥ start | inclusive date window | `ingest_runs.window_start/_end` (TEXT `YYYY-MM-DD`) |
 | `started_at_utc` | timestamptz | no | | | | `ingest_runs.started_at_utc` |
 | `finished_at_utc` | timestamptz | yes | | ≥ start; NULL exactly when `status = 'running'` | | `ingest_runs.finished_at_utc` |
@@ -467,7 +468,7 @@ Record paths use `r` for the parsed `first_scene_record.json`.
 | `usable_by_automated_criteria` | boolean | yes | | | all automated checks passed, as the record states | `r.usability.usable_by_automated_criteria` |
 | `manual_review_status` | text | no | | `pending` \| `accepted` \| `rejected`; default `pending` | human review state | text before the first `:` of `r.usability.manual_review`; the code only ever writes `pending: …` |
 | `manual_review_note` | text | yes | | | | `r.usability.manual_review` verbatim |
-| `record_schema_version` | text | no | | not empty | `1.0` (Planet) or `1.1` (Sentinel) | `r.schema_version` |
+| `record_schema_version` | text | no | | not empty | `1.0` (Planet) or `1.2` (Sentinel; `1.1` for records made before 2026-12-26). Stored as written; the loader does not compare it with a list | `r.schema_version` |
 | `record_created_at_utc` | timestamptz | yes | | | | `r.created_at_utc` |
 | `record_path` | text | yes | | required for real scenes | path of the record file | loader |
 | `record_sha256` | text | yes | | 64 hex; required for real scenes | SHA-256 of the record file bytes | loader |
@@ -484,11 +485,17 @@ Record paths use `r` for the parsed `first_scene_record.json`.
 | Column | Type | Null? | Constraint | Meaning | Maps from |
 |---|---|---|---|---|---|
 | `scene_id` | bigint | no | PK part; FK `scene` | | |
-| `check_name` | text | no | PK part; `^[a-z][a-z0-9_]*$` | e.g. `wind_matched` | key of `r.usability.checks` (**fs** `assess_usability`; **fss** `_usability` adds `tile_covers_aoi`) |
+| `check_name` | text | no | PK part; `^[a-z][a-z0-9_]*$` | e.g. `wind_matched` | key of `r.usability.checks` (**fs** `assess_usability`; **fss** `_usability` adds `tile_covers_aoi` and `offshore_haze_measure_within_limit`) |
 | `passed` | boolean | no | | | value of `r.usability.checks[name]` |
 
 `r.usability.failed_checks` is not stored: it is the set of rows with `passed = false`, and
 `v_scene_conditions.failed_checks` derives it.
+
+A Sentinel-2 record of schema 1.2 has 8 checks, a PlanetScope record 6. `offshore_haze_measure_within_limit`
+fails when the median 1.6 µm reflectance of the offshore water is above 0.0215, or when there is too little
+offshore water to judge (`docs/FIRST_SCENE.md`). Haze, thin cloud and sun glint all raise that value, so a
+failed check does not say which of them it was. The details in `r.usability.haze_check` are not stored; the
+measure itself is in `scene_feature.provider_features`.
 
 ### 3.10 `scene_feature` — unvalidated reflectance proxies (one row per scene)
 
@@ -507,9 +514,9 @@ Record paths use `r` for the parsed `first_scene_record.json`.
 | `water_fraction_of_clear` | float8 | yes | fraction | 0..1 | | P `water_fraction_of_clear` |
 | `water_pixels_ndwi_would_exclude` | bigint | yes | pixels | ≥ 0 | | P `water_pixels_that_ndwi_would_exclude`; S `scl_water_pixels_ndwi_would_exclude` |
 | `median_ndwi_water` | float8 | yes | unitless | −1..1 | median NDWI over water pixels | P `median_ndwi_water`; S `median_ndwi_ndwi_water` |
-| `median_red_reflectance_water` | float8 | yes | reflectance | > 0, ≤ 1.5 | | P `median_red_reflectance_water`; S `median_red_reflectance_ndwi_water` |
+| `median_red_reflectance_water` | float8 | yes | reflectance | ≤ 1.5; and > 0, or > −0.1 when `feature_extent` = `aoi` (migration 0009) | at or just below 0 is possible over very dark water in a Sentinel-2 scene | P `median_red_reflectance_water`; S `median_red_reflectance_ndwi_water` |
 | `median_green_reflectance_water` | float8 | yes | reflectance | > 0, ≤ 1.5 | | P `median_green_reflectance_water`; S `median_green_reflectance_ndwi_water` |
-| `median_red_green_ratio_water` | float8 | yes | ratio | ≥ 0 | | P `median_red_green_ratio_water`; S `median_red_green_ratio_ndwi_water` |
+| `median_red_green_ratio_water` | float8 | yes | ratio | NaN and ±Infinity refused; ≥ 0 unless `feature_extent` = `aoi` (migration 0009) | median of red ÷ green per water pixel; negative where red is | P `median_red_green_ratio_water`; S `median_red_green_ratio_ndwi_water` |
 | `band_count` | integer | yes | | > 0 | | P `band_count` |
 | `water_mask_mode` | text | yes | | | `ndwi` / `external` / `external_and_ndwi` | P `water_mask_mode` |
 | `tile_coverage_of_aoi` | float8 | yes | fraction | 0..1 | | S `tile_coverage_of_aoi` |
@@ -519,11 +526,22 @@ Record paths use `r` for the parsed `first_scene_record.json`.
 | `interpretation` | text | yes | | | the record's caveat | P/S `interpretation` |
 | `validation_status` | text | no | | must be `unvalidated` | no other value is permitted until a migration adds validated products | new |
 | `features_csv_sha256` | text | yes | | 64 hex | hash of `scene_features.csv` if the loader reads it | loader |
-| `provider_features` | jsonb | no | | JSON object, default `{}` | the feature dictionary verbatim | P or S, whole object |
+| `provider_features` | jsonb | no | | JSON object, default `{}` | the feature dictionary verbatim. For Sentinel it also holds three features without a column of their own: `offshore_water_pixel_count`, `median_swir16_reflectance_offshore_water` and `offshore_water_fraction_above_haze_limit` | P or S, whole object |
 
-The reflectance bounds come from the processors, which keep only pixels with reflectance in
-(0, 1.5] (**analyze** `extract_features`; **fss** `mask_summary` comment). The two providers'
-numbers are not interchangeable: different sensors, masks and extents (`feature_extent`).
+The reflectance bounds come from the processors, and those differ:
+
+- **PlanetScope** (**analyze** `extract_features`): a pixel counts only with green and red in (0, 1.5] and
+  near-infrared in [0, 1.5]. Its medians are therefore above 0.
+- **Sentinel-2** (**sentinel** `process_item_with_masks`): the product stores reflectance as a whole number ×
+  0.0001 − 0.1, so that small negative results over dark water are kept. The processor leaves out stored 0
+  (no data) and stored 1 (the lowest value the product can hold) and keeps everything above, up to 1.5. A
+  median red can therefore be at or just below 0. Green cannot: a pixel counts as water only when green is
+  above 0 and above near-infrared.
+
+Until 2026-12-26 the Sentinel-2 processor also dropped every pixel at or below 0 in red or green or below 0 in
+near-infrared, and 0003 had the matching limit "above 0" for both providers. Migration 0009 widened it for Sentinel-2. None of the 30
+records needs it: their lowest median red is 0.0062. The two providers' numbers are not interchangeable:
+different sensors, masks and extents (`feature_extent`).
 
 ### 3.11 `scene_condition` — station observation matched to a scene (one row per variable)
 
@@ -781,7 +799,8 @@ needs no pivot. Provider-only features are nullable columns, and the whole featu
 kept verbatim in `provider_features`. `validation_status` accepts only `unvalidated`.
 
 Usability checks are rows (`scene_check`) because their set differs by provider (Sentinel adds
-`tile_covers_aoi`) and may grow. `failed_checks` is derived, never stored twice.
+`tile_covers_aoi` and `offshore_haze_measure_within_limit`) and may grow: the second of these came with
+record schema 1.2 and needed no migration. `failed_checks` is derived, never stored twice.
 
 ### 5.7 Tide change has its own table
 
@@ -819,7 +838,7 @@ text directly. Clients should run with `TIME ZONE 'UTC'` so values print as they
 Two ways lead into `observation`, and they treat an existing row differently.
 
 - **A provider fetch** (`run_source`, `PgStore.upsert_observations`): the latest write wins, and
-  `ingested_at_utc` is the clock.
+  `ingested_at_utc` is the clock. The weekly re-read of the last 60 days in `ingest --mode update` is one.
 - **A copy from SQLite** (`copy-sqlite`, `PgStore.copy_observations`): the later **ingest** wins. The
   row keeps the `ingested_at_utc` it has in SQLite. A stored row that was ingested later stays, so
   refreshing from a store that was left behind changes nothing. Each batch goes with `COPY` into a
