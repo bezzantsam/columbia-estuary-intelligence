@@ -1,5 +1,8 @@
 # Ingestion test fixtures
 
+> Files named `wdfw_*` are reproductions of WDFW documents. Read [NOTICE_WDFW.md](NOTICE_WDFW.md)
+> before copying them anywhere.
+
 These files are what the offline ingest tests parse. No test touches the network.
 
 **What they are.** The commits that added them (2026-12-19/20) describe each one as a real
