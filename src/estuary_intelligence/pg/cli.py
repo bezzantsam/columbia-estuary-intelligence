@@ -367,6 +367,26 @@ _SQLITE_SOURCES = (                              # each step is one index lookup
     " SELECT (SELECT MIN(source_id) FROM observations WHERE source_id > found.id) FROM found WHERE found.id IS NOT NULL)"
     " SELECT id FROM found WHERE id IS NOT NULL")
 _NOT_COPIED = " AND run_id NOT IN (SELECT value FROM json_each(?))"
+_AFTER_ALL_TEXT = b""                            # SQLite sorts every blob after every text
+
+
+def _matches_any(lite: sqlite3.Connection, source_id: str, variables: list[str] | None, start: str, end) -> bool:
+    """Whether the store has an observation in this selection, found by jumping from series to series.
+
+    Each step is one lookup in the key's index. A plain query reads the whole source when nothing matches.
+    """
+    series = ("", "", "", "")
+    while series := lite.execute(
+            "SELECT dataset, station_id, variable, aggregation FROM observations WHERE source_id = ?"
+            " AND (dataset, station_id, variable, aggregation, timestamp_utc) > (?, ?, ?, ?, ?)"
+            " ORDER BY dataset, station_id, variable, aggregation, timestamp_utc LIMIT 1",
+            (source_id, *series, _AFTER_ALL_TEXT)).fetchone():
+        if (not variables or series["variable"] in variables) and lite.execute(
+                "SELECT 1 FROM observations WHERE source_id = ? AND dataset = ? AND station_id = ? AND variable = ?"
+                " AND aggregation = ? AND timestamp_utc >= ? AND timestamp_utc < ? LIMIT 1",
+                (source_id, *series, start, end)).fetchone():
+            return True
+    return False
 
 
 def _day(text: str) -> date | None:
@@ -466,12 +486,16 @@ def copy_sqlite(sqlite_path: str | Path, store, *, sources: list[str] | None = N
     that was ingested later (by a provider fetch into PostgreSQL, or from a newer store) stays.
     Station metadata follows the same rule on ``updated_at_utc``.
 
+    The one exception is a row that a copy from before migration 0008 wrote. It has the time of that
+    copy, which says nothing about its age, so the SQLite row replaces it.
+
     A repeat reads only what is new. Every SQLite row names the SQLite run that wrote it, and a
     finished run writes nothing more, so a copy that ends well records the finished runs it covered
     (``cei.sqlite_copy``) and later copies of the same or a narrower selection leave their rows out.
     A copy that fails records nothing: the next one reads those rows again and writes the missing
-    ones. Not recorded either: a run that is still ``running``, a run with a refused row, and any run
-    of a store that has rows of a run it does not list.
+    ones. Not recorded either: a run that is still ``running`` and a run with a refused row. A copy
+    that reads a row of a run the store does not list records no run at all; but when every listed
+    run was already copied, no row is read and such a row is not noticed.
 
     A row whose ``(variable, unit)`` is not in ``cei.variable``, or that a CHECK constraint
     would refuse, is counted and reported per reason; it never stops the copy and is never
@@ -499,20 +523,23 @@ def copy_sqlite(sqlite_path: str | Path, store, *, sources: list[str] | None = N
     lite.row_factory = sqlite3.Row
     reports: list[SourceCopyReport] = []
     try:
+        store.require_copy_record()
         vocabulary = {(v, u) for v, u in store.db.execute("SELECT variable, canonical_unit FROM cei.variable")}
         store.db.rollback()
         if not sources:
             sources = [r[0] for r in lite.execute(_SQLITE_SOURCES)]
+        low = f"{start.isoformat()}T00:00:00Z" if start else ""
+        high = f"{(end + timedelta(days=1)).isoformat()}T00:00:00Z" if end else _AFTER_ALL_TEXT
         where, args = ["source_id = ?"], []
         if variables:
             where.append(f"variable IN ({', '.join('?' * len(variables))})")
             args += list(variables)
         if start is not None:
             where.append("timestamp_utc >= ?")
-            args.append(f"{start.isoformat()}T00:00:00Z")
+            args.append(low)
         if end is not None:
             where.append("timestamp_utc < ?")
-            args.append(f"{(end + timedelta(days=1)).isoformat()}T00:00:00Z")
+            args.append(high)
         condition = " AND ".join(where)
 
         for source_id in sources:
@@ -532,15 +559,23 @@ def copy_sqlite(sqlite_path: str | Path, store, *, sources: list[str] | None = N
                 [source_id, *args, *([covered] if copied else [])]).fetchall()
             if series:
                 total, limits = sum(s[4] for s in series), [text for s in series for text in s[5:7]]
-            elif repeat:
+            elif repeat and _matches_any(lite, source_id, variables, low, high):
                 total, limits = 0, lite.execute("SELECT MIN(window_start), MAX(window_end) FROM ingest_runs "
                                                 "WHERE source_id = ?", (source_id,)).fetchone()
-                report.note = "nothing new: earlier copies cover every row of this selection"
+                report.note = ("nothing new: no SQLite run since earlier copies wrote to this selection; "
+                               "observations were not read or compared")
                 say(f"{source_id}: {report.note}")
             else:
-                report.note = "no observations in the SQLite store for this selection; nothing written"
+                report.note = "no observations match this selection in the SQLite store; nothing written"
                 say(f"{source_id}: {report.note}")
                 continue
+            unclear = store.unclear_runs(source_id)
+            store.db.rollback()
+            if unclear:
+                text = (f"rows of run {', '.join(unclear)} are kept as fetched from the provider; if it was a copy made "
+                        "before migration 0006 and then killed, wrong values in it are not corrected")
+                report.note = f"{report.note}; {text}" if report.note else text
+                say(f"{source_id}: {text}")
             days = [day for day in map(_day, limits) if day] or [date.today()]     # an unreadable time is refused below
             w_start = start or min(days)
             w_end = max(end or max(days), w_start)
@@ -593,6 +628,11 @@ def copy_sqlite_main(argv: list[str] | None = None) -> int:
 
     parser = argparse.ArgumentParser(
         prog=f"{PROG} copy-sqlite",
+        epilog="A repeat compares the lists of runs, not the observations. It does not notice a row that was added, "
+               "changed or deleted by hand on either side, nor the rows that a trimmed extract lacked. After "
+               "such a change, delete the rows of cei.sqlite_copy: the next copy then reads everything and "
+               "writes what is missing or different. A row whose ingested_at_utc in PostgreSQL is later than "
+               "in SQLite stays as it is.",
         description="Copy stations and a bounded window of observations from an existing CEI SQLite "
                     "store (opened read-only) into PostgreSQL, under one run of mode sqlite_copy per source. "
                     "Safe to repeat: a repeat reads only the runs earlier copies did not cover, and a row that "

@@ -177,6 +177,19 @@ _BATCH_STATIONS = (
     "SELECT DISTINCT source_id, station_id, 'placeholder', "
     f"CASE WHEN starts_with(station_id, 'SYNTHETIC_') THEN 'synthetic' ELSE %s END FROM {_BATCH} "
     "ON CONFLICT (source_id, station_id) DO NOTHING")
+# Before migration 0008 a copy stamped its rows with the time of the copy, so their stamp does not
+# say which version is newer. Until 0006 such a run had mode backfill. A finished one is known by its
+# 0 requests, because run_source counts a request before it stores the rows of the response; a killed
+# one by having no raw-file row, because run_source stores that in the transaction of the rows.
+_RUNS_BEFORE_0008 = (
+    "SELECT r.run_id FROM cei.ingest_run r JOIN cei.schema_migrations m"
+    " ON m.filename = '0008_crab_per_tow_and_copy_record.sql' AND r.started_at_utc < m.applied_at WHERE ")
+_HAS_RAW_FILE = "EXISTS (SELECT 1 FROM cei.raw_file f WHERE f.run_id = r.run_id)"
+_OLD_COPIES = (_RUNS_BEFORE_0008 + "r.mode = 'sqlite_copy' OR (r.mode = 'backfill' AND r.requests = 0"
+               f" AND (r.finished_at_utc IS NOT NULL OR NOT {_HAS_RAW_FILE}))")
+_UNCLEAR_RUNS = (_RUNS_BEFORE_0008 + f"r.mode = 'backfill' AND r.finished_at_utc IS NULL AND {_HAS_RAW_FILE}"
+                 " AND r.source_id = %s AND EXISTS (SELECT 1 FROM cei.observation o WHERE o.run_id = r.run_id)"
+                 " ORDER BY r.started_at_utc")
 _MERGE_BATCH = (
     f"INSERT INTO cei.observation AS stored ({', '.join(_OBS_COLUMNS)}) "
     # One key twice in a batch (one instant written in two ways): the later ingest, then the last read.
@@ -187,7 +200,8 @@ _MERGE_BATCH = (
     # SQLite ingest times are whole seconds, so one run can write a key twice with the same time.
     + " WHERE stored.ingested_at_utc < EXCLUDED.ingested_at_utc OR (stored.ingested_at_utc = EXCLUDED.ingested_at_utc"
     + f" AND ({', '.join('stored.' + c for c in _CONTENT)}) IS DISTINCT FROM "
-    + f"({', '.join('EXCLUDED.' + c for c in _CONTENT)}))")
+    + f"({', '.join('EXCLUDED.' + c for c in _CONTENT)}))"
+    + f" OR stored.run_id IN ({_OLD_COPIES})")
 _PLACEHOLDER_STATION = (
     "INSERT INTO cei.station (source_id, station_id, metadata_status, data_origin) "
     "VALUES (%s, %s, 'placeholder', %s) ON CONFLICT (source_id, station_id) DO NOTHING")
@@ -331,7 +345,7 @@ class PgStore:
 
         Each row is a tuple in the order of ``COPIED_COLUMNS``, with aware datetimes. A key that is
         stored with a later ``ingested_at_utc``, or with the same one and the same content, is left
-        alone. The caller has checked the rows: one that a constraint refuses fails the whole call.
+        alone, unless a copy from before migration 0008 wrote it. The caller has checked the rows: one that a constraint refuses fails the whole call.
         """
         if not rows:
             return 0
@@ -394,6 +408,20 @@ class PgStore:
         return self.db.execute("SELECT count(*) FROM cei.observation WHERE source_id = %s", (source_id,)).fetchone()[0]
 
     # -- what earlier copies from a SQLite store covered (cei.sqlite_copy) ---
+    def require_copy_record(self) -> None:
+        """Refuse a database that has no ``cei.sqlite_copy`` yet, with the command that adds it."""
+        if self.db.execute("SELECT to_regclass('cei.sqlite_copy')").fetchone()[0] is None:
+            raise PgStoreError("this database lacks migration 0008, which copy-sqlite needs; "
+                               "run `python -m estuary_intelligence.pg migrate` first")
+
+    def unclear_runs(self, source_id: str) -> list[str]:
+        """Runs whose rows may come from a copy before migration 0006 or from a provider fetch.
+
+        Killed runs of mode backfill with a raw-file row: ``run_source`` stops like that at any point,
+        the old copy only between its raw-file rows and its end. Their rows count as fetched.
+        """
+        return [r[0] for r in self.db.execute(_UNCLEAR_RUNS, (source_id,))]
+
     def copied_sqlite_runs(self, source_id: str, variables: list[str] | None, first_day: date | None,
                            last_day: date | None) -> set[str]:
         """SQLite run ids whose rows inside this selection are all stored here already.

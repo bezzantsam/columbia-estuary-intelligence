@@ -7,12 +7,15 @@ source, station, value and ingest time here is SYNTHETIC and is copied through a
 from __future__ import annotations
 
 from datetime import date
+from pathlib import Path
+import shutil
 import sqlite3
 
 import pytest
 
 from estuary_intelligence.ingest.core import OBSERVATION_COLUMNS, Observation, Station, Store
 from estuary_intelligence.pg import cli
+from estuary_intelligence.pg.migrate import migrate
 from estuary_intelligence.pg.store import PgStore, aware_utc, iso_z
 
 SOURCE = "SYNTHETIC_copy_source"
@@ -107,6 +110,16 @@ def recorded(pg) -> set[str]:
 
 # ----------------------------------------------------------------- it cannot go backwards
 
+def test_a_key_written_twice_in_one_second_ends_as_in_sqlite(path, pg):
+    """SQLite ingest times are whole seconds, so two runs can write one key with the same time."""
+    ingest(path, [row(0, 1.0), row(1, 1.1)], MONDAY)
+    copy(path, pg)
+    ingest(path, [row(0, 2.0), row(1, 1.1)], MONDAY)
+    report = copy(path, pg)
+    assert (report.rows_read, report.rows_written, report.rows_kept) == (2, 1, 1)      # the same content is left alone
+    assert in_pg(pg) == in_sqlite(path) and value_of(pg, 0)[0] == 2.0
+
+
 def test_a_copy_keeps_every_column_and_the_original_ingest_time(path, pg):
     ingest(path, [row(h, h / 10) for h in range(5)] + [row(6, None, depth_m=None, latitude=None, longitude=None)], MONDAY)
     ingest(path, [row(h, h / 20, station=B) for h in range(3)], TUESDAY)
@@ -192,7 +205,9 @@ def test_a_repeat_copy_reads_no_observation_and_is_recorded(path, pg, monkeypatc
     second = copy(path, pg)
     assert (second.status, second.rows_read, second.rows_written, second.rows_new) == ("succeeded", 0, 0, 0)
     assert "nothing new" in second.note and second.run_id not in (None, first.run_id)
-    assert statements and not [s for s in statements if "FROM observations" in s]
+    # At most one look into the key's index, to tell this from a selection that matches nothing.
+    looks = [s for s in statements if "FROM observations" in s]
+    assert len(looks) <= 2 and all(s.endswith("LIMIT 1") and "value" not in s for s in looks)
     assert in_pg(pg) == before
     assert pg.db.execute("SELECT status, observations, window_start, window_end FROM cei.ingest_run WHERE run_id = %s",
                          (second.run_id,)).fetchone() == ("succeeded", 0, DAY, DAY)
@@ -228,6 +243,175 @@ def test_a_narrow_copy_does_not_hide_rows_from_a_wider_one(path, pg):
     assert in_pg(pg) == in_sqlite(path)
     # Now everything is there, so any narrower selection is covered as well.
     assert copy(path, pg, **narrow).rows_read == 0 and copy(path, pg, start=DAY).rows_read == 0
+
+
+@pytest.mark.parametrize("narrow, wide", [
+    ({"end": DAY}, {}), ({"end": DAY}, {"end": date(2026, 7, 2)}),
+    ({"start": date(2026, 7, 2)}, {}), ({"start": date(2026, 7, 2)}, {"start": DAY}),
+])
+def test_a_copy_with_one_date_limit_does_not_hide_the_other_days(path, pg, narrow, wide):
+    ingest(path, [row(0, 1.0), row(0, 1.5, day="2026-07-02")], MONDAY)
+    assert copy(path, pg, **narrow).rows_written == 1
+    assert copy(path, pg, **wide).rows_written == 1
+    assert in_pg(pg) == in_sqlite(path) and len(in_pg(pg)) == 2
+
+
+def test_nothing_new_says_what_was_checked_and_no_more(path, pg):
+    """Only the lists of runs are compared. A row deleted or changed by hand on either side is not noticed."""
+    ingest(path, [row(0, 1.0), row(1, 1.1)], MONDAY)
+    copy(path, pg)
+    pg.db.execute("DELETE FROM cei.observation WHERE value = 1.1")
+    pg.commit()
+    note = copy(path, pg).note
+    assert "no SQLite run since earlier copies" in note and "not read or compared" in note
+    assert "cover" not in note and "every row" not in note
+    pg.db.execute("DELETE FROM cei.sqlite_copy")             # the way out that the help and the document give
+    pg.commit()
+    copy(path, pg)
+    assert in_pg(pg) == in_sqlite(path) and len(in_pg(pg)) == 2
+
+
+def test_the_help_states_the_limit_and_the_way_out(capsys):
+    with pytest.raises(SystemExit) as stopped:
+        cli.main(["copy-sqlite", "--help"])
+    text = " ".join(capsys.readouterr().out.split())
+    assert stopped.value.code == 0
+    assert "changed or deleted by hand" in text and "cei.sqlite_copy" in text
+
+
+@pytest.mark.parametrize("new_run", [False, True])
+@pytest.mark.parametrize("selection", [
+    {"variables": ["salinty"]}, {"start": date(2027, 1, 1)}, {"end": date(2020, 1, 1)},
+    {"variables": ["water_temperature"], "end": DAY}])
+def test_a_selection_that_matches_nothing_says_so_after_a_full_copy_too(path, pg, selection, new_run):
+    ingest(path, [row(0, 1.0), row(0, 9.0, day="2026-07-02", variable="water_temperature", unit="degC")], MONDAY)
+    copy(path, pg)
+    if new_run:
+        ingest(path, [row(1, 1.1)], TUESDAY)
+    report = copy(path, pg, **selection)
+    assert "no observations match" in report.note and "nothing new" not in report.note
+    assert (report.status, report.run_id) == ("skipped", None)
+    # One that does match is not mistaken for it.
+    assert "nothing new" in copy(path, pg, variables=["water_temperature", "salinty"]).note
+
+
+# ----------------------------------------------------------------- copies made before migration 0008
+
+@pytest.fixture
+def at_0007(tmp_path, database_factory):
+    """A store on a database that has migrations 0001 to 0007, and ``upgrade()`` to bring it up to date."""
+    real = Path(__file__).resolve().parents[2] / "db" / "migrations"
+    held = tmp_path / "migrations"
+    held.mkdir()
+    for name in sorted(p.name for p in real.glob("*.sql"))[:7]:
+        shutil.copy(real / name, held / name)
+    url = database_factory()
+    migrate(url, held, out=lambda text: None)
+
+    def upgrade():
+        store.db.rollback()
+        assert migrate(url, real, out=lambda text: None)[0].startswith("0008_")
+
+    with PgStore(url, data_origin="synthetic") as store:
+        yield store, upgrade
+
+
+def write_as_a_provider_would(pg, path, mode: str, *, requests: int | None, raw: bool = False) -> str:
+    """Write every SQLite row stamped with the present time, as the copy before 0008 and a provider fetch both do.
+
+    ``requests=None`` leaves the run ``running``, as a kill does; ``raw`` gives it a raw-file row.
+    """
+    run_id = pg.start_run(SOURCE, mode, DAY, DAY)
+    lite = sqlite3.connect(f"file:{path}?mode=ro", uri=True)
+    rows = [Observation(*r) for r in lite.execute(f"SELECT {', '.join(OBSERVATION_COLUMNS)} FROM observations")]
+    lite.close()
+    pg.upsert_observations(rows, run_id)
+    if raw:
+        pg.db.execute("INSERT INTO cei.raw_file (sha256, source_id, dataset, request_url, http_status, retrieved_at_utc,"
+                      " bytes, run_id, observations) VALUES (repeat('a', 64), %s, 'synthetic', 'synthetic://x', 200,"
+                      " now(), 0, %s, 1)", (SOURCE, run_id))
+    pg.commit()
+    if requests is not None:
+        pg.finish_run(run_id, "succeeded", requests, len(rows))
+    return run_id
+
+
+# The runs that the versions of copy-sqlite before 0008 left: (mode, requests, raw-file rows).
+OLD_COPIES = {"finished": ("sqlite_copy", 0, True), "killed": ("sqlite_copy", None, False),
+              "before-0006": ("backfill", 0, False), "before-0006-with-raw-files": ("backfill", 0, True),
+              "before-0006-killed": ("backfill", None, False)}
+
+
+@pytest.mark.parametrize("mode, requests, raw", OLD_COPIES.values(), ids=OLD_COPIES)
+def test_a_value_an_old_copy_read_too_early_is_corrected_after_the_upgrade(path, at_0007, mode, requests, raw):
+    """The old copy read the store while an ingest was in its transaction: the stamp of the copy is the later one."""
+    pg, upgrade = at_0007
+    ingest(path, [row(h, 1.0) for h in range(3)], MONDAY)
+    write_as_a_provider_would(pg, path, mode, requests=requests, raw=raw)
+    ingest(path, [row(h, 2.0) for h in range(3)], TUESDAY)
+    upgrade()
+    report = copy(path, pg)
+    assert (report.rows_read, report.rows_written, report.rows_kept, report.rows_new) == (3, 3, 0, 0)
+    assert in_pg(pg) == in_sqlite(path)                      # the values, and the original ingest times
+    assert report.note is None and copy(path, pg).rows_read == 0
+
+
+def test_a_stale_store_copied_over_a_newer_one_is_repaired_after_the_upgrade(path, at_0007, tmp_path):
+    pg, upgrade = at_0007
+    stale = tmp_path / "stale.sqlite"
+    ingest(stale, [row(h, 1.0) for h in range(3)], MONDAY)
+    ingest(path, [row(h, 2.0) for h in range(3)], TUESDAY)
+    for store in (path, stale):
+        write_as_a_provider_would(pg, store, "sqlite_copy", requests=0)
+    upgrade()
+    # The stale store first: its rows get their own ingest time, so the newer store still replaces them.
+    copy(stale, pg)
+    assert in_pg(pg) == in_sqlite(stale)
+    copy(path, pg)
+    assert in_pg(pg) == in_sqlite(path) and value_of(pg, 0)[0] == 2.0
+    assert copy(stale, pg).rows_read == 0 and value_of(pg, 0)[0] == 2.0
+
+
+PROVIDER_RUNS = {"backfill": ("backfill", 1, True), "update": ("update", 1, True), "update-killed": ("update", None, True)}
+
+
+@pytest.mark.parametrize("mode, requests, raw", PROVIDER_RUNS.values(), ids=PROVIDER_RUNS)
+def test_a_provider_fetch_from_before_the_upgrade_is_still_the_newer_one(path, at_0007, mode, requests, raw):
+    pg, upgrade = at_0007
+    ingest(path, [row(0, 1.0)], MONDAY)
+    write_as_a_provider_would(pg, path, mode, requests=requests, raw=raw)
+    before = value_of(pg, 0)
+    upgrade()
+    report = copy(path, pg)
+    assert value_of(pg, 0) == before and (report.rows_written, report.rows_kept, report.note) == (0, 1, None)
+
+
+def test_an_old_run_that_could_be_either_is_kept_and_reported(path, at_0007):
+    """A killed backfill with raw-file rows: a provider fetch, or a copy before 0006 stopped at its very end."""
+    pg, upgrade = at_0007
+    ingest(path, [row(0, 1.0)], MONDAY)
+    unclear = write_as_a_provider_would(pg, path, "backfill", requests=None, raw=True)
+    before = value_of(pg, 0)
+    upgrade()
+    ingest(path, [row(0, 2.0)], TUESDAY)
+    for expected_kept in (1, 0):                             # said again when nothing is read
+        report = copy(path, pg)
+        assert report.rows_kept == expected_kept and value_of(pg, 0) == before
+        assert unclear in report.note and "not corrected" in report.note
+
+
+@pytest.mark.parametrize("migrated", [False, True], ids=["empty database", "at 0007"])
+def test_a_database_without_0008_gets_one_line_that_says_to_migrate(path, database_factory, request, capsys, migrated):
+    ingest(path, [row(0, 1.0)], MONDAY)
+    if migrated:
+        store, _ = request.getfixturevalue("at_0007")
+        url = store.db.info.dsn
+    else:
+        url = database_factory()
+    assert cli.main(["copy-sqlite", "--sqlite", str(path), "--quiet", "--database-url", url]) == 2
+    printed = capsys.readouterr()
+    assert printed.out == "" and printed.err.count("\n") == 1 and printed.err.startswith("ERROR: ")
+    assert "python -m estuary_intelligence.pg migrate" in printed.err
 
 
 # ----------------------------------------------------------------- failures and unfinished runs
@@ -275,6 +459,15 @@ def test_rows_of_a_run_the_store_does_not_list_are_never_assumed_copied(path, pg
     ingest(path, [row(1, 1.1)], TUESDAY)
     assert copy(path, pg).rows_read == 2 and recorded(pg) == set()
     assert in_pg(pg) == in_sqlite(path)
+
+
+def test_a_row_of_an_unlisted_run_is_not_noticed_when_every_listed_run_was_copied(path, pg):
+    """The limit that DATA_MODEL.md section 5.10 states: then no observation is read at all."""
+    ingest(path, [row(0, 1.0)], MONDAY)
+    copy(path, pg)
+    unlisted = ingest(path, [row(1, 1.1)], TUESDAY)
+    edit(path, "DELETE FROM ingest_runs WHERE run_id = ?", (unlisted,))
+    assert copy(path, pg).rows_read == 0 and len(in_pg(pg)) == 1
 
 
 def test_the_scheduled_ingest_can_commit_while_a_copy_runs(path, pg):
