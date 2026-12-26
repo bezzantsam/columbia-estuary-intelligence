@@ -8,7 +8,7 @@ read-only HTTP API over it, added to an existing Python project that already had
 public environmental data, a SQLite store, and 25 scene record files from open Sentinel-2 data.
 
 **What it is not.** It stores and serves records. The scene features are **unvalidated reflectance
-proxies**; manual review is `pending` on all 25 scene records; no analysis result, pattern or finding
+proxies**; manual review is `pending` on all 30 scene records; no analysis result, pattern or finding
 is produced or claimed anywhere in this system. No real PlanetScope scene has been processed. The
 status of every part is in section 10.
 
@@ -51,7 +51,7 @@ flowchart LR
 
     subgraph PG["4 PostgreSQL, schema cei (new)"]
         direction TB
-        MIG["migrate.py<br/>db/migrations/0001-0008, seed"]
+        MIG["migrate.py<br/>db/migrations/0001-0009, seed"]
         T1[("source, variable, dataset_range,<br/>station, ingest_run, sqlite_copy,<br/>raw_file, observation")]
         T2[("scene, scene_check, scene_feature,<br/>scene_condition, scene_tide_change,<br/>season")]
         V["Views<br/>v_scene_conditions<br/>v_scene_nearest_observation<br/>observations_screened<br/>nwfsc_dungeness_per_tow"]
@@ -109,13 +109,13 @@ All paths are relative to the repository root; `pg/` is `src/estuary_intelligenc
 | Fetcher | HTTP GET with timeout, bounded retries, pacing, credential redaction; hands each response to the raw archive | `ingest/core.py` (`Fetcher`, `RawArchive`) | `Fetcher.get(Request) -> RawPayload` |
 | Source parsers | One module per provider: plan requests for a window, parse a response into standard rows | `ingest/sources/*.py`, registry `ingest/sources/__init__.py` (16 sources) | `Source.plan(start, end, fetch)`, `Source.parse(payload) -> ParseResult` |
 | Units | Canonical unit per variable, conversions, plausible ranges | `ingest/units.py` | `to_canonical(variable, value, unit)`, `CANONICAL_UNITS`, `PLAUSIBLE_RANGES` |
-| Run driver | Chunk a window, fetch, parse, store, record lineage, commit per window | `ingest/core.py` (`run_source`, `update_window`) | `run_source(source, start, end, store, fetcher)` |
-| SQLite store (existing) | The project's original store; still the default of `python -m estuary_intelligence.ingest` | `ingest/core.py` (`Store`) | `start_run`, `upsert_observations`, `upsert_stations`, `record_raw`, `finish_run`, `latest_timestamp` |
-| PostgreSQL store (new) | Same methods as `Store`, writing to schema `cei` | `pg/store.py` (`PgStore`) | same six methods, plus `ensure_stations`; for copies `copy_observations`, `copy_stations`, `copied_sqlite_runs`, `record_copied_runs`; `connect()`, `redact_text()` |
+| Run driver | Chunk a window, fetch, parse, store, record lineage, commit per window | `ingest/core.py` (`run_source`, `update_window`, `reread_window`) | `run_source(source, start, end, store, fetcher)` |
+| SQLite store (existing) | The project's original store; still the default of `python -m estuary_intelligence.ingest` | `ingest/core.py` (`Store`) | `start_run`, `upsert_observations`, `upsert_stations`, `record_raw`, `finish_run`, `latest_timestamp`, `last_reread` |
+| PostgreSQL store (new) | Same methods as `Store`, writing to schema `cei` | `pg/store.py` (`PgStore`) | same seven methods, plus `ensure_stations`; for copies `copy_observations`, `copy_stations`, `copied_sqlite_runs`, `record_copied_runs`; `connect()`, `redact_text()` |
 | Scene producers (existing) | Select one scene, read station values at the overpass, compute masked features, write one record file | `src/estuary_intelligence/first_scene.py`, `first_scene_sentinel.py`, `insitu.py` | CLI `python -m estuary_intelligence.first_scene`; output `first_scene_record.json` |
 | Scene loader (new) | Parse a record file, convert to canonical units, write scene, checks, features, conditions, tide changes | `pg/scenes.py` | `load_scene_records(paths, store) -> SceneLoadReport`; CLI `load-scenes` |
 | SQLite copy (new) | Copy stations, a window of observations and their raw-file rows from a SQLite store opened read-only; a repeat reads only the SQLite runs no earlier copy covered | `pg/cli.py` (`copy_sqlite`) | CLI `copy-sqlite --sqlite PATH --source ID --start D --end D` |
-| Migration runner (new) | Apply `db/migrations/*.sql` in name order, once each, recording file hashes; optional synthetic seed | `pg/migrate.py`, `db/migrations/0001…0008`, `db/seeds/synthetic_seed.sql` | CLI `migrate [--status] [--seed]` |
+| Migration runner (new) | Apply `db/migrations/*.sql` in name order, once each, recording file hashes; optional synthetic seed | `pg/migrate.py`, `db/migrations/0001…0009`, `db/seeds/synthetic_seed.sql` | CLI `migrate [--status] [--seed]` |
 | Query module (new) | Filtered, paged, read-only queries returning JSON-ready dictionaries | `pg/query.py` | `list_scenes`, `get_scene`, `list_stations`, `list_variables`, `list_series`, `list_observations`, `list_dungeness_tows`, `migration_status` |
 | HTTP API (new) | Route GET/HEAD requests to the query module; validate parameters; JSON errors | `pg/api.py` | `GET /health`, `/scenes`, `/scenes/{provider}/{provider_scene_id}`, `/stations`, `/variables`, `/series`, `/observations`, `/dungeness-tows`, `/openapi.json` (`API_REFERENCE.md`) |
 | Validation command (new) | Count offending rows per data-quality rule; compare the database with the record files | `pg/validate.py` | CLI `validate [--records-dir DIR]`; exit 0, 1 or 2 |
@@ -150,13 +150,19 @@ store). A copy can be repeated as a refresh: it keeps the ingest time of each ro
 that was ingested later (`DATA_MODEL.md` §5.10). **Live ingest into PostgreSQL has not been run**; it is tested offline with recorded
 provider responses only (`tests/pg/test_store.py`, fixtures in `tests/ingest/fixtures/`).
 
+`ingest <source> --mode update` without dates runs the usual short window first. For the five sources with
+`reread_days` it then reads the last 60 days again as a run of its own, if no successful fetch of those days
+was recorded in the past week (`reread_window`, the rule of the SQLite command; a copy does not count as a
+fetch). If the usual run fails there is no re-read (`tests/pg/test_weekly_reread.py`).
+
 ### 3.2 Scene path (one record per satellite scene)
 
 1. `first_scene.py --provider sentinel` searches the Earth Search STAC catalog, picks a scene,
    reads CO-OPS and USGS values for the acquisition time through `insitu.py`, reads the AOI window
    of the public band files, computes masked features and writes
-   `first_scene_record.json` (`docs/FIRST_SCENE.md`). The 25 records in `results/first_scenes/`
-   were produced this way on 2026-12-21, before this project (`results/first_scenes/README.md`).
+   `first_scene_record.json` (`docs/FIRST_SCENE.md`). The 30 records in `results/first_scenes/`
+   were produced this way. The first 25 existed before this project; all 30 were processed again on
+   2026-12-26 (record schema 1.2, `results/first_scenes/README.md`).
    The Planet branch of the same command has run only with `--dry-run` on synthetic data.
 2. `load-scenes` finds every record file below the given paths, validates each in Python, and
    writes each in its own transaction: the `scene` row (updated in place if it exists, so
@@ -331,7 +337,7 @@ A summary only; the full matrix is `TRACEABILITY.md`.
 
 | Requirements | Component |
 |---|---|
-| FR-01 – FR-10 | `db/migrations/0001…0008`, `pg/migrate.py` |
+| FR-01 – FR-10 | `db/migrations/0001…0009`, `pg/migrate.py` |
 | FR-11, FR-12, FR-18, FR-30 – FR-32 | `pg/store.py`, `ingest/core.py` `run_source` |
 | FR-13 – FR-17, FR-33 | `pg/scenes.py` |
 | FR-19, FR-20, FR-24, FR-25, FR-29 | `pg/query.py` |
@@ -343,15 +349,15 @@ A summary only; the full matrix is `TRACEABILITY.md`.
 
 ## 10. Limitations and status
 
-| Item | Status on 2026-12-22 |
+| Item | Status on 2026-12-22, or on the date given |
 |---|---|
 | Real PlanetScope scene | **None processed.** The Planet path has run on the synthetic session only. No Planet key is on the development machine. Any download needs the owner's approval. |
 | Live provider ingest into PostgreSQL | **Not run.** Tested offline with recorded provider responses. |
-| Real data in PostgreSQL | Loaded on a fresh local database by the lead: the 25 Sentinel-2 record files (0 rejected) and one week (2026-10-18 to 2026-10-24) of NOAA CO-OPS and USGS observations copied from the SQLite store, 20,860 rows. Reproduced for `README.md` (section 5 there). |
+| Real data in PostgreSQL | Loaded on a fresh local database on 2026-12-26: the 30 Sentinel-2 record files (0 rejected) and one week (2026-10-18 to 2026-10-24) of NOAA CO-OPS and USGS observations copied from the SQLite store, 20,860 rows (`README.md` section 5). |
 | Full SQLite store (about 7.3 million rows) | **Not copied.** Performance at that size is unmeasured. The largest copy measured is 596,400 rows of one source, on 2026-12-26: 46 to 69 seconds in two runs, and 0.3 to 0.5 seconds to repeat it with nothing new. |
 | Supabase | **No project connected.** Portability checked on local PostgreSQL 17.12 only. |
 | Docker | **Not installed, not tested, no container file.** |
-| Scene features | **Unvalidated reflectance proxies.** Manual review is `pending` on all 25 records. No analysis result, pattern or finding is claimed. |
+| Scene features | **Unvalidated reflectance proxies.** Manual review is `pending` on all 30 records. No analysis result, pattern or finding is claimed. |
 | API | Local, single-threaded, unauthenticated, no rate limit. Not a production service. |
 | Scene footprints | Not in either record format, so `scene.footprint_geojson` is NULL for every scene. |
 | Season | A calendar convention (meteorological season of the local month), not a hydrological or fisheries season (`DATA_MODEL.md` §5.5). Open question for the owner in `REQUIREMENTS.md` §9. |

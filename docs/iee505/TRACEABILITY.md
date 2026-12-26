@@ -36,10 +36,10 @@ What the tests run on, so no row is read as more than it is:
 | FR-03 | Value in canonical unit with unit, original value and unit, quality flag; value nullable | Columns `value`, `unit`, `original_value`, `original_unit`, `quality_flag` of `cei.observation`; `observation_variable_unit_fk`; `PgStore.upsert_observations` in `src/estuary_intelligence/pg/store.py` | `tests/pg/test_store.py::test_rows_carry_units_original_values_run_and_raw_hash`, `tests/pg/test_seed_and_end_to_end.py::test_a_blank_provider_value_is_stored_as_null_with_its_original_text`, `tests/pg/test_schema_constraints.py::test_identifying_columns_are_not_null` | AC-05 | Covered |
 | FR-04 | Scene unique on provider and provider scene ID; provider from a controlled list | `scene_provider_scene_uq`, `scene_provider_check` on `cei.scene` (`db/migrations/0003_scenes.sql`) | `tests/pg/test_schema_constraints.py::test_invalid_row_is_refused_by_the_named_constraint`, `tests/pg/test_scene_loader.py::test_planet_dry_run_record_loads_as_synthetic` | AC-04 | Covered |
 | FR-05 | Scene stores UTC acquisition time, platform, cloud cover as fraction with original, record mode, usability, failed checks, manual review status | `cei.scene`, `cei.scene_check` (`db/migrations/0003_scenes.sql`); `parse_scene_record` in `src/estuary_intelligence/pg/scenes.py` | `tests/pg/test_scene_loader.py::test_scene_metadata_and_features_equal_the_json`, `tests/pg/test_api_contract.py::test_scene_list_contract` | AC-06, AC-15 | Covered |
-| FR-06 | Features in their own table with the quality-mask pixel counts | `cei.scene_feature` (`db/migrations/0003_scenes.sql`) | `tests/pg/test_scene_loader.py::test_scene_metadata_and_features_equal_the_json`, `tests/pg/test_query.py::test_get_scene_returns_features_conditions_tide_change_and_checks` | AC-06 | Covered |
+| FR-06 | Features in their own table with the quality-mask pixel counts | `cei.scene_feature` (`db/migrations/0003_scenes.sql`; limits of two medians in `db/migrations/0009_sentinel_medians_at_or_below_zero.sql`) | `tests/pg/test_scene_loader.py::test_scene_metadata_and_features_equal_the_json`, `tests/pg/test_query.py::test_get_scene_returns_features_conditions_tide_change_and_checks` | AC-06 | Covered |
 | FR-07 | Each condition stores station, time, value, unit, offset, tolerance, matched flag | `cei.scene_condition`, `cei.scene_tide_change` (`db/migrations/0003_scenes.sql`); view `cei.v_scene_conditions` (`db/migrations/0004_views_functions.sql`) | `tests/pg/test_scene_loader.py::test_conditions_equal_the_json_after_the_documented_unit_conversion`, `tests/pg/test_scene_loader.py::test_tide_changes_equal_the_json` | AC-06 | Covered |
 | FR-08 | Season derived from the acquisition time by one documented rule | `cei.season_of`, `cei.season_start_year`, `cei.local_date`, generated columns of `cei.scene`, lookup `cei.season` (`db/migrations/0003_scenes.sql`); rule in `docs/iee505/DATA_MODEL.md` §5.5 | `tests/pg/test_schema_constraints.py::test_season_functions_use_the_america_los_angeles_calendar_month`, `tests/pg/test_schema_constraints.py::test_scene_season_columns_are_generated_from_the_acquisition_time`, `tests/pg/test_query.py::test_season_uses_the_local_calendar_date` | AC-14 | Covered |
-| FR-09 | Invalid rows rejected by foreign keys, NOT NULL and CHECK constraints | Constraints in `db/migrations/0001_core_ingest.sql` and `db/migrations/0003_scenes.sql` | `tests/pg/test_schema_constraints.py::test_invalid_row_is_refused_by_the_named_constraint`, `tests/pg/test_schema_constraints.py::test_foreign_keys_connect_all_related_tables`, `tests/pg/test_schema_constraints.py::test_null_in_an_identifying_column_is_refused`, `tests/pg/test_schema_constraints.py::test_observation_without_a_station_fails_at_commit_and_stores_nothing` | AC-04 | Covered |
+| FR-09 | Invalid rows rejected by foreign keys, NOT NULL and CHECK constraints | Constraints in `db/migrations/0001_core_ingest.sql` and `db/migrations/0003_scenes.sql`, two of them replaced by `db/migrations/0009_sentinel_medians_at_or_below_zero.sql` | `tests/pg/test_schema_constraints.py::test_invalid_row_is_refused_by_the_named_constraint`, `tests/pg/test_schema_constraints.py::test_foreign_keys_connect_all_related_tables`, `tests/pg/test_schema_constraints.py::test_null_in_an_identifying_column_is_refused`, `tests/pg/test_schema_constraints.py::test_observation_without_a_station_fails_at_commit_and_stores_nothing` | AC-04 | Covered |
 | FR-10 | Ordered SQL migration files, each applied exactly once and recorded | `db/migrations/*.sql`; `cei.schema_migrations`; runner `src/estuary_intelligence/pg/migrate.py` | `tests/pg/test_schema_constraints.py::test_migrations_on_an_empty_database_create_the_schema_and_record_each_file_once`, `tests/pg/test_schema_constraints.py::test_applying_the_migrations_again_is_a_no_op`, `tests/pg/test_schema_constraints.py::test_a_changed_applied_migration_file_is_refused`, `tests/pg/test_schema_constraints.py::test_a_failing_new_migration_is_rolled_back_and_not_recorded` | AC-01, AC-02 | Covered |
 | FR-11 | PostgreSQL store accepts the existing parsers' records unchanged | `PgStore` in `src/estuary_intelligence/pg/store.py` | `tests/pg/test_store.py::test_fixture_run_stores_the_same_rows_as_the_sqlite_store`, `tests/pg/test_seed_and_end_to_end.py::test_first_load_starts_from_an_empty_database_and_every_step_succeeds` | — | Partial |
 | FR-12 | A write to an existing key replaces the row; no second row | `PgStore.upsert_observations` (`ON CONFLICT ... DO UPDATE`) in `src/estuary_intelligence/pg/store.py` | `tests/pg/test_store.py::test_latest_write_wins_including_a_later_null`, `tests/pg/test_store.py::test_second_run_adds_no_rows_and_changes_no_values`, `tests/pg/test_store.py::test_duplicate_keys_inside_one_batch_keep_the_last` | AC-03 | Covered |
@@ -122,8 +122,8 @@ Stated plainly; none of these is hidden behind a "Covered".
    `raw_file` with `ingest_run` as "run rows": it checks that the second load fetched the same
    bodies again and added nothing else. If the owner reads NFR-01 as "the `raw_file` row count must
    not change", the design and this test would both need to change.
-9. **NFR-06 — small data.** The timing tests run on 4 synthetic scenes and on the 29-scene database
-   of the complete load. Nothing is measured at the size of the real SQLite store.
+9. **NFR-06 — small data.** The timing tests run on 4 synthetic scenes and on the 34-scene database
+   of the complete load (30 real, 4 synthetic). Nothing is measured at the size of the real SQLite store.
 10. **FR-08 — rule is the data architect's.** The tests fix the documented rule (meteorological
     seasons by the America/Los_Angeles calendar month). Whether that is the rule the owner wants is
     open question 1 in `REQUIREMENTS.md`.
@@ -156,6 +156,17 @@ Stated plainly; none of these is hidden behind a "Covered".
     - FR-18 for a copy: batches already committed stay, and the next copy completes them
       (`tests/pg/test_copy_refresh.py::test_the_copy_after_a_failed_one_completes_it`). `cei.sqlite_copy` is a
       supporting table under FR-01 and records which SQLite runs a copy covered.
+16. **Dark Sentinel-2 scenes and the haze check (added 2026-12-26, migration `0009`).** No requirement was
+    written for these; not covered by the independent verification.
+    - FR-06 and FR-09: a Sentinel-2 median red at or just below 0 is stored, and NaN and Infinity are refused
+      (`tests/pg/test_scene_loader.py::test_a_scene_whose_median_red_is_just_below_zero_loads_and_validates`,
+      `tests/pg/test_schema_constraints.py::test_invalid_row_is_refused_by_the_named_constraint`).
+    - FR-05: records of schema 1.2 bring an eighth check, `offshore_haze_measure_within_limit`. The loader
+      stores whatever checks a record has, so nothing in the schema changed for it.
+17. **Weekly re-read on the PostgreSQL route (added 2026-12-26).** Extends FR-11: `pg ingest --mode update`
+    reads the last 60 days again once a week by the rule of the SQLite command
+    (`tests/pg/test_weekly_reread.py::test_update_reads_the_new_days_first_and_then_the_last_60_days`,
+    `tests/pg/test_weekly_reread.py::test_last_reread_is_what_the_sqlite_store_says`). Tested offline only.
 
 ## Independent verification (added 2026-12-22)
 
