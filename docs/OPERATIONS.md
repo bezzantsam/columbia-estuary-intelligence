@@ -96,8 +96,8 @@ Gaps older than 60 days still need a `backfill`. The PostgreSQL route (`python -
 This is operational as a public-source collection and monitoring pipeline after the workflow is merged and enabled. It is not yet operational as a validated plume or fishing-intelligence product.
 
 - The AOI is still a rectangular pilot boundary. Refine it to water polygons and fixed analysis cells before comparing reflectance across dates.
-- Continuous in-AOI turbidity/SSC labels are missing. Port Westward is about 56 km upstream; that is a construct-check driver, not a mouth calibration.
-- The pilot has only nine usable independent optical dates in one July–November period; target validation requires at least 30 dates across high- and low-flow conditions. The shared optical water mask also has reduced eastern coverage.
+- Turbidity inside the AOI was measured only until mid-November 2025 (SATURN-03 and SATURN-07); no station inside it reports now. Port Westward is about 56 km upstream; that is a construct-check driver, not a mouth calibration.
+- Target validation requires at least 30 dates across high- and low-flow conditions. The pilot counted nine usable dates in one July–November period, before the pixel rule was corrected and the haze check existed, so that count must be redone; 18 of the 30 first-scene records are usable (`docs/VALIDATION_TARGET.md`). The shared optical water mask also has reduced eastern coverage.
 - Cape Disappointment water level is now collected for local tide stage. Add explicit ebb/flood classification and tide-balanced date coverage before Target B inference.
 - NDBC wave/wind feeds and direct optical processing are not yet part of this scheduled runner.
 - Do not report turbidity in NTU/FNU, water quality, fish location, or fish catch forecasts from these snapshots.
