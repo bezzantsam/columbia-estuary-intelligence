@@ -13,13 +13,19 @@ record files, and `TEST_RESULTS.md` was regenerated. The table in section 2 is t
 the PostgreSQL screen the SATURN-02 salinity bounds SQLite already had (`DATA_MODEL.md` §4.1). It was
 not part of the independent verification.
 
+**Added on 2026-12-26** on branch `feature/api-depth-crab`: migration `0008`. The API returns the depth of
+each observation and has two more routes, `/series` and `/dungeness-tows` (`API_REFERENCE.md` §3.8, §3.9);
+`copy-sqlite` can be repeated as a refresh that never replaces a newer value (`DATA_MODEL.md` §5.10). An
+existing database needs `pg migrate` once, and then one copy from the newest SQLite store, which also
+corrects what earlier copies left wrong. It was not part of the independent verification either.
+
 ## 1. What was built
 
 | # | Deliverable | Where |
 |---|---|---|
 | 1 | Requirements: stakeholders, questions, 33 functional and 12 non-functional requirements, user stories, 30 acceptance criteria, scope, risks | `docs/iee505/REQUIREMENTS.md` |
 | 2 | Data model: ER diagram (Mermaid source and rendered images) and data dictionary | `docs/iee505/DATA_MODEL.md`, `er_diagram.mmd`, `er_diagram.svg`, `er_diagram.png` |
-| 3 | Database: seven PostgreSQL migrations for schema `cei`, a seed whose rows are all labelled synthetic, a migration runner and a local cluster script | `db/migrations/`, `db/seeds/synthetic_seed.sql`, `src/estuary_intelligence/pg/migrate.py`, `scripts/pg_local.sh` |
+| 3 | Database: eight PostgreSQL migrations for schema `cei`, a seed whose rows are all labelled synthetic, a migration runner and a local cluster script | `db/migrations/`, `db/seeds/synthetic_seed.sql`, `src/estuary_intelligence/pg/migrate.py`, `scripts/pg_local.sh` |
 | 4 | External API access: Planet, Sentinel-2 STAC, NOAA CO-OPS, USGS, NDBC, NCEI, OISST, CMOP; mapping into the model | `docs/iee505/API_ACCESS.md` |
 | 5 | Ingestion: a PostgreSQL store the existing parsers write to unchanged, a scene-record loader, a bounded copy from the existing SQLite store | `src/estuary_intelligence/pg/store.py`, `scenes.py`, `cli.py` |
 | 6 | Read layer: query module, read-only JSON API, validation command | `src/estuary_intelligence/pg/query.py`, `api.py`, `validate.py`; `docs/iee505/API_REFERENCE.md` |
@@ -82,10 +88,11 @@ re-verified**):
   recorded responses, and only for NOAA CO-OPS and USGS; the other 14 sources have no PostgreSQL test.
 - **Supabase is untested.** No project was created or connected. The migrations were run on local
   PostgreSQL 17.12 only; PostgreSQL 15 and 16 were not tried; the guarded grants for the `anon` and
-  `authenticated` roles have never executed.
+  `authenticated` roles have run only in a local test that creates those roles.
 - **Docker is not installed**, so there is no container path.
 - **The full SQLite store has not been copied** (about 7.3 million rows by the discovery count); only
-  one week of two sources. The copy runs at roughly 2,000 rows per second.
+  one week of two sources. The largest copy measured is 596,400 rows, on 2026-12-26: 46 to 69 seconds
+  in two runs.
 - **Performance** was timed on 29 scenes only.
 - **The API is local**: single-threaded, unauthenticated, no rate limit.
 - **Provider statements** in `API_ACCESS.md` that could not be confirmed from official pages are

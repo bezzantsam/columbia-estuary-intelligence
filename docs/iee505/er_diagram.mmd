@@ -6,6 +6,7 @@ erDiagram
     ingest_run ||--o{ raw_file : "fetched"
     ingest_run ||--o{ observation : "wrote (last)"
     ingest_run ||--o{ scene : "loaded (last)"
+    ingest_run ||--o| sqlite_copy : "covered (copies only)"
     station ||--o{ observation : "measured at"
     variable ||--o{ observation : "is a value of"
     raw_file }o..o{ observation : "parsed from (sha256, no FK)"
@@ -54,6 +55,13 @@ erDiagram
         text error
         text schema_version
         text data_origin
+    }
+    sqlite_copy {
+        text run_id PK, FK
+        text variables "array; null = every variable"
+        date first_day "null = no limit"
+        date last_day "null = no limit"
+        text sqlite_run_ids "array of SQLite run ids"
     }
     station {
         text source_id PK, FK

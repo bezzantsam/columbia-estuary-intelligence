@@ -12,6 +12,8 @@ branch `feature/iee505-information-system`.
   condition rows (161 matched, 19 unmatched); `/scenes` 30, `?usable=true` 24, `?usable=false` 6; and
   17 of 17 validation checks passed.
 - **No real PlanetScope scene has been processed.** The only PlanetScope-shaped rows are synthetic.
+- **Sections 5.1, 5.2 and 5.4, and `/health` and `/observations` in section 7, were captured again on
+  2026-12-26** with migration 0008. The other outputs are from 2026-12-22.
 - Every command in sections 2–8 was run on 2026-12-22 on the development machine (macOS, Homebrew
   PostgreSQL 17.12, Python 3.14). The output shown is real and trimmed where marked `…`. The runs
   used a scratch database on the local cluster, dropped afterwards, so the one line that names the
@@ -101,7 +103,8 @@ They read the connection from `CEI_DATABASE_URL` and print only `host:port/dbnam
   applied 0005_row_level_security.sql  sha256 8eb310d3…
   applied 0006_revoke_truncate_and_sqlite_copy_mode.sql  sha256 c2b78b4d…
   applied 0007_dataset_screening_ranges.sql  sha256 0ae51326…
-7 migration(s) applied, 0 already applied; schema is up to date
+  applied 0008_crab_per_tow_and_copy_record.sql  sha256 c7e57f7d…
+8 migration(s) applied, 0 already applied; schema is up to date
 ```
 
 The trimmed first line is `database: host:port/dbname`, naming the database of `CEI_DATABASE_URL`
@@ -112,7 +115,7 @@ Run it again and it changes nothing:
 
 ```text
 …
-nothing to do: all 7 migration(s) already applied
+nothing to do: all 8 migration(s) already applied
 ```
 
 `migrate --status` lists applied and pending files without changing anything.
@@ -125,7 +128,7 @@ nothing to do: all 7 migration(s) already applied
 
 ```text
 …
-nothing to do: all 6 migration(s) already applied
+nothing to do: all 8 migration(s) already applied
 seed loaded: synthetic_seed.sql
 ```
 
@@ -160,46 +163,58 @@ none: sections 6–8 work without it, except the `/observations` example.
 ```
 
 Run here with `--sqlite` pointing at the store in the owner's main checkout (opened read-only, about
-3.3 GB; the command took about 5 seconds). Trimmed report:
+3.3 GB; the command took about 8 seconds). Trimmed report:
 
 ```text
 [
   {"source_id": "noaa_coops", "status": "succeeded", "window_start": "2026-10-18", "window_end": "2026-10-24",
-   "stations_copied": 2, "rows_read": 11760, "rows_written": 11760, "rows_new": 11760,
+   "stations_copied": 2, "rows_read": 11760, "rows_written": 11760, "rows_new": 11760, "rows_kept": 0,
    "rows_skipped_unknown_vocabulary": 0, "rows_skipped_invalid": 0, "raw_files_copied": 5, … },
   {"source_id": "usgs_waterdata", "status": "succeeded", "window_start": "2026-10-18", "window_end": "2026-10-24",
-   "stations_copied": 3, "rows_read": 9100, "rows_written": 9100, "rows_new": 9100,
+   "stations_copied": 3, "rows_read": 9100, "rows_written": 9100, "rows_new": 9100, "rows_kept": 0,
    "rows_skipped_unknown_vocabulary": 0, "rows_skipped_invalid": 0, "raw_files_copied": 22, … }
 ]
 ```
 
 11,760 + 9,100 = 20,860 observations. Each copy is recorded as one `cei.ingest_run` row per source
 with `mode = 'sqlite_copy'` (migration 0006), so it is told apart from a provider backfill. The full
-store (about 7.3 million observations) has **not** been copied.
+store (about 7.3 million observations) has **not** been copied. The independent verifier got the same
+row numbers at commit `c80ee9f` (`VERIFICATION.md` §3.2).
 
-This step was not re-run after migration 0006 was added (the store is outside this checkout). The
-report above is from the earlier run; the independent verifier reproduced its numbers at commit
-`c80ee9f` (`VERIFICATION.md` §3.2), when the two runs were still recorded as `backfill`. The mode
-now recorded is checked by
-`tests/pg/test_copy_lineage.py::test_copy_runs_are_recorded_with_mode_sqlite_copy_not_backfill`.
+**Run it again to refresh.** The same command took 0.3 seconds the second time and reported, for each
+source:
+
+```text
+   "stations_copied": 0, "rows_read": 0, "rows_written": 0, "rows_new": 0, "rows_kept": 0, …
+   "note": "nothing new: no SQLite run since earlier copies wrote to this selection; observations were not read or compared"
+```
+
+A repeat reads only what SQLite runs wrote since the earlier copies, and a row that was ingested later
+than the one in SQLite stays (`rows_kept`). It compares the lists of runs, not the rows, so it does not
+notice a row that someone changed or deleted by hand. `DATA_MODEL.md` §5.10 gives the rules, the limits
+and the way out.
+
+**A database that was filled before migration 0008** needs `migrate` once and then one copy from the newest
+SQLite store. That copy also corrects what earlier copies left wrong.
 
 ### 5.5 Row counts after 5.1–5.4
 
 Counted with `psql "$CEI_DATABASE_URL"` on the scratch database. The counts that do not depend on
-step 5.4 were counted again after migration 0006 (which `schema_migrations` then showed as 6; it and
-`dataset_range` are as of migration 0007; `station` 6, `ingest_run`
+step 5.4 were counted again after migration 0006 (`station` 6, `ingest_run`
 5, `observation` 2,004 and `raw_file` 2 before the copy); the rows that include copied data are
-from the earlier run, reproduced by the verifier (`VERIFICATION.md` §3.2):
+from the earlier run, reproduced by the verifier (`VERIFICATION.md` §3.2) and again on 2026-12-26.
+`schema_migrations`, `dataset_range` and `sqlite_copy` are as of migration 0008:
 
 | Table | Rows | Of which |
 |---|---:|---|
-| `schema_migrations` | 7 | |
+| `schema_migrations` | 8 | |
 | `dataset_range` | 6 | seeded by migration 0007 |
 | `variable` | 88 | seeded by migration 0002 |
 | `source` | 20 | 16 pipelines + `scene_records` (migrations) + 3 synthetic seed sources |
 | `season` | 4 | |
 | `station` | 9 | 3 synthetic; 5 with provider metadata; 1 placeholder (`noaa_coops`/`9440581`) |
-| `ingest_run` | 7 | 3 seed, 2 scene loads (5.3 run twice), 2 copies |
+| `ingest_run` | 7 | 3 seed, 2 scene loads (5.3 run twice), 2 copies (each repeat of 5.4 adds 2) |
+| `sqlite_copy` | 2 | one per copy that brought something new |
 | `observation` | 22,864 | 2,004 synthetic seed + 20,860 copied |
 | `raw_file` | 29 | 2 seed + 27 copied |
 | `scene` | 29 | 25 real Sentinel-2 + 4 synthetic seed |
@@ -254,7 +269,7 @@ curl -s http://127.0.0.1:8765/health
 ```
 
 ```json
-{"status":"ok","api_version":"1.0.0","read_only":true,"database":{"reachable":true,"migrations_applied":7,"latest_migration":"0007_dataset_screening_ranges.sql"}}
+{"status":"ok","api_version":"1.1.0","read_only":true,"database":{"reachable":true,"migrations_applied":8,"latest_migration":"0008_crab_per_tow_and_copy_record.sql"}}
 ```
 
 **Scenes in a date range, filtered by a recorded condition**
@@ -301,9 +316,12 @@ curl -s "http://127.0.0.1:8765/observations?station_id=9439040&variable=water_le
 {"station_id":"9439040","variable":"water_level","unit":"m","start":"2026-10-20T19:00:00Z","end":"2026-10-20T19:18:00Z",
  "total":3,"limit":1000,"offset":0,"items":[
  {"timestamp_utc":"2026-10-20T19:00:00Z","time_basis":"instant_utc","value":1.84,"unit":"m","original_value":"1.84","original_unit":"m",
-  "aggregation":"instantaneous","dataset":"water_level","source_id":"noaa_coops","vertical_datum":"MLLW",
+  "aggregation":"instantaneous","dataset":"water_level","source_id":"noaa_coops","vertical_datum":"MLLW","depth_m":null,
   "quality_flag":"v","qualifier":"0,0,0,0","screen_flag":"pass","data_origin":"real"}, …]}
 ```
+
+One station can report a variable at several depths. `/series?station_id=…` lists the datasets and depths
+it has, and `/observations` can be limited to one of them (`API_REFERENCE.md` §3.6, §3.8).
 
 **Errors are JSON too**
 
@@ -413,6 +431,8 @@ pipelines usable; it does not provide this information system.
 | `pg_local: server did not start; see …/.pgdata/server.log` | Usually port 55432 is in use: `CEI_PG_PORT=55433 scripts/pg_local.sh start`, export the URL again with the same variable set (`export CEI_DATABASE_URL="$(CEI_PG_PORT=55433 scripts/pg_local.sh url)"`), **and** point the tests at the new port: `export CEI_TEST_DATABASE_URL="postgresql://cei@127.0.0.1:55433/postgres"`. Without the last step the tests still target port 55432 (section 9). |
 | Migration runner refuses: an applied file's SHA-256 changed, or an applied file is missing | Applied migrations are never edited; restore the file and add a new migration. On a throwaway local database, `scripts/pg_local.sh reset`. |
 | `/scenes` returns `"total": 0` on a seed-only database | Synthetic rows are hidden by default; add `include_synthetic=true`. |
+| `copy-sqlite`: `ERROR: this database lacks migration 0008, which copy-sqlite needs; …` (exit 2) | Run `python -m estuary_intelligence.pg migrate`, then the copy again. Nothing was written. |
+| `copy-sqlite` reports `nothing new` but rows are missing or differ | Rows were changed or deleted by hand, or an earlier copy came from a trimmed store. Delete the rows of `cei.sqlite_copy` and copy again (`DATA_MODEL.md` §5.10). |
 | `load-scenes` exits 1 with `REJECTED <path>: <reason>` | That record was not loaded; the others were. Fix or remove the file and run again. |
 | `validate --records-dir …` fails on `record_files_vs_scenes` | A scene was loaded from a record outside that directory (section 8), or a record file changed after loading. |
 | PostgreSQL tests all skipped | The reason is printed with `pytest -q -rs`: no server on the test URL, or `psycopg` not installed. On a non-default port, set `CEI_TEST_DATABASE_URL` (section 9). |
@@ -429,7 +449,7 @@ run. The others are taken from `scripts/pg_local.sh`, `pg/migrate.py` and `pg/st
 | Requirements, user stories, acceptance criteria | `docs/iee505/REQUIREMENTS.md` |
 | Data model, data dictionary | `docs/iee505/DATA_MODEL.md` |
 | ER diagram | `docs/iee505/er_diagram.mmd`, `.svg`, `.png` |
-| Migrations and synthetic seed | `db/migrations/0001…0007_*.sql`, `db/seeds/synthetic_seed.sql` |
+| Migrations and synthetic seed | `db/migrations/0001…0008_*.sql`, `db/seeds/synthetic_seed.sql` |
 | Local database script | `scripts/pg_local.sh` |
 | Access to external providers | `docs/iee505/API_ACCESS.md` |
 | Ingestion layer | `src/estuary_intelligence/pg/store.py`, `scenes.py`, `cli.py`, `migrate.py` |

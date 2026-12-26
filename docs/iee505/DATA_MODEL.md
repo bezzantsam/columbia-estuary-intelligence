@@ -26,9 +26,9 @@ features are **unvalidated reflectance proxies**; no table, view or column here 
 
 Source: `docs/iee505/er_diagram.mmd` (identical to the block below). Rendered with
 `@mermaid-js/mermaid-cli` 12.2.0 to `docs/iee505/er_diagram.svg` and `docs/iee505/er_diagram.png`.
-The diagram shows every column of nine tables and abridges four: `scene` (28 of 47 columns),
+The diagram shows every column of ten tables and abridges four: `scene` (28 of 47 columns),
 `scene_feature` (12 of 24), `scene_condition` (14 of 19) and `scene_tide_change` (11 of 14), which
-keep their keys and main columns. `schema_migrations` and `sqlite_copy` are not drawn. The dictionary in section 3
+keep their keys and main columns. `schema_migrations` is not drawn. The dictionary in section 3
 lists every column.
 
 ![ER diagram](er_diagram.svg)
@@ -42,6 +42,7 @@ erDiagram
     ingest_run ||--o{ raw_file : "fetched"
     ingest_run ||--o{ observation : "wrote (last)"
     ingest_run ||--o{ scene : "loaded (last)"
+    ingest_run ||--o| sqlite_copy : "covered (copies only)"
     station ||--o{ observation : "measured at"
     variable ||--o{ observation : "is a value of"
     raw_file }o..o{ observation : "parsed from (sha256, no FK)"
@@ -90,6 +91,13 @@ erDiagram
         text error
         text schema_version
         text data_origin
+    }
+    sqlite_copy {
+        text run_id PK, FK
+        text variables "array; null = every variable"
+        date first_day "null = no limit"
+        date last_day "null = no limit"
+        text sqlite_run_ids "array of SQLite run ids"
     }
     station {
         text source_id PK, FK
@@ -393,7 +401,7 @@ how a later copy uses it.
 | `quality_flag` | text | yes | | | provider quality/approval code | `Observation.quality_flag` |
 | `qualifier` | text | yes | | | provider qualifier text | `Observation.qualifier` |
 | `raw_sha256` | text | yes | | 64 hex | joins `raw_file.sha256` | `Observation.raw_sha256` |
-| `ingested_at_utc` | timestamptz | no | | default `now()` | when this version of the value was ingested. A provider fetch stamps the clock; a copy keeps the time stored in SQLite (rows copied before migration 0008 have the time of the copy) | set in `Store.upsert_observations` |
+| `ingested_at_utc` | timestamptz | no | | default `now()` | when this version of the value was ingested. A provider fetch stamps the clock; a copy keeps the time stored in SQLite (a row copied before migration 0008 has the time of that copy until the next copy replaces it, §5.10) | set in `Store.upsert_observations` |
 | `run_id` | text | no | | FK with `data_origin` → `ingest_run` | run that wrote this version | argument of `upsert_observations` |
 | `data_origin` | text | no | | `real` \| `synthetic`, default `real`; must equal the run's | | new |
 
@@ -817,25 +825,53 @@ Two ways lead into `observation`, and they treat an existing row differently.
   refreshing from a store that was left behind changes nothing. Each batch goes with `COPY` into a
   temporary table and from there in one `INSERT … ON CONFLICT … DO UPDATE … WHERE`.
 
+**The one exception: rows written by a copy from before migration 0008.** They are stamped with the
+time of that copy, which says nothing about the age of their value: the copy may have read a store that
+was left behind, or read the store while an ingest was about to commit. The SQLite row replaces them and
+brings its own ingest time. The copies are found by their run, which must have started before 0008 was
+applied (`schema_migrations.applied_at`):
+
+| Run | Why it is certain |
+|---|---|
+| mode `sqlite_copy` | only `copy-sqlite` writes it (since 0006) |
+| mode `backfill`, ended, `requests` = 0 | copies had this mode until 0006. A provider run that stored a row counted at least one request before it |
+| mode `backfill`, killed (`running`), no `raw_file` row | a provider run stores the `raw_file` row in the same transaction as the rows of that response |
+
+**Not covered:** a killed run of mode `backfill` that has `raw_file` rows. It is either a provider fetch or
+a copy from before 0006 that was killed after its last row, and nothing stored tells which. Its rows are
+kept as fetched. If there is such a run, `copy-sqlite` names it in `note` every time. If it was a copy,
+delete its rows and those of `sqlite_copy`, and copy again.
+
 A repeat does not compare clocks to decide what is new, because a long run can commit rows that were
 stamped before a copy started. It uses run ids: every SQLite row names the run that wrote it, and a
 finished run writes nothing more. A copy that ends well records the finished runs it covered in
-`sqlite_copy`; a later copy of the same or a narrower selection leaves their rows out, and when no
-run is left it reads no observation at all. These are not recorded, so their rows are read again
-every time: a run that is still `running` (or was killed), a run with a row that PostgreSQL refused,
-and every run of a store that has rows of a run it does not list.
+`sqlite_copy`; a later copy of the same or a narrower selection leaves their rows out. Two kinds of run
+are not recorded, so their rows are read again every time: a run that is still `running` (or was
+killed), and a run with a row that PostgreSQL refused. A copy that reads a row of a run SQLite does not
+list records no run at all.
+
+**"nothing new" is a statement about runs, not about rows.** When every listed run was already copied, no
+value is read from SQLite and none is compared; the command only looks in the key's index whether the
+selection matches anything, and says "no observations match" if it does not.
 
 What this rests on, and what to do when it does not hold:
 
-- Rows are written to SQLite only through `run_source`. A row added by hand under the id of a run
-  that was already copied is not noticed. Nor are the missing rows of a trimmed store: after a copy
+- Rows are written to SQLite only through `run_source`. A row added or changed by hand under the id of a
+  run that was already copied is not noticed. Nor is a row of a run that SQLite does not list, when all
+  the listed runs were copied. Nor are the missing rows of a trimmed store: after a copy
   from an extract that holds only part of a run, a copy from the full store leaves the rest of that run
   out. Copy extracts into a scratch database.
-- Rows are not deleted from `observation` by hand. If they were, delete the rows of `sqlite_copy` too:
-  the next copy then reads everything and writes what is missing.
-- Rows copied before migration 0008 have the time of that copy as `ingested_at_utc`, which is later
-  than their real ingest. They are replaced only by a SQLite row ingested after that copy. To get the
-  original times, copy into an empty database.
+- Rows are not deleted from `observation`, or changed there, by hand.
+- **The way out of all of these:** delete the rows of `sqlite_copy`. The next copy then reads everything
+  and writes what is missing or different. A row whose `ingested_at_utc` is later in PostgreSQL stays.
+- After the upgrade to 0008, copy from the newest store. A row of an old copy takes the version of the
+  first store that is copied; an older store gives an older version until the newer one is copied.
+- The version of `copy-sqlite` from before 0008 is not used on a database that has 0008. Its rows would
+  be stamped with the time of the copy, and nothing would tell them from the others.
+- Station metadata has no run. What an old copy wrote keeps its late `updated_at_utc` until the station
+  row in SQLite is updated after that copy, which every later fetch that returns the station does.
+
+On a database without 0008, `copy-sqlite` writes nothing and says to run `migrate`.
 
 ## 6. SQLite ↔ PostgreSQL
 
@@ -881,7 +917,10 @@ Nothing in this deliverable has been run against a Supabase project.
   `test_truncate_is_outside_row_level_security_so_it_must_never_be_granted`,
   `test_migration_0006_on_a_database_at_0005_revokes_a_mistaken_public_grant_and_adds_the_copy_mode`).
 - `anon` and `authenticated` receive `USAGE` on the schema and `SELECT` on its tables and views only
-  if those roles exist; the block is skipped on plain PostgreSQL.
+  if those roles exist; the block is skipped on plain PostgreSQL. A test creates the two roles on a local
+  server, gives them every privilege on new tables by default, as Supabase does, and checks that they
+  hold `SELECT` only on the objects of 0008
+  (`tests/pg/test_schema_constraints.py::test_migration_0008_takes_back_what_default_privileges_give_on_its_new_objects`).
 - **Writes use the service connection**: the role that owns the tables (`postgres` on Supabase, the
   migrating role elsewhere) or `service_role`, which bypasses RLS. Its connection string is
   `CEI_DATABASE_URL`; never give it to a browser or put it in a file.
