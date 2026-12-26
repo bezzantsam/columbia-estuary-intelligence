@@ -195,7 +195,8 @@ def test_sentinel_offset_nodata_and_coarse_scene_classes_reach_the_loss_table():
     dn = {"red": 1500, "green": 1800, "nir": 1200}
     bands = {role: np.full(shape, value, dtype="uint16") for role, value in dn.items()}
     bands["red"][100:110, 100:120] = 0       # 200 fill pixels in one band only
-    bands["nir"][150:160, 100:110] = 900     # 100 pixels below the -0.1 packing offset
+    bands["nir"][150:160, 100:110] = 980     # 100 dark-water pixels with NIR at -0.002: kept
+    bands["nir"][160:170, 100:110] = 1       # 100 pixels clamped at the lowest number the product stores
     scl = np.full(coarse, 6, dtype="uint8")
     scl[100:105, 100:110] = 9                # 50 coarse cells, 200 fine pixels
     valid = np.ones(shape, dtype=bool)
@@ -209,9 +210,9 @@ def test_sentinel_offset_nodata_and_coarse_scene_classes_reach_the_loss_table():
     assert result["eligible_water_pixels"] == result["aoi_pixels"] == 260 * 260
     losses = {reason: count for reason, count in result["exclusive_losses"].items() if count}
     assert losses == {"cloud_medium_or_high": 200, "spectral_fill_or_nodata": 200,
-                      "reflectance_outside_0_to_1": 100}
+                      "reflectance_outside_valid_range": 100}
     # Fill decodes to the bare offset, so it is also flagged out of range independently.
-    assert result["independent_flags"]["reflectance_outside_0_to_1"] == 300
+    assert result["independent_flags"]["reflectance_outside_valid_range"] == 300
     assert result["usable_water_pixels"] == 260 * 260 - 500
     assert result["usable_water_km2"] == pytest.approx((260 * 260 - 500) * 1e-4)
     assert result["scene_water_label_agreement_usable_pixels"] == result["usable_water_pixels"]
@@ -230,6 +231,19 @@ def test_sentinel_offset_nodata_and_coarse_scene_classes_reach_the_loss_table():
                                dict(meta(coarse_grid, coarse, "uint8"), bounds=[0, 0, 1, 1])))
     with pytest.raises(ValueError, match="Sentinel SCL bounds"):
         qa.evaluate(aoi, bounds, [(scene, moved, record)], occurrence, "sentinel")
+
+
+def test_lowest_valid_number_follows_each_product_and_matches_the_sentinel_module():
+    from estuary_intelligence import sentinel
+    # Sentinel-2 stores slightly negative reflectance on purpose; USGS gives 7273-43636 (0 to 1) as
+    # the valid range of Landsat Collection 2 surface reflectance.
+    assert qa.LOWEST_VALID_DN == {"sentinel": sentinel.FLOOR_DN + 1, "landsat": 7273}
+    assert 7273 * 0.0000275 - 0.2 >= 0 > 7272 * 0.0000275 - 0.2
+
+
+def test_index_from_negative_near_infrared_stays_at_or_below_one():
+    green, nir = np.array([0.02, 0.02, -0.001], "float32"), np.array([-0.0015, 0.01, -0.002], "float32")
+    assert qa.water_index(green, nir) == pytest.approx([1.0, 1 / 3])      # the third has no index value
 
 
 def test_lattice_check_rejects_other_crs_and_pixel_sizes():

@@ -46,6 +46,11 @@ WATER_OCCURRENCE = 75
 MIN_WATER_FRACTION = 0.25
 MIN_WATER_KM2 = 5.0
 MIN_DIVISOR = 1e-6
+# Lowest digital number that is a measurement. Sentinel-2 (baseline 04.00 on) stores reflectance down
+# to -0.0999 so that dark water is not cut off: 0 is fill, 1 is where darker values are clamped, and
+# the rest is valid, as in sentinel.FLOOR_DN. For Landsat Collection 2 surface reflectance USGS gives
+# 7273-43636, reflectance 0 to 1, as the valid range.
+LOWEST_VALID_DN = {"sentinel": 2, "landsat": 7273}
 MAX_WINDOW_PIXELS = 5_000_000
 RANGE_END = 16383
 PROBE_ATTEMPTS = 2
@@ -384,6 +389,14 @@ def quality_flags(product, quality):
     }, bit(qa, 7)
 
 
+def water_index(green, nir):
+    """NDWI of the pixels where it has a value, each band floored at zero as in sentinel.water_index."""
+    green, nir = np.maximum(green, 0), np.maximum(nir, 0)
+    total = green + nir
+    ok = total > MIN_DIVISOR
+    return (green[ok] - nir[ok]) / total[ok]
+
+
 def prepare_tile(scene, rasters, record, product, reference, grid):
     shape, affine = grid
     native = rasters["red"][2]
@@ -392,7 +405,7 @@ def prepare_tile(scene, rasters, record, product, reference, grid):
     footprint = geometry_mask([projected_polygon(scene["footprint"])], out_shape=shape,
                               transform=affine, invert=True)
     quality, reflectance = {}, {}
-    fill = np.zeros(shape, dtype=bool)
+    fill, out_of_range = np.zeros(shape, dtype=bool), np.zeros(shape, dtype=bool)
     for role, (raw, mask, meta) in rasters.items():
         if role == "scl":
             check_lattice(native, meta, 10, 20)
@@ -415,13 +428,12 @@ def prepare_tile(scene, rasters, record, product, reference, grid):
             dn = on_grid(np.where(mask, raw, 0), meta, shape, affine, 0)
             fill |= dn == 0
             reflectance[role] = (dn.astype("float64") * gain + offset).astype("float32")
+            out_of_range |= (dn < LOWEST_VALID_DN[product]) | (reflectance[role] > 1)
     flags, water_label = quality_flags(product, quality)
     # DN=0 and QA fill can coincide with other QA flags. Keep the flags for
     # independent counts, but prefer these losses after cloud/shadow attribution.
     flags["spectral_fill_or_nodata"] = fill
-    flags["reflectance_outside_0_to_1"] = np.logical_or.reduce([
-        ~np.isfinite(a) | (a < 0) | (a > 1) for a in reflectance.values()
-    ])
+    flags["reflectance_outside_valid_range"] = out_of_range
     return footprint, flags, water_label, reflectance
 
 
@@ -523,8 +535,8 @@ def evaluate(aoi, aoi_bounds, grouped, water_raster, product):
                   interior_usable_fraction=counts["interior_usable_water_pixels"] / interior_eligible
                   if interior_eligible else None)
     green, red, nir = values["green"], values["red"], values["nir"]
-    ndwi_ok, ratio_ok = (green + nir) > MIN_DIVISOR, green > MIN_DIVISOR
-    counts.update(ndwi_sample_pixels=int(np.count_nonzero(ndwi_ok)),
+    ndwi, ratio_ok = water_index(green, nir), green > MIN_DIVISOR
+    counts.update(ndwi_sample_pixels=int(ndwi.size),
                   red_green_sample_pixels=int(np.count_nonzero(ratio_ok)))
     reason = None
     features = None
@@ -532,14 +544,14 @@ def evaluate(aoi, aoi_bounds, grouped, water_raster, product):
         decision, reason = "blocked", "JRC occurrence yielded no eligible reference water in the AOI"
     elif counts["usable_fraction"] < MIN_WATER_FRACTION or counts["usable_water_km2"] < MIN_WATER_KM2:
         decision, reason = "reject", "Did not meet usable-water fraction and/or area thresholds"
-    elif not (ndwi_ok.any() and ratio_ok.any()):
+    elif not (ndwi.size and ratio_ok.any()):
         decision, reason = "reject", "No stable denominator sample for NDWI and/or red/green"
     else:
         decision = "accept"
         features = {
             "median_red_reflectance": float(np.median(red)),
             "median_green_reflectance": float(np.median(green)),
-            "median_ndwi": float(np.median((green[ndwi_ok] - nir[ndwi_ok]) / (green[ndwi_ok] + nir[ndwi_ok]))),
+            "median_ndwi": float(np.median(ndwi)),
             "median_red_green_ratio": float(np.median(red[ratio_ok] / green[ratio_ok])),
         }
     return {
