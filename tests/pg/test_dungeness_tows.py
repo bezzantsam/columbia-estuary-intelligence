@@ -1,0 +1,214 @@
+"""One row per survey tow, with the tows that caught no Dungeness crab (migration 0008).
+
+The NWFSC catch table lists only tows that caught crab, so an average over the stored catch rows
+leaves out every empty tow. ``cei.nwfsc_dungeness_per_tow`` is the PostgreSQL port of the SQLite
+view of the same name (``ingest/core.py``); these tests hold the two to identical rows.
+
+The hauls and catches are the captured 2022 responses of ``tests/ingest/test_nwfsc_trawl.py``.
+Rows added here for other years and the synthetic rows are SYNTHETIC and are not survey data.
+"""
+from __future__ import annotations
+
+from dataclasses import replace
+from datetime import date
+from pathlib import Path
+import sys
+from urllib.parse import urlencode
+
+import pytest
+
+sys.path.insert(0, str(Path(__file__).parent))
+from _readlayer_fixtures import call  # noqa: E402
+
+pytest.importorskip("psycopg")
+from estuary_intelligence.ingest.core import Store  # noqa: E402
+from estuary_intelligence.pg import api, query  # noqa: E402
+from estuary_intelligence.pg.query import QueryParameterError  # noqa: E402
+from estuary_intelligence.pg.store import PgStore, iso_z  # noqa: E402
+
+from ingest.test_nwfsc_trawl import IN_BOX, _parsed  # noqa: E402
+
+SOURCE = "nwfsc_trawl"
+VIEW = "nwfsc_dungeness_per_tow"
+CAUGHT = {"202203008033", "202203008002", "202203017029"}
+EMPTY = IN_BOX - CAUGHT
+
+
+def _moved(rows, year: int, suffix: str):
+    """The same rows as if towed in another year. SYNTHETIC: made for the year rule only."""
+    return [replace(r, station_id=f"{r.station_id}-{suffix}", quality_flag="SYNTHETIC",
+                    timestamp_utc=f"{year}{r.timestamp_utc[4:]}") for r in rows]
+
+
+@pytest.fixture(scope="module")
+def survey():
+    """2022 hauls and catches as captured, and 2019 hauls whose catch file was never fetched."""
+    _, hauls, catches = _parsed()
+    return [*hauls.observations, *catches.observations, *_moved(hauls.observations, 2019, "2019")]
+
+
+def _load_pg(url, rows, origin="real"):
+    with PgStore(url, data_origin=origin) as store:
+        run_id = store.start_run(SOURCE, "backfill", date(2019, 1, 1), date(2022, 12, 31))
+        store.upsert_observations(rows, run_id)
+        store.commit()
+        store.finish_run(run_id, "succeeded", 0, len(rows))
+
+
+@pytest.fixture
+def both(pg_url, tmp_path, survey):
+    """The same observations in a SQLite store and in PostgreSQL: ``(sqlite store, pg url)``."""
+    lite = Store(tmp_path / "cei.sqlite")
+    lite.upsert_observations(survey, "run-test")
+    lite.commit()
+    _load_pg(pg_url, survey)
+    yield lite, pg_url
+    lite.close()
+
+
+def _sqlite_view(lite) -> tuple[list[str], list[tuple]]:
+    cur = lite.db.execute(f"SELECT * FROM {VIEW} ORDER BY trawl_id")
+    return [d[0] for d in cur.description], cur.fetchall()
+
+
+def _pg_view(url, columns) -> list[tuple]:
+    with PgStore(url) as store:
+        rows = store.db.execute(f"SELECT {', '.join(columns)} FROM cei.{VIEW} ORDER BY trawl_id").fetchall()
+    at = columns.index("tow_date")
+    return [(*r[:at], iso_z(r[at]), *r[at + 1:]) for r in rows]
+
+
+def _all_tows(url, **filters) -> list[dict]:
+    conn = query.connect_readonly(url)
+    try:
+        items, total = [], None
+        while total is None or len(items) < total:
+            page = query.list_dungeness_tows(conn, limit=2, offset=len(items), **filters)
+            total = page["total"]
+            assert page["items"] or not total
+            items += page["items"]
+        return items
+    finally:
+        conn.close()
+
+
+def _mean(values) -> float:
+    known = [v for v in values if v is not None]
+    return sum(known) / len(known)
+
+
+# ----------------------------------------------------------------- the view
+
+def test_the_view_gives_the_rows_of_the_sqlite_view(both):
+    lite, url = both
+    columns, expected = _sqlite_view(lite)
+    assert len(expected) == 10
+    assert _pg_view(url, columns) == expected
+    status = {r[0]: r[columns.index("catch_status")] for r in expected}
+    assert {t for t, s in status.items() if s == "caught"} == CAUGHT
+    assert {t for t, s in status.items() if s == "zero_inferred"} == EMPTY
+    assert {t for t, s in status.items() if s == "unknown"} == {f"{t}-2019" for t in IN_BOX}
+
+
+def test_synthetic_catches_never_turn_a_real_unknown_tow_into_a_zero(both, survey):
+    """A year counts as fetched only on catches of the same origin."""
+    _, url = both
+    catches = [r for r in survey if r.dataset == "catch"]
+    hauls = [r for r in survey if r.dataset == "haul" and r.station_id in CAUGHT]
+    _load_pg(url, [replace(r, station_id=f"SYNTHETIC_{r.station_id}") for r in _moved(hauls + catches, 2019, "S")],
+             origin="synthetic")
+    real = {t["trawl_id"]: t for t in _all_tows(url, year=2019)}
+    assert {t["catch_status"] for t in real.values()} == {"unknown"} and len(real) == 5
+    everything = _all_tows(url, year=2019, include_synthetic=True)
+    assert {(t["data_origin"], t["catch_status"]) for t in everything} == {("real", "unknown"), ("synthetic", "caught")}
+
+
+# ----------------------------------------------------------------- the route
+
+def test_unknown_is_null_never_zero_and_the_response_says_so(both):
+    _, url = both
+    body = call(api.create_app(url), "/dungeness-tows").json()
+    assert body["total"] == 10 and body["tows_by_catch_status"] == {"caught": 3, "zero_inferred": 2, "unknown": 5}
+    assert body["units"] == {"crab_count": "count", "crab_weight_kg": "kg", "crab_cpue_kg_per_ha": "kg/ha", "depth_m": "m"}
+    assert "unknown" in body["note"] and "not zero" in body["note"]
+    for tow in body["items"]:
+        filled = (tow["crab_count_filled"], tow["crab_weight_kg_filled"], tow["crab_cpue_kg_per_ha_filled"])
+        raw = (tow["crab_count"], tow["crab_weight_kg"], tow["crab_cpue_kg_per_ha"])
+        if tow["catch_status"] == "unknown":
+            assert filled == raw == (None, None, None)
+        elif tow["catch_status"] == "zero_inferred":
+            assert filled == (0, 0, 0) and raw == (None, None, None)
+        else:
+            assert filled == raw and tow["crab_weight_kg"] > 0
+    by_id = {t["trawl_id"]: t for t in body["items"]}
+    # A caught tow whose count was left blank by the provider stays unknown in that one column.
+    assert by_id["202203017029"]["catch_status"] == "caught" and by_id["202203017029"]["crab_count_filled"] is None
+    assert by_id["202203008033"] == {
+        "trawl_id": "202203008033", "tow_date": "2022-09-03", "latitude": 45.99305556, "longitude": -124.07,
+        "depth_m": 66.9, "performance": "Satisfactory", "catch_status": "caught", "crab_count": 362,
+        "crab_weight_kg": 187.05, "crab_cpue_kg_per_ha": by_id["202203008033"]["crab_cpue_kg_per_ha"],
+        "crab_count_filled": 362, "crab_weight_kg_filled": 187.05,
+        "crab_cpue_kg_per_ha_filled": by_id["202203008033"]["crab_cpue_kg_per_ha"], "data_origin": "real"}
+
+
+def test_the_mean_from_the_route_is_the_mean_from_sqlite(both):
+    lite, url = both
+    caught_only, with_zeros = lite.db.execute(
+        f"SELECT avg(crab_cpue_kg_per_ha), avg(crab_cpue_kg_per_ha_filled) FROM {VIEW}").fetchone()
+    tows = _all_tows(url)
+    assert _mean(t["crab_cpue_kg_per_ha_filled"] for t in tows) == pytest.approx(with_zeros, rel=1e-12)
+    assert _mean(t["crab_cpue_kg_per_ha"] for t in tows) == pytest.approx(caught_only, rel=1e-12)
+    assert caught_only == pytest.approx(with_zeros * 5 / 3)         # what leaving out the two empty tows does
+
+
+def test_year_box_and_paging_filters(both):
+    _, url = both
+    assert {t["trawl_id"] for t in _all_tows(url, year=2022)} == IN_BOX
+    assert _all_tows(url, year=2021) == []
+    every = _all_tows(url)
+    assert [(t["tow_date"], t["trawl_id"]) for t in every] == sorted((t["tow_date"], t["trawl_id"]) for t in every)
+    assert len({t["trawl_id"] for t in every}) == 10
+    lat, lon = 46.0, -124.2
+    inside = {t["trawl_id"] for t in every if t["latitude"] >= lat and t["longitude"] <= lon}
+    assert 0 < len(inside) < 10
+    assert {t["trawl_id"] for t in _all_tows(url, min_lat=lat, max_lon=lon)} == inside
+    one = every[0]
+    exact = _all_tows(url, min_lat=one["latitude"], max_lat=one["latitude"], min_lon=one["longitude"],
+                      max_lon=one["longitude"])
+    assert one in exact                                                     # bounds are inclusive
+
+
+def test_counts_cover_every_match_not_the_page(both):
+    _, url = both
+    page = call(api.create_app(url), "/dungeness-tows", "year=2022&limit=1").json()
+    assert len(page["items"]) == 1 and page["total"] == 5
+    assert page["tows_by_catch_status"] == {"caught": 3, "zero_inferred": 2, "unknown": 0}
+    none = call(api.create_app(url), "/dungeness-tows", "year=1999").json()
+    assert none["total"] == 0 and none["tows_by_catch_status"] == {"caught": 0, "zero_inferred": 0, "unknown": 0}
+
+
+@pytest.mark.parametrize("arguments, parameter", [
+    ({"year": 0}, "year"), ({"year": 10000}, "year"), ({"year": 10 ** 30}, "year"), ({"year": "2022a"}, "year"),
+    ({"year": "2022.5"}, "year"), ({"min_lat": -91}, "min_lat"), ({"max_lat": 90.5}, "max_lat"),
+    ({"min_lon": -181}, "min_lon"), ({"max_lon": "west"}, "max_lon"), ({"max_lon": "nan"}, "max_lon"),
+    ({"min_lat": 47, "max_lat": 46}, "min_lat"), ({"min_lon": -123, "max_lon": -124}, "min_lon"),
+    ({"limit": 201}, "limit"), ({"offset": -1}, "offset"), ({"include_synthetic": "yes"}, "include_synthetic"),
+    ({"bbox": "1,2,3,4"}, "bbox"), ({"catch_status": "unknown"}, "catch_status"),
+])
+def test_bad_parameters_are_400_naming_the_parameter(pg_url, arguments, parameter):
+    response = call(api.create_app(pg_url), "/dungeness-tows", urlencode(arguments))
+    assert response.status == 400, response.text
+    error = response.json()["error"]
+    assert (error["code"], error["parameter"]) == ("invalid_parameter", parameter) and error["message"]
+
+
+@pytest.mark.parametrize("arguments, parameter", [({"year": True}, "year"), ({"year": 2022.0}, "year"),
+                                                  ({"min_lat": float("inf")}, "min_lat")])
+def test_the_query_module_refuses_wrong_python_types(pg_url, arguments, parameter):
+    conn = query.connect_readonly(pg_url)
+    try:
+        with pytest.raises(QueryParameterError) as caught:
+            query.list_dungeness_tows(conn, **arguments)
+    finally:
+        conn.close()
+    assert caught.value.parameter == parameter
