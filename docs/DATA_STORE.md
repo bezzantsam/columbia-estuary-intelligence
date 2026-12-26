@@ -28,7 +28,8 @@ manifest, list what was withheld and why.
 This covers the agencies' files. The store holds numbers read out of those files, and whether the
 same limits cover the numbers has **not been settled**. The public store has none of them today
 (it holds NOAA, NDBC and USGS rows only, see below), but a workflow run with `all`, or with a WDFW
-or ODFW source, would add them. Do not start such a run before the owner has decided.
+or ODFW source, would add them. Do not start such a run before the owner has decided. The small
+test store that `live-ingest.yml` keeps as a public artifact for 14 days does hold some.
 
 ## What is in it
 

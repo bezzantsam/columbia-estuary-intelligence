@@ -233,8 +233,9 @@ def test_now_backs_up_early_but_only_once_a_day(s):
     s.earlier_backup(1)
     s.run("--now")
     assert s.published() == [day(0), day(1)]
-    assert "already" in s.fails("--now")
+    assert "already published" in s.fails("--now")
     assert s.published() == [day(0), day(1)]
+    assert s.calls().count("release create") == 1        # refused before packing and uploading again
 
 
 def test_a_tag_dated_in_the_future_does_not_put_backups_off(s):
@@ -347,7 +348,8 @@ def test_check_fails_on_a_damaged_download_store_or_raw_archive(s):
     raw = next(files.glob("raw-*.tar.gz"))
     good_store, good_raw = (files / "cei-store.sqlite.gz").read_bytes(), raw.read_bytes()
     _replace_asset(s, "cei-store.sqlite.gz", good_store[:-9], honest=False)
-    assert "cei-store.sqlite.gz" in s.fails("--check")
+    line = s.fails("--check")
+    assert "differs from what GitHub reports" in line and "cei-store.sqlite.gz" in line
     _replace_asset(s, "cei-store.sqlite.gz", good_store[:-9], honest=True)
     assert "checksum mismatch" in s.fails("--check")
     _replace_asset(s, "cei-store.sqlite.gz", good_store, honest=True)
