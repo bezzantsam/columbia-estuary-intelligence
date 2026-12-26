@@ -16,7 +16,9 @@ Endpoints (GET and HEAD only; anything else is 405):
     /scenes/{provider}/{provider_scene_id}
     /stations
     /variables
+    /series
     /observations
+    /dungeness-tows
 
 Errors are JSON: ``{"error": {"code", "message"[, "parameter"]}}``. Scene features are
 unvalidated reflectance proxies and are labelled so in every response.
@@ -34,7 +36,7 @@ from . import DATABASE_URL_ENV
 from . import query
 from .query import QueryConnectionError, QueryParameterError
 
-API_VERSION = "1.0.0"
+API_VERSION = "1.1.0"
 DEFAULT_HOST = "127.0.0.1"
 DEFAULT_PORT = 8765
 ALLOWED_METHODS = "GET, HEAD"
@@ -87,6 +89,11 @@ STATION_PARAMETERS = (
     ("limit", "integer", f"Page size, 1 to {query.MAX_LIMIT} (default {query.MAX_LIMIT})."),
     ("offset", "integer", f"Number of rows to skip, 0 to {query.MAX_OFFSET} (default 0)."),
 )
+SERIES_PARAMETERS = (
+    ("station_id", "string", "Station identifier (required)."),
+    ("variable", "string", "Only this variable; a name from /variables."),
+    _INCLUDE_SYNTHETIC,
+)
 OBSERVATION_PARAMETERS = (
     ("station_id", "string", "Station identifier (required)."),
     ("variable", "string", "Variable name from /variables (required)."),
@@ -94,15 +101,28 @@ OBSERVATION_PARAMETERS = (
     ("end", "datetime", f"End of the window, exclusive (required). At most {query.MAX_OBSERVATION_WINDOW_DAYS} "
                         "days after start; a date-only value includes that whole UTC day."),
     ("source_id", "string", "Only observations of this ingestion source."),
+    ("dataset", "string", "Only this dataset (see /series)."),
+    ("depth_min", "number", "Smallest depth, inclusive: metres, positive down. An unknown depth never matches."),
+    ("depth_max", "number", "Largest depth, inclusive: metres, positive down. An unknown depth never matches."),
     _INCLUDE_SYNTHETIC,
     ("limit", "integer", f"Page size, 1 to {query.MAX_OBSERVATION_LIMIT} (default {query.DEFAULT_OBSERVATION_LIMIT})."),
     ("offset", "integer", f"Number of rows to skip, 0 to {query.MAX_OFFSET} (default 0)."),
 )
-_REQUIRED = {"/observations": ("station_id", "variable", "start", "end")}
+TOW_PARAMETERS = (
+    ("year", "integer", "Calendar year of tow_date."),
+    ("min_lon", "number", "Western edge of the box, inclusive, decimal degrees (negative west)."),
+    ("min_lat", "number", "Southern edge of the box, inclusive, decimal degrees."),
+    ("max_lon", "number", "Eastern edge of the box, inclusive, decimal degrees (negative west)."),
+    ("max_lat", "number", "Northern edge of the box, inclusive, decimal degrees."),
+    _INCLUDE_SYNTHETIC,
+    ("limit", "integer", f"Page size, 1 to {query.MAX_LIMIT} (default {query.MAX_LIMIT})."),
+    ("offset", "integer", f"Number of tows to skip, 0 to {query.MAX_OFFSET} (default 0)."),
+)
+_REQUIRED = {"/series": ("station_id",), "/observations": ("station_id", "variable", "start", "end")}
 
 # Routed path templates. test_api_contract asserts that this tuple and the OpenAPI paths agree.
 ROUTES = ("/", "/openapi.json", "/health", "/scenes", "/scenes/{provider}/{provider_scene_id}",
-          "/stations", "/variables", "/observations")
+          "/stations", "/variables", "/series", "/observations", "/dungeness-tows")
 
 
 def _parse_value(name: str, kind, text: str):
@@ -186,6 +206,8 @@ def openapi_document() -> dict:
          "schema": {"type": "string", "enum": list(query.PROVIDERS)}},
         {"name": "provider_scene_id", "in": "path", "required": True, "schema": {"type": "string"}},
     ]
+    depth = {"type": "number", "nullable": True,
+             "description": "Metres, positive down; null when the provider states no depth."}
     measure = {"type": "object", "required": ["value", "unit"], "properties": {
         "value": {"type": "number", "nullable": True}, "unit": {"type": "string"}}}
     condition = {"type": "object", "required": ["variable", "matched", "value", "unit", "station_id",
@@ -273,8 +295,12 @@ def openapi_document() -> dict:
             "/stations": get("Stations", STATION_PARAMETERS, "/stations", "StationPage"),
             "/variables": get("Variable vocabulary with canonical units", (), "/variables", "VariableList",
                               codes=("400", "500", "503")),
+            "/series": get("Datasets and depths stored for one station, with their extent in time",
+                           SERIES_PARAMETERS, "/series", "SeriesList"),
             "/observations": get("Stored observations for one station and variable in a time window",
                                  OBSERVATION_PARAMETERS, "/observations", "ObservationPage"),
+            "/dungeness-tows": get("Bottom-trawl survey tows with their Dungeness crab catch, empty tows included",
+                                   TOW_PARAMETERS, "/dungeness-tows", "TowPage"),
         },
         "components": {"schemas": {
             "Error": {"type": "object", "required": ["error"], "properties": {"error": {
@@ -309,8 +335,44 @@ def openapi_document() -> dict:
                 "original_unit": {"type": "string", "nullable": True},
                 "aggregation": {"type": "string"}, "dataset": {"type": "string"}, "source_id": {"type": "string"},
                 "vertical_datum": {"type": "string", "nullable": True},
+                "depth_m": depth,
                 "quality_flag": {"type": "string", "nullable": True}, "qualifier": {"type": "string", "nullable": True},
                 "screen_flag": {"type": "string"}, "data_origin": {"type": "string"}}},
+            "Series": {"type": "object", "properties": {
+                "source_id": {"type": "string"}, "dataset": {"type": "string"},
+                "variable": {"type": "string"}, "unit": {"type": "string"}, "aggregation": {"type": "string"},
+                "time_basis": {"type": "string", "description": "Only instant_utc rows are instants."},
+                "depth_m": depth,
+                "observations": {"type": "integer", "description": "Stored rows, missing values included."},
+                "first_timestamp_utc": {"type": "string", "format": "date-time"},
+                "last_timestamp_utc": {"type": "string", "format": "date-time"},
+                "data_origin": {"type": "string"}}},
+            "SeriesList": {"type": "object", "properties": {
+                "station_id": {"type": "string"}, "total": {"type": "integer"},
+                "items": {"type": "array", "items": {"$ref": "#/components/schemas/Series"}}}},
+            "Tow": {"type": "object", "properties": {
+                "trawl_id": {"type": "string"},
+                "tow_date": {"type": "string", "format": "date", "description": "Local date of the tow, not an instant."},
+                "latitude": {"type": "number", "nullable": True}, "longitude": {"type": "number", "nullable": True},
+                "depth_m": {**depth, "description": "Bottom depth of the tow in metres; null when unknown."},
+                "performance": {"type": "string", "nullable": True, "description": "The survey's own rating of the tow."},
+                "catch_status": {"type": "string", "enum": list(query.CATCH_STATUSES), "description":
+                                 "caught: a catch is recorded. zero_inferred: none is, and catches of that year are "
+                                 "stored. unknown: no catch of that year is stored; unknown is not zero."},
+                **{name: {"type": "number", "nullable": True, "description": "As recorded; null when no catch is."}
+                   for name in ("crab_count", "crab_weight_kg", "crab_cpue_kg_per_ha")},
+                **{name: {"type": "number", "nullable": True, "description":
+                          "0 for zero_inferred, null for unknown. Average this one, over its non-null rows."}
+                   for name in ("crab_count_filled", "crab_weight_kg_filled", "crab_cpue_kg_per_ha_filled")},
+                "data_origin": {"type": "string"}}},
+            "TowPage": {"type": "object", "required": ["total", "limit", "offset", "tows_by_catch_status", "note",
+                                                       "items"], "properties": {
+                "total": {"type": "integer"}, "limit": {"type": "integer"}, "offset": {"type": "integer"},
+                "tows_by_catch_status": {"type": "object", "additionalProperties": {"type": "integer"},
+                                         "description": "Counts over every match, not the page."},
+                "units": {"type": "object", "additionalProperties": {"type": "string"}},
+                "note": {"type": "string", "description": "How to average, and why unknown is not zero."},
+                "items": {"type": "array", "items": {"$ref": "#/components/schemas/Tow"}}}},
             "ObservationPage": {"type": "object", "properties": {
                 "station_id": {"type": "string"}, "variable": {"type": "string"}, "unit": {"type": "string"},
                 "start": {"type": "string", "format": "date-time"}, "end": {"type": "string", "format": "date-time"},
@@ -396,11 +458,16 @@ def create_app(database_url: str | None = None):
         if route == "/variables":
             _parse_query(environ, ())
             return 200, with_connection(query.list_variables)
-        args = _parse_query(environ, OBSERVATION_PARAMETERS)      # /observations
-        for name in _REQUIRED["/observations"]:
+        if route == "/dungeness-tows":
+            args = _parse_query(environ, TOW_PARAMETERS)
+            return 200, with_connection(lambda conn: query.list_dungeness_tows(conn, **args))
+        table, read = ((SERIES_PARAMETERS, query.list_series) if route == "/series"
+                       else (OBSERVATION_PARAMETERS, query.list_observations))
+        args = _parse_query(environ, table)
+        for name in _REQUIRED[route]:
             if name not in args:
                 raise QueryParameterError(name, "is required")
-        return 200, with_connection(lambda conn: query.list_observations(conn, **args))
+        return 200, with_connection(lambda conn: read(conn, **args))
 
     def app(environ, start_response):
         method = environ.get("REQUEST_METHOD", "GET").upper()

@@ -27,6 +27,11 @@ Conventions
   another station of ``cei.scene_tide_change``.
 * **Order** is ``acquired_utc, provider_scene_id, provider``; pages use ``limit``/``offset``
   and report ``total``. ``limit`` above the maximum is refused, not capped.
+* **Depth** (``depth_m``) is in metres, positive down, and ``None`` when the provider states none.
+  A mooring reports one variable at several depths at the same instants: :func:`list_series`
+  says which, and a depth or dataset filter picks one.
+* **Unknown is not zero.** :func:`list_dungeness_tows` gives a tow without a catch row a zero only
+  when catches of its year are stored; otherwise its catch is ``None``.
 * **Units** are the canonical ones of ``cei.variable`` (discharge m3/s, water level m,
   wind m/s, cloud cover as a 0-1 fraction); the value and unit as written by the provider
   are returned beside the canonical value.
@@ -61,6 +66,13 @@ PROVIDERS = ("planetscope", "sentinel-2-l2a")
 MANUAL_REVIEW_STATUSES = ("pending", "accepted", "rejected")
 SEASONS = ("winter", "spring", "summer", "autumn")
 TIDE_DIRECTIONS = ("rising", "falling", "steady")
+
+TOW_NOTE = ("Average the *_filled columns over the tows where they are not null. The columns without _filled "
+            "are null for every tow that caught no crab, so their average leaves the empty tows out and is too "
+            "high. catch_status zero_inferred: no catch was recorded and the catches of that year are stored, so "
+            "the filled values are 0. catch_status unknown: no catch of that year is stored, so the filled values "
+            "are null; unknown is not zero. performance is the survey's own rating; no tow is left out for it.")
+CATCH_STATUSES = ("caught", "zero_inferred", "unknown")
 
 FEATURE_NOTE = ("Unvalidated reflectance proxies, returned as stored. No physical quantity has been "
                 "derived or validated from them, and no comparison between scenes is implied.")
@@ -214,6 +226,14 @@ def _number(name: str, value, *, low: float | None = None, high: float | None = 
     return number
 
 
+def _number_range(low_name: str, first, high_name: str, last, **limits) -> tuple[float | None, float | None]:
+    """The two ends of an inclusive range filter; an error names the end that is wrong."""
+    first, last = _number(low_name, first, **limits), _number(high_name, last, **limits)
+    if first is not None and last is not None and first > last:
+        raise QueryParameterError(low_name, f"must not be greater than {high_name}")
+    return first, last
+
+
 def _choice(name: str, value, allowed: tuple[str, ...]) -> str | None:
     if value is None:
         return None
@@ -315,10 +335,7 @@ def list_scenes(conn, *, start=None, end=None, provider: str | None = None, usab
         add("EXISTS (SELECT 1 FROM cei.scene_tide_change tc WHERE tc.scene_id = v.scene_id "
             "AND tc.station_id = %s AND tc.direction = %s)", station, direction)
     for stem, column in _RANGE_FILTERS:
-        low = _number(f"{stem}_min", supplied[stem][0])
-        high = _number(f"{stem}_max", supplied[stem][1])
-        if low is not None and high is not None and low > high:
-            raise QueryParameterError(f"{stem}_min", f"must not be greater than {stem}_max")
+        low, high = _number_range(f"{stem}_min", supplied[stem][0], f"{stem}_max", supplied[stem][1])
         # A NULL value (condition not matched or not recorded) fails both comparisons.
         if low is not None:
             add(f"{column} >= %s", low)
@@ -542,7 +559,43 @@ def list_variables(conn) -> dict:
          "plausible_min": r["plausible_min"], "plausible_max": r["plausible_max"]} for r in rows]}
 
 
+def _canonical_unit(conn, variable: str) -> str:
+    known = _rows(conn, "SELECT canonical_unit FROM cei.variable WHERE variable = %s", (variable,))
+    if not known:
+        raise QueryParameterError("variable", "is not in the variable vocabulary (see /variables)")
+    return known[0]["canonical_unit"]
+
+
+def list_series(conn, *, station_id: str, variable: str | None = None, include_synthetic: bool = False) -> dict:
+    """The series one station has: each dataset and depth of each variable, with its extent.
+
+    One item per ``(variable, source_id, dataset, aggregation, time_basis, depth_m)``, with the
+    number of stored rows (missing values included) and the first and last ``timestamp_utc``.
+    ``depth_m`` is ``None`` when the provider states no depth. Use ``dataset``, or ``depth_min`` and
+    ``depth_max``, of :func:`list_observations` to read one of them. An unknown station yields an
+    empty list; an unknown variable is an error.
+    """
+    station = _text("station_id", station_id, required=True)
+    name = _text("variable", variable)
+    include_synthetic = bool(_flag("include_synthetic", include_synthetic))
+    if name is not None:
+        _canonical_unit(conn, name)
+    rows = _rows(conn, "SELECT variable, source_id, dataset, aggregation, time_basis, depth_m, unit, data_origin, "
+                       "count(*) AS n, min(timestamp_utc) AS first_at, max(timestamp_utc) AS last_at "
+                       "FROM cei.observation WHERE station_id = %s AND (%s::text IS NULL OR variable = %s) "
+                       "AND (%s OR data_origin = 'real') "
+                       "GROUP BY variable, source_id, dataset, aggregation, time_basis, depth_m, unit, data_origin "
+                       "ORDER BY variable, source_id, dataset, aggregation, depth_m NULLS FIRST, time_basis, "
+                       "data_origin", [station, name, name, include_synthetic])
+    items = [{"source_id": r["source_id"], "dataset": r["dataset"], "variable": r["variable"], "unit": r["unit"],
+              "aggregation": r["aggregation"], "time_basis": r["time_basis"], "depth_m": r["depth_m"],
+              "observations": r["n"], "first_timestamp_utc": _iso(r["first_at"]),
+              "last_timestamp_utc": _iso(r["last_at"]), "data_origin": r["data_origin"]} for r in rows]
+    return {"station_id": station, "total": len(items), "items": items}
+
+
 def list_observations(conn, *, station_id: str, variable: str, start, end, source_id: str | None = None,
+                      dataset: str | None = None, depth_min: float | None = None, depth_max: float | None = None,
                       include_synthetic: bool = False, limit: int = DEFAULT_OBSERVATION_LIMIT,
                       offset: int = 0) -> dict:
     """Stored observations of one variable at one station in ``start <= timestamp_utc < end`` (FR-26).
@@ -550,13 +603,19 @@ def list_observations(conn, *, station_id: str, variable: str, start, end, sourc
     ``station_id``, ``variable``, ``start`` and ``end`` are required and the window may not
     exceed ``MAX_OBSERVATION_WINDOW_DAYS``. Every row carries its canonical unit, the provider
     value and unit, ``time_basis`` (only ``instant_utc`` rows are instants; other bases are
-    date labels) and ``screen_flag`` from ``cei.observations_screened``. Values are returned
-    as stored: nothing is interpolated or filled. An unknown variable is an error; an unknown
-    station yields an empty list.
+    date labels), ``depth_m`` and ``screen_flag`` from ``cei.observations_screened``. Values are
+    returned as stored: nothing is interpolated or filled. An unknown variable is an error; an
+    unknown station yields an empty list.
+
+    One station can hold the same variable at several depths, one dataset each: without a filter
+    they come back together, several rows per instant. ``depth_min`` and ``depth_max`` are inclusive
+    metres, positive down; a row whose depth is unknown matches neither.
     """
     station = _text("station_id", station_id, required=True)
     name = _text("variable", variable, required=True)
     source = _text("source_id", source_id)
+    dataset_id = _text("dataset", dataset)
+    shallow, deep = _number_range("depth_min", depth_min, "depth_max", depth_max)
     if start is None or start == "":
         raise QueryParameterError("start", "is required")
     if end is None or end == "":
@@ -566,29 +625,70 @@ def list_observations(conn, *, station_id: str, variable: str, start, end, sourc
         raise QueryParameterError("end", f"window is longer than {MAX_OBSERVATION_WINDOW_DAYS} days")
     limit, offset = _page(limit, offset, maximum=MAX_OBSERVATION_LIMIT)
     include_synthetic = bool(_flag("include_synthetic", include_synthetic))
-    known = _rows(conn, "SELECT canonical_unit FROM cei.variable WHERE variable = %s", (name,))
-    if not known:
-        raise QueryParameterError("variable", "is not in the variable vocabulary (see /variables)")
+    unit = _canonical_unit(conn, name)
     clause = (" WHERE o.station_id = %s AND o.variable = %s AND o.timestamp_utc >= %s AND o.timestamp_utc < %s"
               " AND (%s::text IS NULL OR o.source_id = %s) AND (%s OR o.data_origin = 'real')")
     params = [station, name, start_at, end_at, source, source, include_synthetic]
+    # A NULL depth fails every comparison, so an unknown depth is never counted as in range.
+    for fragment, value in ((" AND o.dataset = %s", dataset_id), (" AND o.depth_m >= %s", shallow),
+                            (" AND o.depth_m <= %s", deep)):
+        if value is not None:
+            clause += fragment
+            params.append(value)
     total = _rows(conn, "SELECT count(*) AS n FROM cei.observation o" + clause, params)[0]["n"]
     rows = _rows(conn, "SELECT o.source_id, o.dataset, o.station_id, o.variable, o.aggregation, o.timestamp_utc, "
-                       "o.time_basis, o.value, o.unit, o.original_value, o.original_unit, o.vertical_datum, "
+                       "o.time_basis, o.value, o.unit, o.original_value, o.original_unit, o.vertical_datum, o.depth_m, "
                        "o.quality_flag, o.qualifier, o.data_origin, o.screen_flag "
                        "FROM cei.observations_screened o" + clause
                        + " ORDER BY o.timestamp_utc, o.source_id, o.dataset, o.aggregation LIMIT %s OFFSET %s",
-                 [*params, limit, offset])
+                 [*params, limit, offset])           # the primary key without its fixed parts: a total order
     items = [{"timestamp_utc": _iso(r["timestamp_utc"]), "time_basis": r["time_basis"],
               "value": r["value"], "unit": r["unit"],
               "original_value": r["original_value"], "original_unit": r["original_unit"],
               "aggregation": r["aggregation"], "dataset": r["dataset"], "source_id": r["source_id"],
-              "vertical_datum": r["vertical_datum"], "quality_flag": r["quality_flag"],
+              "vertical_datum": r["vertical_datum"], "depth_m": r["depth_m"], "quality_flag": r["quality_flag"],
               "qualifier": r["qualifier"], "screen_flag": r["screen_flag"],
               "data_origin": r["data_origin"]} for r in rows]
-    return {"station_id": station, "variable": name, "unit": known[0]["canonical_unit"],
+    return {"station_id": station, "variable": name, "unit": unit,
             "start": _iso(start_at), "end": _iso(end_at),
             "total": total, "limit": limit, "offset": offset, "items": items}
+
+
+def list_dungeness_tows(conn, *, year: int | None = None, min_lon: float | None = None,
+                        min_lat: float | None = None, max_lon: float | None = None, max_lat: float | None = None,
+                        include_synthetic: bool = False, limit: int = MAX_LIMIT, offset: int = 0) -> dict:
+    """Survey tows with their Dungeness crab catch, empty tows included (``cei.nwfsc_dungeness_per_tow``).
+
+    ``year`` is the calendar year of ``tow_date``, a local date and not an instant. The four box
+    bounds are inclusive decimal degrees, each optional. ``tows_by_catch_status`` counts every match,
+    not the page. See ``note`` in the result for how to average: a tow whose ``catch_status`` is
+    ``unknown`` has ``None`` in the filled columns, never 0. Ordered by ``tow_date, trawl_id``.
+    """
+    if year is not None and (isinstance(year, bool) or not isinstance(year, int) or not 1 <= year <= 9999):
+        raise QueryParameterError("year", "expected a whole number from 1 to 9999")
+    west, east = _number_range("min_lon", min_lon, "max_lon", max_lon, low=-180, high=180)
+    south, north = _number_range("min_lat", min_lat, "max_lat", max_lat, low=-90, high=90)
+    limit, offset = _page(limit, offset, maximum=MAX_LIMIT)
+    include_synthetic = bool(_flag("include_synthetic", include_synthetic))
+    clause, params = " WHERE (%s OR data_origin = 'real')", [include_synthetic]
+    for fragment, value in ((" AND extract(year FROM tow_date AT TIME ZONE 'UTC') = %s", year),
+                            (" AND longitude >= %s", west), (" AND longitude <= %s", east),
+                            (" AND latitude >= %s", south), (" AND latitude <= %s", north)):
+        if value is not None:
+            clause += fragment
+            params.append(value)
+    counts = {r["catch_status"]: r["n"] for r in _rows(
+        conn, "SELECT catch_status, count(*) AS n FROM cei.nwfsc_dungeness_per_tow" + clause
+        + " GROUP BY catch_status", params)}
+    rows = _rows(conn, "SELECT trawl_id, tow_date, latitude, longitude, depth_m, performance, catch_status, "
+                       "crab_count, crab_weight_kg, crab_cpue_kg_per_ha, crab_count_filled, crab_weight_kg_filled, "
+                       "crab_cpue_kg_per_ha_filled, data_origin FROM cei.nwfsc_dungeness_per_tow" + clause
+                       + " ORDER BY tow_date, trawl_id, data_origin LIMIT %s OFFSET %s", [*params, limit, offset])
+    return {"total": sum(counts.values()), "limit": limit, "offset": offset,
+            "tows_by_catch_status": {status: counts.get(status, 0) for status in CATCH_STATUSES},
+            "units": {"crab_count": "count", "crab_weight_kg": "kg", "crab_cpue_kg_per_ha": "kg/ha", "depth_m": "m"},
+            "note": TOW_NOTE,
+            "items": [{**r, "tow_date": r["tow_date"].astimezone(timezone.utc).date().isoformat()} for r in rows]}
 
 
 def migration_status(conn) -> dict:

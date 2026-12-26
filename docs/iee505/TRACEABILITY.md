@@ -56,7 +56,7 @@ What the tests run on, so no row is read as more than it is:
 | FR-23 | Invalid parameter → 400 naming the parameter; unknown scene → 404 | `QueryParameterError` in `src/estuary_intelligence/pg/query.py`; `_parse_query` in `src/estuary_intelligence/pg/api.py` | `tests/pg/test_api_contract.py::test_invalid_parameter_is_400_naming_the_parameter`, `tests/pg/test_api_contract.py::test_unknown_scene_or_path_is_404`, `tests/pg/test_query.py::test_invalid_arguments_name_the_parameter` | AC-17 | Covered |
 | FR-24 | Deterministic order, limit/offset paging with a maximum, total reported | `list_scenes`, `_page`, `MAX_LIMIT` in `src/estuary_intelligence/pg/query.py` | `tests/pg/test_api_contract.py::test_pages_do_not_overlap_and_report_the_same_total`, `tests/pg/test_query.py::test_pages_do_not_overlap_cover_everything_and_agree_on_total`, `tests/pg/test_query.py::test_limit_above_the_maximum_is_refused`, `tests/pg/test_seed_and_end_to_end.py::test_api_lists_the_real_scenes_by_default_and_more_with_include_synthetic` | AC-12, AC-18 | Covered |
 | FR-25 | Every scene returned carries usability, failed checks, review status, synthetic marker, attribution, caveat | `_scene_payload` in `src/estuary_intelligence/pg/query.py` (the synthetic marker is the field `data_origin`) | `tests/pg/test_query.py::test_every_scene_carries_usability_origin_attribution_caveat_and_units`, `tests/pg/test_api_contract.py::test_scene_list_contract`, `tests/pg/test_seed_and_end_to_end.py::test_api_scenes_carry_review_status_caveat_attribution_and_units` | AC-15 | Covered |
-| FR-26 | (Should) station and variable lists; observations for a station, variable and window | `list_stations`, `list_variables`, `list_observations` in `src/estuary_intelligence/pg/query.py`; routes in `src/estuary_intelligence/pg/api.py` | `tests/pg/test_api_contract.py::test_stations_variables_and_observations`, `tests/pg/test_query.py::test_observations_for_a_station_variable_and_window`, `tests/pg/test_query.py::test_stations_and_variables` | AC-30 | Covered |
+| FR-26 | (Should) station and variable lists; observations for a station, variable and window | `list_stations`, `list_variables`, `list_series`, `list_observations` in `src/estuary_intelligence/pg/query.py`; routes in `src/estuary_intelligence/pg/api.py` | `tests/pg/test_api_contract.py::test_stations_variables_and_observations`, `tests/pg/test_depth_and_series.py::test_every_observation_says_its_depth_and_null_means_unknown`, `tests/pg/test_depth_and_series.py::test_series_lists_each_dataset_and_depth_of_a_station_and_variable`, `tests/pg/test_query.py::test_observations_for_a_station_variable_and_window`, `tests/pg/test_query.py::test_stations_and_variables` | AC-30 | Covered |
 | FR-27 | Validation command reports offending rows per check and exits non-zero on failure | `run_checks`, `run` in `src/estuary_intelligence/pg/validate.py` | `tests/pg/test_validate.py::test_clean_seed_passes_every_check`, `tests/pg/test_validate.py::test_one_broken_row_fails_the_named_check`, `tests/pg/test_validate.py::test_command_exits_non_zero_and_names_the_failed_check`, `tests/pg/test_seed_and_end_to_end.py::test_validation_command_exits_zero_on_the_loaded_database` | AC-20 | Covered |
 | FR-28 | Validation compares the database with its input files, count and values | `_record_checks` in `src/estuary_intelligence/pg/validate.py` | `tests/pg/test_validate.py::test_database_equal_to_the_record_passes`, `tests/pg/test_validate.py::test_a_stored_value_that_differs_from_the_record_fails`, `tests/pg/test_validate.py::test_record_file_and_scene_counts_must_agree`, `tests/pg/test_seed_and_end_to_end.py::test_validation_checks_report_no_failure_on_the_loaded_database` | AC-06, AC-20 | Covered |
 | FR-29 | A unit is stored with every value and returned next to it | `unit` columns with `observation_variable_unit_fk`, `scene_condition_variable_unit_fk`; `_measure` in `src/estuary_intelligence/pg/query.py` | `tests/pg/test_query.py::test_every_scene_carries_usability_origin_attribution_caveat_and_units`, `tests/pg/test_query.py::test_discharge_is_canonical_with_the_original_value_and_unit_beside_it`, `tests/pg/test_schema_constraints.py::test_invalid_row_is_refused_by_the_named_constraint` | AC-15 | Covered |
@@ -98,8 +98,8 @@ Stated plainly; none of these is hidden behind a "Covered".
    to PostgreSQL 17.12, both as the local superuser and, in a test, as a throwaway role with no
    superuser, role-creation, database-creation or bypass-RLS attribute that owns its database.
    They have not been applied to a hosted Supabase project or to PostgreSQL 15 or 16. The
-   `anon` / `authenticated` grants in `0005` have never executed, because those roles do not exist
-   locally. Supabase specifics (schema exposure to its API, its `postgres` and `service_role`
+   `anon` / `authenticated` grants have run only in a test that creates those two roles on a local
+   server (`tests/pg/test_schema_constraints.py::test_migration_0008_takes_back_what_default_privileges_give_on_its_new_objects`). Supabase specifics (schema exposure to its API, its `postgres` and `service_role`
    roles) are untested.
 4. **NFR-04 — repository scan is by file suffix and text (Partial).** The scan looks for raster and
    archive suffixes, signed-URL parameters and the Planet API host. It does not inspect file
@@ -144,6 +144,18 @@ Stated plainly; none of these is hidden behind a "Covered".
     compares both stores, `tests/pg/test_schema_constraints.py::test_dataset_range_table_equals_the_site_ranges_in_code` guards against drift, and
     `tests/pg/test_schema_constraints.py::test_migration_0007_on_a_database_at_0006_reflags_stored_rows_and_keeps_readers_working`
     covers the upgrade. Added after the independent verification, so not covered by it.
+15. **Depth, survey tows and the refresh (added 2026-12-26, migration `0008`).** No requirement was written
+    for these; they extend three. All were added after the independent verification, so not covered by it.
+    - FR-26: the depth of each observation, its filters and `/series`
+      (`tests/pg/test_depth_and_series.py::test_depth_and_dataset_filters_select_one_series`), and
+      `/dungeness-tows` over the view `cei.nwfsc_dungeness_per_tow`
+      (`tests/pg/test_dungeness_tows.py::test_the_view_gives_the_rows_of_the_sqlite_view`).
+    - FR-12 holds for a provider fetch. For `copy-sqlite` the later ingest wins instead, so an older store
+      never replaces a newer value (`tests/pg/test_copy_refresh.py::test_an_older_store_copied_later_changes_nothing`,
+      `tests/pg/test_copy_refresh.py::test_a_stale_store_copied_over_a_newer_one_is_repaired_after_the_upgrade`).
+    - FR-18 for a copy: batches already committed stay, and the next copy completes them
+      (`tests/pg/test_copy_refresh.py::test_the_copy_after_a_failed_one_completes_it`). `cei.sqlite_copy` is a
+      supporting table under FR-01 and records which SQLite runs a copy covered.
 
 ## Independent verification (added 2026-12-22)
 

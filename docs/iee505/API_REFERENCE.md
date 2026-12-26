@@ -7,14 +7,15 @@ query module behind it. Access to the external providers (PlanetScope, NOAA, USG
 | | |
 |---|---|
 | Code | `src/estuary_intelligence/pg/api.py` (WSGI app), `src/estuary_intelligence/pg/query.py` (query module), `src/estuary_intelligence/pg/validate.py` (validation command) |
-| Tests | `tests/pg/test_api_contract.py`, `tests/pg/test_query.py`, `tests/pg/test_validate.py` |
+| Version | `1.1.0` (`api.API_VERSION`, returned by `/health`). 1.1.0 added `/series`, `/dungeness-tows`, and `depth_m` with the filters `dataset`, `depth_min` and `depth_max` on `/observations`. Nothing was removed or renamed, so a client of 1.0.0 keeps working |
+| Tests | `tests/pg/test_api_contract.py`, `tests/pg/test_query.py`, `tests/pg/test_depth_and_series.py`, `tests/pg/test_dungeness_tows.py`, `tests/pg/test_validate.py` |
 | Machine-readable contract | `GET /openapi.json` (OpenAPI 3.0.3, built by `api.openapi_document()`; a test asserts it lists exactly the routed paths and every accepted parameter) |
 | Dependencies | Python standard library (`wsgiref`) and `psycopg`; no web framework |
 
-**Every example response below was captured on 2026-12-22 from the local server reading the
-SYNTHETIC seed rows (`db/seeds/synthetic_seed.sql`). Every value in them is fabricated: none is
-a satellite, tide, wind or river observation and none is a result.** Long responses are trimmed
-where marked `…`.
+**Every example response below was captured on 2026-12-22 or 2026-12-26 from the local server reading
+the SYNTHETIC seed rows (`db/seeds/synthetic_seed.sql`), except the two in §3.8 and §3.9 that say they
+show real rows. Every value in the others is fabricated: none is a satellite, tide, wind or river
+observation and none is a result.** Long responses are trimmed where marked `…`.
 
 Scene features are **unvalidated reflectance proxies**. The API returns them as stored, labels
 them `validation_status: "unvalidated"`, and derives nothing from them.
@@ -42,6 +43,8 @@ python -m estuary_intelligence.pg.api --port 9000 --host 127.0.0.1
 | Read-only | Each request opens its own connection whose transactions are `READ ONLY` (`query.connect_readonly`), so PostgreSQL itself refuses a write. |
 | Content type | `application/json; charset=utf-8` for every response, including errors. |
 | Time | Instants are ISO-8601 UTC ending in `Z` (fractional seconds only when present). |
+| Depth | `depth_m` is in metres, positive down. `null` means the provider states no depth; it does not mean the surface. The zero level differs by mounting: the water surface for floating sensors, mean sea level for fixed ones (`docs/DATA_DICTIONARY.md`, table of `cmop_saturn` stations). |
+| Missing | `null` is unknown or not recorded, never 0. The one zero the API infers is marked as inferred (`zero_inferred`, §3.9). |
 | Units | Every value has its unit beside it. Canonical units: discharge `m3/s`, water level `m` (datum in `vertical_datum`), wind speed and gust `m/s`, wind direction `deg_true`, cloud cover a 0–1 `fraction`. Where the source used another unit, `original_value` and `original_unit` are returned too (scene records hold discharge in `ft^3/s`; factor 0.028316846592, `DATA_MODEL.md` §3.11). |
 | Synthetic rows | Excluded unless `include_synthetic=true`. Every scene, station and observation carries `data_origin` (`real` or `synthetic`). A database holding only the seed therefore returns empty lists by default. |
 | Parameters | An unknown parameter, a repeated parameter, an empty value or a malformed value is `400`; nothing is silently ignored. Booleans are `true`/`false` (`1`/`0` accepted). Write `Z` for UTC; a `+` in an offset must be percent-encoded (`%2B`). |
@@ -65,14 +68,16 @@ python -m estuary_intelligence.pg.api --port 9000 --host 127.0.0.1
 
 | Limit | Value | Constant |
 |---|---|---|
-| Scenes or stations per page | default 50 (scenes) / 200 (stations), maximum 200 | `query.DEFAULT_LIMIT`, `query.MAX_LIMIT` |
+| Scenes, stations or tows per page | default 50 (scenes) / 200 (stations, tows), maximum 200 | `query.DEFAULT_LIMIT`, `query.MAX_LIMIT` |
 | Observations per page | default 1000, maximum 5000 | `query.DEFAULT_OBSERVATION_LIMIT`, `query.MAX_OBSERVATION_LIMIT` |
 | Observation window | at most 366 days | `query.MAX_OBSERVATION_WINDOW_DAYS` |
 | Text parameter length | 200 characters, no control characters | `query.MAX_TEXT_LENGTH` |
 | `offset` | 0 to 1,000,000,000 | `query.MAX_OFFSET` |
 | `start`, `end` | an instant from `0001-01-01T00:00:00Z` to `9999-12-31T00:00:00Z` after conversion to UTC. A date-only `end` means the start of the following day, so the latest date-only `end` is `9999-12-30` | `query.MIN_INSTANT`, `query.MAX_INSTANT` |
-| Numeric range filters (`water_level_*`, `discharge_*`, `discharge_tidally_filtered_*`, `wind_speed_*`) | a finite number from -1e15 to 1e15 (`nan` and `inf` are refused) | `query.MAX_ABS_NUMBER` |
+| Numeric range filters (`water_level_*`, `discharge_*`, `discharge_tidally_filtered_*`, `wind_speed_*`, `depth_*`) | a finite number from -1e15 to 1e15 (`nan` and `inf` are refused) | `query.MAX_ABS_NUMBER` |
 | `max_cloud_cover_fraction` | 0 to 1 | |
+| `min_lon`, `max_lon`; `min_lat`, `max_lat` | -180 to 180; -90 to 90 | |
+| `year` | 1 to 9999 | |
 
 A `limit` above the maximum is **refused** with 400, not capped, and so is every other value outside
 the limits above; the error names the parameter. The API applies no rate limit.
@@ -84,7 +89,7 @@ the limits above; the error names the parameter. The API applies no rate limit.
 No parameters. Reports whether the database answers and how many migrations are applied.
 
 ```json
-{"status":"ok","api_version":"1.0.0","read_only":true,"database":{"reachable":true,"migrations_applied":7,"latest_migration":"0007_dataset_screening_ranges.sql"}}
+{"status":"ok","api_version":"1.1.0","read_only":true,"database":{"reachable":true,"migrations_applied":8,"latest_migration":"0008_crab_per_tow_and_copy_record.sql"}}
 ```
 
 ### 3.2 `GET /scenes`
@@ -257,11 +262,18 @@ Stored observations of one variable at one station in a bounded window (FR-26).
 | `variable` | yes | A name from `/variables`; an unknown name is 400. |
 | `start`, `end` | yes | `start <= timestamp_utc < end`; at most 366 days. A date-only `end` includes that UTC day. |
 | `source_id` | no | Only this ingestion source. |
+| `dataset` | no | Only this dataset (`/series` lists them). An unknown one gives an empty list. |
+| `depth_min`, `depth_max` | no | Inclusive range on `depth_m`, metres, positive down. For one depth give it twice. A row whose depth is unknown (`null`) matches no depth filter. |
 | `include_synthetic` | no | Default `false`. |
 | `limit`, `offset` | no | 1–5000 (default 1000); default 0. |
 
-Ordered by `timestamp_utc`, `source_id`, `dataset`, `aggregation`. An unknown station gives an
-empty list. Values are returned as stored: a provider-missing value is `null` with
+**One station can report a variable at several depths at the same instant.** Without a `dataset` or
+depth filter all of them come back together, several rows per `timestamp_utc`: the SATURN-02 buoy has
+six. Do not draw or average them as one series. `/series` (§3.8) says what a station has.
+
+Ordered by `timestamp_utc`, `source_id`, `dataset`, `aggregation`. Those are the parts of the key the
+request leaves open, so the order is complete: pages never overlap and never miss a row, also when
+several depths share an instant. An unknown station gives an empty list. Values are returned as stored: a provider-missing value is `null` with
 `screen_flag: "null_value"`. Only rows with `time_basis: "instant_utc"` are instants; any other
 basis is a date label stored at 00:00:00Z.
 
@@ -276,11 +288,11 @@ basis is a date label stored at 00:00:00Z.
   "items": [
     {"timestamp_utc": "2026-07-01T19:12:00Z", "time_basis": "instant_utc", "value": 0.912, "unit": "m",
      "original_value": "0.912", "original_unit": "m", "aggregation": "instantaneous", "dataset": "water_level",
-     "source_id": "SYNTHETIC_SEED_tide_met", "vertical_datum": "MLLW", "quality_flag": "SYNTHETIC",
+     "source_id": "SYNTHETIC_SEED_tide_met", "vertical_datum": "MLLW", "depth_m": null, "quality_flag": "SYNTHETIC",
      "qualifier": null, "screen_flag": "pass", "data_origin": "synthetic"},
     {"timestamp_utc": "2026-07-01T19:18:00Z", "time_basis": "instant_utc", "value": null, "unit": "m",
      "original_value": null, "original_unit": "m", "aggregation": "instantaneous", "dataset": "water_level",
-     "source_id": "SYNTHETIC_SEED_tide_met", "vertical_datum": "MLLW", "quality_flag": "SYNTHETIC",
+     "source_id": "SYNTHETIC_SEED_tide_met", "vertical_datum": "MLLW", "depth_m": null, "quality_flag": "SYNTHETIC",
      "qualifier": null, "screen_flag": "null_value", "data_origin": "synthetic"},
     …
   ]
@@ -289,7 +301,94 @@ basis is a date label stored at 00:00:00Z.
 
 ### 3.7 `GET /` and `GET /openapi.json`
 
-The OpenAPI 3.0.3 description of exactly the endpoints above. Needs no database.
+The OpenAPI 3.0.3 description of exactly the endpoints of this section. Needs no database.
+
+### 3.8 `GET /series`
+
+What one station has: one item for each dataset and depth of each variable.
+
+| Parameter | Required | Meaning |
+|---|---|---|
+| `station_id` | yes | |
+| `variable` | no | Only this variable; a name that is not in `/variables` is 400. |
+| `include_synthetic` | no | Default `false`. |
+
+Ordered by `variable`, `source_id`, `dataset`, `aggregation`, `depth_m`. `observations` counts the
+stored rows, those with a `null` value included. Pass an item's `dataset` to
+`/observations` to read that series alone, or its `depth_m`, when it is not `null`, as both `depth_min`
+and `depth_max`. No paging: a station has at
+most a few dozen series. An unknown station gives an empty list.
+
+`GET /series?station_id=saturn02&variable=salinity`, from a database that holds one week of the
+`cmop_saturn` source (17 to 23 October 2025). **These are real rows**; the first two of the six items:
+
+```json
+{"station_id": "saturn02", "total": 6, "items": [
+    {"source_id": "cmop_saturn", "dataset": "saturn02_100_P_CT", "variable": "salinity", "unit": "PSU",
+     "aggregation": "instantaneous", "time_basis": "instant_utc", "depth_m": 1.0, "observations": 169,
+     "first_timestamp_utc": "2025-10-17T00:02:00Z", "last_timestamp_utc": "2025-10-23T18:51:04Z", "data_origin": "real"},
+    {"source_id": "cmop_saturn", "dataset": "saturn02_1100_P_CT", "variable": "salinity", "unit": "PSU",
+     "aggregation": "instantaneous", "time_basis": "instant_utc", "depth_m": 11.0, "observations": 168,
+     "first_timestamp_utc": "2025-10-17T00:07:30Z", "last_timestamp_utc": "2025-10-23T18:00:48Z", "data_origin": "real"},
+    …
+]}
+```
+
+### 3.9 `GET /dungeness-tows`
+
+One row for each NWFSC bottom-trawl survey tow in the Columbia-mouth box, with its Dungeness crab catch
+(`cei.nwfsc_dungeness_per_tow`, `DATA_MODEL.md` §4.5). The provider's catch table lists only the tows
+that caught crab, so an average computed from `/observations` leaves out every empty tow and comes out
+too high.
+
+| Parameter | Meaning |
+|---|---|
+| `year` | Calendar year of `tow_date`. |
+| `min_lon`, `min_lat`, `max_lon`, `max_lat` | Box in decimal degrees, inclusive; each bound may be left out. A tow without a position matches no bound. |
+| `include_synthetic` | Default `false`. |
+| `limit`, `offset` | 1–200 (default 200); default 0. |
+
+**Unknown is not zero.** `catch_status` says what is known about a tow:
+
+| `catch_status` | Meaning | `crab_*` | `crab_*_filled` |
+|---|---|---|---|
+| `caught` | A catch is recorded. One of its three numbers can still be `null` where the provider left it blank. | as recorded | as recorded |
+| `zero_inferred` | No catch is recorded, and catches of that year are stored: the tow caught none. | `null` | `0` |
+| `unknown` | No catch of that year is stored, so nothing can be said. | `null` | `null` |
+
+**To average, take a `_filled` field over the tows where it is not `null`, over all pages.** Never put 0
+in place of a `null`. Averaging the fields without `_filled` repeats the mistake described above.
+`performance` is the survey's own rating; tows it rates `Unsatisfactory` are included and can be left
+out by the caller. `tow_date` is a local date, not an instant.
+
+Ordered by `tow_date`, `trawl_id`. `total` and `tows_by_catch_status` count every match, not the page.
+`note` repeats the averaging rule.
+
+`GET /dungeness-tows?year=2025&limit=3`, from a database that holds the `nwfsc_trawl` source. **These are
+real survey rows** (NOAA Northwest Fisheries Science Center); the second and third of the page, with
+`units` and `note` cut:
+
+```json
+{"total": 42, "limit": 3, "offset": 0,
+ "tows_by_catch_status": {"caught": 35, "zero_inferred": 7, "unknown": 0}, … "items": [
+    …
+    {"trawl_id": "202503020008", "tow_date": "2025-05-19", "latitude": 46.215, "longitude": -124.41472222,
+     "depth_m": 144.2479, "performance": "Satisfactory", "catch_status": "caught",
+     "crab_count": 13.0, "crab_weight_kg": 5.7, "crab_cpue_kg_per_ha": 2.98604956533,
+     "crab_count_filled": 13.0, "crab_weight_kg_filled": 5.7, "crab_cpue_kg_per_ha_filled": 2.98604956533,
+     "data_origin": "real"},
+    {"trawl_id": "202503020009", "tow_date": "2025-05-19", "latitude": 46.42611111, "longitude": -124.5975,
+     "depth_m": 771.6377, "performance": "Unsatisfactory", "catch_status": "zero_inferred",
+     "crab_count": null, "crab_weight_kg": null, "crab_cpue_kg_per_ha": null,
+     "crab_count_filled": 0.0, "crab_weight_kg_filled": 0.0, "crab_cpue_kg_per_ha_filled": 0.0,
+     "data_origin": "real"}
+]}
+```
+
+Over all 972 tows in the store on 2026-12-26 (657 `caught`, 315 `zero_inferred`, none `unknown`) the
+mean of `crab_cpue_kg_per_ha_filled` is 11.69 kg/ha, and the mean of `crab_cpue_kg_per_ha`, which leaves
+out the 315 empty tows, is 17.34 kg/ha: 48% higher. Both are plain means over the stored tows. They
+describe these rows and are not an estimate of how many crabs there are.
 
 ## 4. Python query module
 
@@ -311,7 +410,9 @@ scene = query.get_scene(conn, "sentinel-2-l2a", page["items"][0]["provider_scene
 | `get_scene(conn, provider, provider_scene_id, *, include_synthetic=False)` | scene dictionary or `None` |
 | `list_stations(conn, *, source_id=None, include_synthetic=False, limit=200, offset=0)` | page of stations |
 | `list_variables(conn)` | `{"total", "items"}` |
-| `list_observations(conn, *, station_id, variable, start, end, source_id=None, include_synthetic=False, limit=1000, offset=0)` | page of observations with the window echoed |
+| `list_series(conn, *, station_id, variable=None, include_synthetic=False)` | `{"station_id", "total", "items"}` |
+| `list_observations(conn, *, station_id, variable, start, end, source_id=None, dataset=None, depth_min=None, depth_max=None, include_synthetic=False, limit=1000, offset=0)` | page of observations with the window echoed |
+| `list_dungeness_tows(conn, *, year=None, min_lon=None, min_lat=None, max_lon=None, max_lat=None, include_synthetic=False, limit=200, offset=0)` | page of tows with `tows_by_catch_status`, `units` and `note` |
 | `migration_status(conn)` | `{"migrations_applied", "latest_migration"}` |
 
 An invalid argument raises `QueryParameterError`; its `parameter` attribute names the argument
