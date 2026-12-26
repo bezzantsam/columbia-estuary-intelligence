@@ -98,10 +98,10 @@ Design decisions and the alternatives rejected are in `ARCHITECTURE.md` §5. The
 
 ### 4.2 Data model
 
-Fourteen tables in schema `cei` (`DATA_MODEL.md` §2). Reference data: `source`, `variable` (88
+Fifteen tables in schema `cei` (`DATA_MODEL.md` §2). Reference data: `source`, `variable` (88
 variables with one canonical unit each), `dataset_range` (tighter screening bounds for single
 datasets), `season`. Bulk data: `station`, `ingest_run`, `raw_file`,
-`observation`. Scene data: `scene`, `scene_check`, `scene_feature`, `scene_condition`,
+`observation`, `sqlite_copy` (what each copy from the SQLite store covered). Scene data: `scene`, `scene_check`, `scene_feature`, `scene_condition`,
 `scene_tide_change`. Bookkeeping: `schema_migrations`.
 
 ![Entity-relationship diagram](er_diagram.png)
@@ -142,8 +142,8 @@ team could not confirm on a provider page are listed as "not verified" in its §
 
 ### 4.4 The system's own API
 
-Six read-only JSON routes: `/health`, `/scenes`, `/scenes/{provider}/{provider_scene_id}`,
-`/stations`, `/variables`, `/observations`, plus an OpenAPI description at `/openapi.json`
+Eight read-only JSON routes: `/health`, `/scenes`, `/scenes/{provider}/{provider_scene_id}`,
+`/stations`, `/variables`, `/series`, `/observations`, `/dungeness-tows`, plus an OpenAPI description at `/openapi.json`
 (`API_REFERENCE.md`). Every value is returned with its unit; every scene carries its automated
 usability result, failed checks, manual review status, origin label, attribution and caveat.
 
@@ -151,7 +151,7 @@ usability result, failed checks, manual review status, origin label, attribution
 
 | Part | Where |
 |---|---|
-| Six SQL migrations and a synthetic seed | `db/migrations/`, `db/seeds/synthetic_seed.sql` |
+| Nine SQL migrations and a synthetic seed | `db/migrations/`, `db/seeds/synthetic_seed.sql` |
 | Migration runner | `src/estuary_intelligence/pg/migrate.py` |
 | PostgreSQL store | `src/estuary_intelligence/pg/store.py` |
 | Scene loader | `src/estuary_intelligence/pg/scenes.py` |
@@ -192,22 +192,21 @@ mean scientific validation of the features, which has not been done (section 8).
 
 ## 7. Results
 
-Only system-level facts: what loads, how many rows, which checks pass. Reproduced on 2026-12-22 on
-a fresh local PostgreSQL 17.12 database (`docs/iee505/README.md` §5–§7). The counts are for the 25
-scene records present at that time. Five more records were added later the same day; a fresh load of
-all 30 gave 30 loaded and 0 rejected, 180 condition rows (161 matched, 19 unmatched), 24 usable and 6
-not usable by the automated minimums, and 17 of 17 validation checks passed. Manual review is pending
-on all 30.
+Only system-level facts: what loads, how many rows, which checks pass. Measured on 2026-12-26 on
+a fresh local PostgreSQL 17.12 database (`docs/iee505/README.md` §5–§7) with the 30 scene records in
+`results/first_scenes/`, all processed again that day. Of the 12 scenes that are not usable by the
+automated minimums, 6 fail only the haze and sun-glint check, 3 have no matched wind reading, and 3 fail
+both. Manual review is pending on all 30.
 
 | Fact | Value |
 |---|---|
-| Migrations applied from empty; second run | 6; "nothing to do" |
-| Scene record files loaded / rejected | 25 / 0; a second load left 25 scenes |
+| Migrations applied from empty; second run | 9; "nothing to do" |
+| Scene record files loaded / rejected | 30 / 0; a second load left 30 scenes |
 | Station observations copied from the SQLite store, 2026-10-18 to 2026-10-24 | 20,860 rows (NOAA CO-OPS 11,760; USGS 9,100); 0 skipped |
-| Scene condition rows on the 25 real scenes | 150: 131 matched, 19 unmatched and stored as NULL |
+| Scene condition rows on the 30 real scenes | 180: 161 matched, 19 unmatched and stored as NULL |
 | Validation with the record directory | 17 checks, 17 passed, 0 warnings, 0 failed |
-| `GET /scenes` (real rows only) | 25 scenes, each with `manual_review_status` `pending` |
-| `GET /scenes?usable=true` / `?usable=false` | 19 / 6 (automated minimums only; not a review) |
+| `GET /scenes` (real rows only) | 30 scenes, each with `manual_review_status` `pending` |
+| `GET /scenes?usable=true` / `?usable=false` | 18 / 12 (automated minimums only; not a review) |
 | `GET /scenes?provider=planetscope` | 0 (the only PlanetScope rows are synthetic and hidden by default) |
 
 ### What this report does not claim
@@ -217,7 +216,7 @@ on all 30.
   above describe a database.
 - **No PlanetScope result.** No real PlanetScope scene has been processed. The PlanetScope path has
   run on synthetic data only.
-- **No reviewed scenes.** Manual review is pending on all 25 records.
+- **No reviewed scenes.** Manual review is pending on all 30 records.
 - **No live ingest into PostgreSQL.** Provider ingestion into PostgreSQL was tested offline with
   recorded responses; real observations reached PostgreSQL only by copying one week from the
   existing SQLite store.
@@ -233,7 +232,7 @@ on all 30.
 - The discharge station is about 56 km upstream of the area of interest
   (`results/first_scenes/README.md`); the system stores the station with each value and offers no
   interpretation.
-- All 25 scenes come from one tile and overpass near the same time of day, so tide and season are
+- All 30 scenes come from one tile and overpass near the same time of day, so tide and season are
   sampled in a structured way (`results/first_scenes/README.md`, "Known limits").
 - Catalog cloud cover is tile-wide, not cloud cover of the area of interest.
 - Scene footprints are not in the record files, so that column is empty.
@@ -266,7 +265,7 @@ on all 30.
 
 ## 10. Future work
 
-1. Owner review of the 25 scene previews, and a decision on whether review outcomes are recorded in
+1. Owner review of the 30 scene previews, and a decision on whether review outcomes are recorded in
    the database (`REQUIREMENTS.md` §9, question 4).
 2. With the owner's approval: verify the Planet account's entitlements and process one real
    PlanetScope scene through the existing bounded command, then load its record.
