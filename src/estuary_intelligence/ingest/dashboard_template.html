@@ -452,7 +452,7 @@ function drawTide() {
 function drawDaily() {
   const xMax = DMAX, xMin = STATE.days ? Math.max(DMIN, DMAX - STATE.days * DAY) : DMIN;
   const xTicks = dateTicks(xMin, xMax);
-  daily.forEach((c, i) => lineChart(dailyParts[i], c, { xMin, xMax, xTicks, gapMs: 2.5 * DAY, fmtX: ms => fmtDay(ms, true) }));
+  daily.forEach((c, i) => lineChart(dailyParts[i], c, { xMin, xMax, xTicks, gapMs: 1.5 * DAY, fmtX: ms => fmtDay(ms, true) }));
 }
 function drawAll() { drawTide(); drawDaily(); fish.forEach((c, i) => barChart(fishParts[i], c)); }
 

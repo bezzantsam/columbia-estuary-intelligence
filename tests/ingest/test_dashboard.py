@@ -1,9 +1,11 @@
 """Dashboard builder: reads only what is in the store, never fills gaps."""
 from datetime import date, datetime, timezone
 import json
+import re
 
 from estuary_intelligence.ingest.core import Fetcher, Observation, ParseResult, Request, run_source
-from estuary_intelligence.ingest.dashboard import DATA_MARKER, build_dashboard, build_payload, render
+from estuary_intelligence.ingest.dashboard import (
+    DATA_MARKER, TEMPLATE, build_dashboard, build_payload, render)
 
 from .conftest import FakeResponse, FakeSession
 
@@ -113,3 +115,47 @@ def test_flags_that_do_not_mean_bad_leave_the_reading_in(store):
     payload = build_payload(store.db, NOW, titles={})
     assert _points(payload, "flow", "Vancouver") == [["2026-12-18", 4000.0]]
     assert _points(payload, "waves", "Bar buoy, 20 nm out") == [["2026-12-18", 2.5]]
+
+
+def _day(day, values, flag="2"):
+    """One reading an hour from midnight, all with the same provider flag."""
+    return [(f"{day}T{hour:02d}:00:00Z", value, flag) for hour, value in enumerate(values)]
+
+
+def test_a_day_when_most_readings_are_bad_is_left_blank(store):
+    # -1.5 mg/L fails our plausibility screen; 21 mg/L passes it but carries the provider's bad flag.
+    _oxygen(store, _day("2026-12-10", [8.0] * 6)
+            + _day("2026-12-13", [-1.5, -1.5, 0.7]) + _day("2026-12-16", [21.0, 21.0], "5")
+            + [("2026-12-16T09:00:00Z", 9.0, "2")]
+            + _day("2026-12-19", [-1.5, 8.4]))
+    points = _points(build_payload(store.db, NOW, titles={}), "oxygen", "Mott Basin, 0.3 m")
+    # The 13th and 16th kept one reading in three. The 19th kept exactly half, so it stays.
+    assert points == [["2026-12-10", 8.0], ["2026-12-19", 8.4]]
+
+
+def test_a_broken_sensor_that_briefly_reads_above_zero_is_left_blank(store):
+    """SATURN-07, August 2025: weeks below zero, then one day when 60% of readings crept above it."""
+    _oxygen(store, _day("2026-12-10", [-1.5] * 10) + _day("2026-12-11", [-1.4] * 4 + [0.7] * 6)
+            + _day("2026-12-12", [-1.1] * 10))
+    assert _points(build_payload(store.db, NOW, titles={}), "oxygen", "Mott Basin, 0.3 m") == []
+
+
+def test_a_real_low_oxygen_event_stays(store):
+    """Low but possible readings are data, also on a day that starts with a few bad ones."""
+    _oxygen(store, _day("2026-12-10", [9.0, 8.0], "5") + [("2026-12-10T05:00:00Z", 3.4, "1"),
+                                                         ("2026-12-10T06:00:00Z", 3.0, "1")]
+            + _day("2026-12-11", [2.5] * 12) + _day("2026-12-12", [1.3] * 12))
+    points = _points(build_payload(store.db, NOW, titles={}), "oxygen", "Mott Basin, 0.3 m")
+    assert points == [["2026-12-10", 3.2], ["2026-12-11", 2.5], ["2026-12-12", 1.3]]
+
+
+def test_latest_tile_skips_a_day_that_is_left_blank(store):
+    _oxygen(store, _day("2026-12-17", [8.0, 8.1]) + _day("2026-12-19", [-1.5, -1.5, -1.5, 0.4]))
+    tile = _tile(build_payload(store.db, NOW, titles={}), "Dissolved oxygen, Mott Basin")
+    assert (tile["at"], tile["value"]) == ("2026-12-17T01:00:00Z", 8.1)
+
+
+def test_one_blank_day_breaks_the_line():
+    """The page must not draw a line across a day that was left out."""
+    gap_days = float(re.search(r"gapMs: ([\d.]+) \* DAY", TEMPLATE.read_text(encoding="utf-8")).group(1))
+    assert 1 < gap_days < 2

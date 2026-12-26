@@ -10,7 +10,8 @@ with no observations is never filled in.
 """
 from __future__ import annotations
 
-from datetime import datetime, timedelta, timezone
+from dataclasses import dataclass
+from datetime import date, datetime, timedelta, timezone
 import json
 from pathlib import Path
 import sqlite3
@@ -146,38 +147,88 @@ FISHERY_CHARTS: list[dict[str, Any]] = [
 BAD_FLAGS: dict[str, tuple[str, ...]] = {"cmop_saturn": ("4", "5")}
 
 
-def _usable(source: str) -> tuple[str, tuple[str, ...]]:
-    """SQL test (and its arguments) for a reading fit to show: passes our screen, not marked bad."""
-    bad = BAD_FLAGS.get(source, ())
-    return (f"(screen_flag = 'pass' AND COALESCE(quality_flag, '') NOT IN ({', '.join('?' * len(bad))}))", bad)
-
-
-def _daily(db: sqlite3.Connection, s: Series) -> list[list[Any]]:
-    """Daily mean by UTC day of usable readings: [[YYYY-MM-DD, value], ...]."""
+def _series_filter(s: Series) -> tuple[str, list[Any]]:
+    """WHERE clause (and its arguments) picking one series' non-null readings."""
     _, source, station, variable, aggregation, dataset = s
-    usable, bad = _usable(source)
-    sql = ("SELECT substr(timestamp_utc, 1, 10) AS d, AVG(value) FROM observations_screened "
-           "WHERE source_id = ? AND station_id = ? AND variable = ? AND aggregation = ? "
-           f"AND {usable}")
-    args: list[Any] = [source, station, variable, aggregation, *bad]
+    sql = "source_id = ? AND station_id = ? AND variable = ? AND aggregation = ? AND value IS NOT NULL"
+    args: list[Any] = [source, station, variable, aggregation]
     if dataset is not None:
         sql += " AND dataset = ?"
         args.append(dataset)
-    rows = db.execute(sql + " GROUP BY d ORDER BY d", args).fetchall()
-    return [[d, round(v, 3)] for d, v in rows if v is not None]
+    return sql, args
+
+
+def _usable(s: Series) -> tuple[str, list[Any]]:
+    """SQL test (and its arguments) for a reading fit to show: passes our screen, not marked bad."""
+    bad = BAD_FLAGS.get(s[1], ())
+    return (f"(screen_flag = 'pass' AND COALESCE(quality_flag, '') NOT IN ({', '.join('?' * len(bad))}))",
+            list(bad))
+
+
+@dataclass
+class Day:
+    """One UTC day of one series: how many readings arrived, how many are usable, and their mean."""
+    readings: int = 0
+    usable: int = 0
+    mean: float | None = None
+
+
+def _days(db: sqlite3.Connection, s: Series, start: str = "", stop: str = "9999") -> dict[str, Day]:
+    """Every UTC day in [start, stop) that has a reading, usable or not."""
+    where, args = _series_filter(s)
+    usable, bad = _usable(s)
+    days: dict[str, Day] = {}
+    # Grouping by the test itself works the (long) screen out once per row, not once per column.
+    for day, ok, count, mean in db.execute(
+            f"SELECT substr(timestamp_utc, 1, 10) AS d, {usable} AS ok, COUNT(*), AVG(value) "
+            f"FROM observations_screened WHERE {where} AND timestamp_utc >= ? AND timestamp_utc < ? "
+            "GROUP BY d, ok", [*bad, *args, start, stop]):
+        entry = days.setdefault(day, Day())
+        entry.readings += count
+        if ok:
+            entry.usable, entry.mean = count, mean
+    return days
+
+
+def _shift(day: str, by: int) -> str:
+    return (date.fromisoformat(day) + timedelta(days=by)).isoformat()
+
+
+def _fit_to_show(days: dict[str, Day], day: str) -> bool:
+    """False for a day when most readings are bad, so its few "good" ones cannot be trusted either.
+
+    At least half of the day's own readings must be usable, and at least half of those from the
+    day before to the day after. The second test is for a sensor that has been broken for days
+    and drifts back into the possible range for some hours: SATURN-07 read below 0 mg/L of
+    oxygen for weeks, and on 2025-08-21 60% of its readings crept just above, a false crash to
+    0.7 mg/L. A real event does not trip either test, because its readings are possible values.
+    """
+    around = [days[d] for d in (_shift(day, -1), day, _shift(day, 1)) if d in days]
+    return all(2 * sum(d.usable for d in group) >= sum(d.readings for d in group)
+               for group in ([days[day]], around))
+
+
+def _daily(days: dict[str, Day]) -> list[list[Any]]:
+    """Daily means of usable readings for the days fit to show: [[YYYY-MM-DD, value], ...]."""
+    return [[day, round(days[day].mean, 3)] for day in sorted(days)
+            if days[day].usable and _fit_to_show(days, day)]
 
 
 def _latest(db: sqlite3.Connection, s: Series) -> "tuple[str, float] | None":
-    _, source, station, variable, aggregation, dataset = s
-    usable, bad = _usable(source)
-    sql = ("SELECT timestamp_utc, value FROM observations_screened WHERE source_id = ? "
-           f"AND station_id = ? AND variable = ? AND aggregation = ? AND {usable}")
-    args: list[Any] = [source, station, variable, aggregation, *bad]
-    if dataset is not None:
-        sql += " AND dataset = ?"
-        args.append(dataset)
-    row = db.execute(sql + " ORDER BY timestamp_utc DESC LIMIT 1", args).fetchone()
-    return (row[0], row[1]) if row else None
+    """Newest usable reading that is not on a day the charts leave blank."""
+    where, args = _series_filter(s)
+    usable, bad = _usable(s)
+    before = "9999"
+    while True:
+        row = db.execute(
+            f"SELECT timestamp_utc, value FROM observations_screened WHERE {where} AND {usable} "
+            "AND timestamp_utc < ? ORDER BY timestamp_utc DESC LIMIT 1", [*args, *bad, before]).fetchone()
+        if row is None:
+            return None
+        day = row[0][:10]
+        if _fit_to_show(_days(db, s, _shift(day, -1), _shift(day, 2)), day):
+            return row[0], row[1]
+        before = day
 
 
 def _health(db: sqlite3.Connection, now: datetime, titles: dict[str, str]) -> list[dict[str, Any]]:
@@ -257,7 +308,7 @@ def build_payload(db: sqlite3.Connection, now: "datetime | None" = None,
         titles = {sid: cls.title for sid, cls in REGISTRY.items()}
     charts = []
     for spec in DAILY_CHARTS:
-        series = [{"name": s[0], "points": _daily(db, s)} for s in spec["series"]]
+        series = [{"name": s[0], "points": _daily(_days(db, s))} for s in spec["series"]]
         charts.append({"id": spec["id"], "title": spec["title"], "unit": spec["unit"],
                        "note": spec["note"], "series": series})
     tiles = []
