@@ -18,6 +18,8 @@ from pathlib import Path
 import sqlite3
 from typing import Any
 
+from .core import KEY_COLUMNS
+
 TEMPLATE = Path(__file__).with_name("dashboard_template.html")
 DATA_MARKER = "/*__CEI_DATA__*/null"
 
@@ -49,7 +51,8 @@ DAILY_CHARTS: list[dict[str, Any]] = [
          ("SATURN-07, 1 m", "cmop_saturn", "saturn07", "salinity", "instantaneous", "saturn07_100_F_CT"),
      ]},
     {"id": "oxygen", "title": "Dissolved oxygen", "unit": "mg/L",
-     "note": "CMOP SATURN sensors.",
+     "note": "CMOP SATURN sensors. The SATURN-07 values on Sep 8, 9 and 10, 2025 sit between two stretches "
+             "when the sensor had failed and are doubtful, although the provider rates them \"probably good\".",
      "series": [
          ("Mott Basin, 0.3 m", "cmop_saturn", "saturn04", "dissolved_oxygen", "instantaneous", "saturn04_30_F_Oxygen"),
          ("SATURN-03, 2.4 m", "cmop_saturn", "saturn03", "dissolved_oxygen", "instantaneous", "saturn03_240_A_Oxygen"),
@@ -177,6 +180,10 @@ FISHERY_CHARTS: list[dict[str, Any]] = [
 #   (https://api.tidesandcurrents.noaa.gov/api/prod/responseHelp.html, read 2026-12-26).
 BAD_FLAGS: dict[str, tuple[str, ...]] = {"cmop_saturn": ("4", "5")}
 
+# Two numbers one instrument reports for the same measurement, in the same dataset. A bad flag on the
+# second counts for the first as well: CMOP flagged some SATURN-07 readings only on the saturation.
+PAIRED = {"dissolved_oxygen": "dissolved_oxygen_saturation"}
+
 
 def _series_filter(s: Series) -> tuple[str, list[Any]]:
     """WHERE clause (and its arguments) picking one series' non-null readings."""
@@ -192,8 +199,14 @@ def _series_filter(s: Series) -> tuple[str, list[Any]]:
 def _usable(s: Series) -> tuple[str, list[Any]]:
     """SQL test (and its arguments) for a reading fit to show: passes our screen, not marked bad."""
     bad = BAD_FLAGS.get(s[1], ())
-    return (f"(screen_flag = 'pass' AND COALESCE(quality_flag, '') NOT IN ({', '.join('?' * len(bad))}))",
-            list(bad))
+    marks = ", ".join("?" * len(bad))
+    test, args = f"screen_flag = 'pass' AND COALESCE(quality_flag, '') NOT IN ({marks})", list(bad)
+    if bad and s[3] in PAIRED:
+        same = " AND ".join(f"pair.{c} = observations_screened.{c}" for c in KEY_COLUMNS if c != "variable")
+        test += (f" AND NOT EXISTS (SELECT 1 FROM observations AS pair WHERE {same} AND pair.variable = ? "
+                 f"AND pair.quality_flag IN ({marks}))")
+        args += [PAIRED[s[3]], *bad]
+    return f"({test})", args
 
 
 @dataclass
@@ -232,8 +245,12 @@ def _fit_to_show(days: dict[str, Day], day: str) -> bool:
     day before to the day after. The second test is for a sensor that has been broken for days
     and drifts back into the possible range for some hours: SATURN-07 read below 0 mg/L of
     oxygen for weeks, and on 2025-08-21 60% of its readings crept just above, a false crash to
-    0.7 mg/L. The price is an odd good day lost beside a broken stretch. A real low-oxygen event
-    at a working sensor passes both tests, because its readings are possible values.
+    0.7 mg/L.
+
+    Low values alone do not blank a day: a low-oxygen event whose readings are possible values and
+    not flagged stays. Two things can still hide a real one. A good day can be lost when the only
+    days beside it are mostly bad, and oxygen so close to zero that sensor noise takes most readings
+    below 0 fails the plausible range (units.py), so the day goes blank.
     """
     around = [days[d] for d in (_shift(day, -1), day, _shift(day, 1)) if d in days]
     return all(2 * sum(d.usable for d in group) >= sum(d.readings for d in group)

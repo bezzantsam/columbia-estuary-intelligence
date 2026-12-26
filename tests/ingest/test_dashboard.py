@@ -98,6 +98,21 @@ def test_readings_the_provider_marked_bad_are_not_plotted(store):
     assert _points(payload, "oxygen", "Mott Basin, 0.3 m") == [["2026-12-18", 8.5]]
 
 
+def test_oxygen_is_bad_when_the_same_reading_s_saturation_is_marked_bad(store):
+    """One instrument gives both numbers; the provider sometimes flags only the saturation."""
+    _oxygen(store, [("2026-12-18T01:00:00Z", 8.0, "2"), ("2026-12-18T02:00:00Z", 9.0, "2"),
+                    ("2026-12-18T03:00:00Z", 15.0, "2"), ("2026-12-18T04:00:00Z", 16.0, "2")])
+    store.upsert_observations([
+        Observation("cmop_saturn", dataset, "saturn04", f"2026-12-18T0{hour}:00:00Z", "instant_utc",
+                    "dissolved_oxygen_saturation", "instantaneous", 90.0, "%", "90", "percent", quality_flag=flag)
+        for dataset, hour, flag in [
+            ("saturn04_30_F_Oxygen", 1, "2"), ("saturn04_30_F_Oxygen", 3, "5"), ("saturn04_30_F_Oxygen", 4, "4"),
+            ("saturn04_620_A_Oxygen", 2, "5")]], "test-run")       # another instrument at the same moment
+    payload = build_payload(store.db, NOW, titles={})
+    assert _points(payload, "oxygen", "Mott Basin, 0.3 m") == [["2026-12-18", 8.5]]
+    assert _tile(payload, "Dissolved oxygen, Mott Basin")["value"] == 9.0
+
+
 def test_latest_tile_skips_readings_the_provider_marked_bad(store):
     _oxygen(store, [("2026-12-20T01:00:00Z", 8.0, "2"), ("2026-12-20T02:00:00Z", 8.2, "2"),
                     ("2026-12-20T03:00:00Z", 21.0, "5")])
@@ -132,6 +147,13 @@ def test_a_day_when_most_readings_are_bad_is_left_blank(store):
     points = _points(build_payload(store.db, NOW, titles={}), "oxygen", "Mott Basin, 0.3 m")
     # The 13th and 16th kept one reading in three. The 19th kept exactly half, so it stays.
     assert points == [["2026-12-10", 8.0], ["2026-12-19", 8.4]]
+
+
+def test_a_mostly_bad_day_is_left_blank_beside_a_good_day_with_more_readings(store):
+    """Over the days together most readings are good; the bad day must be judged on its own as well."""
+    _oxygen(store, _day("2026-12-10", [8.0] * 12) + _day("2026-12-11", [-1.5, -1.5, 0.7]))
+    points = _points(build_payload(store.db, NOW, titles={}), "oxygen", "Mott Basin, 0.3 m")
+    assert points == [["2026-12-10", 8.0]]
 
 
 def test_a_broken_sensor_that_briefly_reads_above_zero_is_left_blank(store):
@@ -294,6 +316,12 @@ def test_each_chart_note_says_what_was_left_out(store):
     assert _note(payload, "waves").endswith(" No readings were left out.")   # a row with no value is not a reading
     assert "outside the plausible range are left out" in payload["tide"]["note"]
     assert all("left blank" in chart["note"] for chart in payload["fishery"])
+
+
+def test_the_oxygen_note_names_the_doubtful_days_that_stay(store):
+    assert ("The SATURN-07 values on Sep 8, 9 and 10, 2025 sit between two stretches when the sensor had failed and "
+            "are doubtful, although the provider rates them \"probably good\"."
+            ) in _note(build_payload(store.db, NOW, titles={}), "oxygen")
 
 
 def test_a_tile_says_how_old_a_late_reading_is(store):
