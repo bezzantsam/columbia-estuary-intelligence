@@ -1,4 +1,4 @@
-"""Plume viewer: true-colour and water-colour images of the Columbia River mouth.
+"""Scene viewer: true-colour and water-colour images of the Columbia River mouth.
 
     python -m estuary_intelligence.plume_view            # outputs/plume/index.html
     python -m estuary_intelligence.plume_view --video outputs/plume/plume.mp4
@@ -18,11 +18,18 @@ Two pictures per scene, on one 30 m grid:
 * true colour: red, green and blue surface reflectance, one fixed stretch;
 * water colour: red-band surface reflectance over pixels the scene
   classification calls water, on one fixed colour scale for every scene.
+  Water that is bright at 1.6 um (above ``sentinel.HAZE_SWIR16_LIMIT``) is
+  haze, thin cloud, sun glint or foam and is drawn flat grey instead.
 
-Red reflectance is an optical proxy. Brighter red usually means more
-suspended sediment near the surface, but it is not calibrated turbidity or
-sediment concentration, sun glint and thin cloud raise it too, and nothing
-here has been compared with water samples. The page says so next to the image.
+A scene whose image failed an automated check is marked as rejected, and none
+of its water is put on the colour scale. A scene that only lacks a station
+reading keeps its image and names the missing reading. No scene has been
+reviewed by a person until its record says so.
+
+Red reflectance is an optical proxy. Suspended sediment raises it, and so do
+haze, glint, foam and a shallow bottom. It is not calibrated turbidity or
+sediment concentration, and nothing here has been compared with water samples.
+The page says so next to the image.
 
 Station context (tide, river flow, wind at the overpass) is copied from each
 scene's ``first_scene_record.json``; nothing is re-derived or filled in.
@@ -39,7 +46,8 @@ from typing import Any
 
 import numpy as np
 
-from .sentinel import _asset_scale_offset, _valid_asset_href, search_scenes
+from .sentinel import (FLOOR_DN, HAZE_SWIR16_LIMIT, WATER_SCL, _asset_scale_offset, _valid_asset_href,
+                       search_scenes)
 
 BOX = (-124.55, 46.05, -123.75, 46.42)        # lon_min, lat_min, lon_max, lat_max
 GRID_CRS = "EPSG:32610"                        # both tiles are delivered in UTM 10N
@@ -49,8 +57,20 @@ TRUE_COLOUR_GAMMA = 2.0
 PROXY_RANGE = (0.0, 0.06)                      # red reflectance at the ends of the colour scale
 PROXY_RAMP = ((0.00, (8, 29, 58)), (0.30, (20, 92, 128)), (0.55, (62, 160, 152)),
               (0.78, (178, 214, 150)), (1.00, (250, 240, 178)))
-WATER_SCL = 6
 CLOUD_SCL = (3, 8, 9, 10)                      # shadow, cloud medium/high, thin cirrus
+CLOUD_COLOUR = (118, 124, 134)
+HAZE_COLOUR = (150, 141, 130)
+# Wording for a failed check. The station checks say nothing about the image; any other failed check,
+# known here or not, rejects it.
+STATION_CHECK_TEXT = {"water_level_matched": "no water-level reading", "wind_matched": "no wind reading",
+                      "discharge_matched": "no river-flow reading"}
+IMAGE_CHECK_TEXT = {
+    "offshore_haze_measure_within_limit": "haze, thin cloud or sun glint over most of the offshore water in view",
+    "tile_covers_aoi": "the image does not cover the whole study area",
+    "clear_water_fraction_at_least_minimum": "too little of the study area is clear water",
+    "water_pixels_at_least_minimum": "too few water pixels",
+    "red_and_green_medians_present": "no reflectance values over water",
+}
 FT3_TO_M3 = 0.028316846592
 PLACES = (("Astoria", -123.831, 46.188), ("Cape Disappointment", -124.052, 46.277),
           ("Clatsop Spit", -123.99, 46.215), ("Long Beach Peninsula", -124.045, 46.385),
@@ -88,15 +108,16 @@ def read_on_grid(href: str, grid: dict, *, nearest: bool = False) -> np.ndarray:
 
 
 def mosaic(items: list[dict], grid: dict) -> dict[str, np.ndarray]:
-    """Reflectance (NaN where no tile has data) for red/green/blue, and the SCL class grid."""
-    out = {name: np.full((grid["height"], grid["width"]), np.nan, "float32") for name in ("red", "green", "blue")}
+    """Reflectance (NaN where no tile has data) for red/green/blue/1.6 um, and the SCL class grid."""
+    out = {name: np.full((grid["height"], grid["width"]), np.nan, "float32")
+           for name in ("red", "green", "blue", "swir16")}
     scl = np.zeros((grid["height"], grid["width"]), "uint8")
     for item in items:
         assets = item["assets"]
         for name in out:
             raw = read_on_grid(_valid_asset_href(assets[name]), grid).astype("float32")
             scale, offset = _asset_scale_offset(assets[name])
-            fill = np.isnan(out[name]) & (raw > 0)
+            fill = np.isnan(out[name]) & (raw > FLOOR_DN)
             out[name][fill] = raw[fill] * scale + offset
         tile_scl = read_on_grid(_valid_asset_href(assets["scl"]), grid, nearest=True)
         fill = (scl == 0) & (tile_scl > 0)
@@ -123,20 +144,27 @@ def ramp_colours(values: np.ndarray) -> np.ndarray:
     return np.dstack([np.interp(t, stops, cols[:, k]) for k in range(3)]).astype("uint8")
 
 
-def water_colour(bands: dict[str, np.ndarray], base: np.ndarray) -> tuple[np.ndarray, dict]:
-    """Red reflectance over classified water; land dimmed; cloud over the box in flat grey."""
+def water_colour(bands: dict[str, np.ndarray], base: np.ndarray, *, rejected: bool = False) -> tuple[np.ndarray, dict]:
+    """Red reflectance over classified water; land dimmed; cloud and haze in flat greys.
+
+    With ``rejected`` no water goes on the colour scale and no statistic is given.
+    """
     red, scl = bands["red"], bands["scl"]
-    water = (scl == WATER_SCL) & np.isfinite(red) & (red > 0)
+    water = (scl == WATER_SCL) & np.isfinite(red)
+    haze = water & ~(bands["swir16"] <= HAZE_SWIR16_LIMIT)       # no 1.6 um value: not judged, so not painted
     cloud = np.isin(scl, CLOUD_SCL)
+    painted = np.zeros_like(water) if rejected else water & ~haze
     grey = base.astype("float32").mean(axis=2, keepdims=True)
     img = np.clip(grey * 0.55 + 14, 0, 255).repeat(3, axis=2).astype("uint8")
-    img[cloud] = (118, 124, 134)
-    img[water] = ramp_colours(red)[water]
+    img[cloud] = CLOUD_COLOUR
+    img[water] = HAZE_COLOUR
+    img[painted] = ramp_colours(red)[painted]
     img[scl == 0] = (16, 18, 22)
     total = int((scl > 0).sum())
-    stats = {"water_pixels": int(water.sum()), "cloud_pixels": int(cloud.sum()), "data_pixels": total,
-             "red_median_water": float(np.median(red[water])) if water.any() else None,
-             "red_p95_water": float(np.percentile(red[water], 95)) if water.any() else None}
+    stats = {"water_pixels": int(water.sum()), "haze_pixels": int(haze.sum()), "cloud_pixels": int(cloud.sum()),
+             "data_pixels": total,
+             "red_median_water": float(np.median(red[painted])) if painted.any() else None,
+             "red_p95_water": float(np.percentile(red[painted], 95)) if painted.any() else None}
     return img, stats
 
 
@@ -164,7 +192,7 @@ def caption_text(acquired_utc: str, context: dict) -> tuple[str, str]:
     return when, "  ·  ".join(parts)
 
 
-def video_frame(base: np.ndarray, proxy: np.ndarray, acquired_utc: str, context: dict):
+def video_frame(base: np.ndarray, proxy: np.ndarray, acquired_utc: str, context: dict, status: dict):
     """One still: true colour left, water colour right, caption strip underneath."""
     from PIL import Image, ImageDraw, ImageFont
     w, h = VIDEO_PANEL
@@ -173,7 +201,9 @@ def video_frame(base: np.ndarray, proxy: np.ndarray, acquired_utc: str, context:
         frame.paste(Image.fromarray(img).resize((w, h), Image.LANCZOS), (k * w, 0))
     draw = ImageDraw.Draw(frame)
     big, mid, small = (ImageFont.load_default(size=n) for n in (40, 24, 18))
-    for k, label in enumerate(("True colour", "Water colour (red reflectance)")):
+    right = "Rejected by automated checks: not on the colour scale" if status["image_rejected"] else \
+            "Water colour (red reflectance)"
+    for k, label in enumerate(("True colour", right)):
         box = draw.textbbox((0, 0), label, font=small)
         draw.rectangle((k * w + 12, 12, k * w + 28 + box[2], 44), fill=(12, 14, 18))
         draw.text((k * w + 20, 17), label, font=small, fill=(232, 236, 240))
@@ -236,6 +266,16 @@ def scene_context(record: dict) -> dict[str, Any]:
     }
 
 
+def scene_status(record: dict) -> dict[str, Any]:
+    """What the record's automated checks say, in words, and whether they reject the image itself."""
+    usability = record["usability"]
+    failed = [name for name, passed in usability["checks"].items() if not passed]
+    wording = {**STATION_CHECK_TEXT, **IMAGE_CHECK_TEXT}
+    return {"image_rejected": any(name not in STATION_CHECK_TEXT for name in failed),
+            "failed": [wording.get(name, name) for name in failed],
+            "review_pending": usability["manual_review"].startswith("pending")}
+
+
 def recorded_scenes(results_dir: Path) -> list[dict]:
     records = [json.loads(p.read_text()) for p in sorted(results_dir.glob("*/first_scene_record.json"))]
     out = []
@@ -268,14 +308,15 @@ def build(results_dir: Path, output: Path, *, video: Path | None = None, session
         log(f"{scene['scene_id']}: reading {len(items)} tile(s)")
         bands = mosaic(items, grid)
         base = true_colour(bands)
-        proxy, stats = water_colour(bands, base)
+        status = scene_status(scene["record"])
+        proxy, stats = water_colour(bands, base, rejected=status["image_rejected"])
         if video is not None:
-            frames.append(video_frame(base, proxy, scene["acquired_utc"], scene_context(scene["record"])))
+            frames.append(video_frame(base, proxy, scene["acquired_utc"], scene_context(scene["record"]), status))
         scenes.append({
             "scene_id": scene["scene_id"], "acquired_utc": scene["acquired_utc"],
             "tiles": [i["id"] for i in items],
             "platform": items[0]["properties"].get("platform"),
-            "context": scene_context(scene["record"]), "stats": stats,
+            "context": scene_context(scene["record"]), "status": status, "stats": stats,
             "true_colour": jpeg_data_uri(base), "water_colour": jpeg_data_uri(proxy),
         })
     if not scenes:
@@ -283,6 +324,8 @@ def build(results_dir: Path, output: Path, *, video: Path | None = None, session
     payload = {
         "box": BOX, "resolution_m": RESOLUTION_M, "width": grid["width"], "height": grid["height"],
         "width_km": (grid["bounds"][2] - grid["bounds"][0]) / 1000,
+        "haze_limit": HAZE_SWIR16_LIMIT, "cloud_colour": "#%02x%02x%02x" % CLOUD_COLOUR,
+        "haze_colour": "#%02x%02x%02x" % HAZE_COLOUR,
         "proxy_range": PROXY_RANGE, "proxy_ramp": [[s, "#%02x%02x%02x" % c] for s, c in PROXY_RAMP],
         "places": place_fractions(grid), "scenes": scenes,
         "attribution": "Contains modified Copernicus Sentinel data 2025–2026. Station data: NOAA CO-OPS and USGS.",
