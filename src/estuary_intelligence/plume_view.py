@@ -71,6 +71,7 @@ IMAGE_CHECK_TEXT = {
     "water_pixels_at_least_minimum": "too few water pixels",
     "red_and_green_medians_present": "no reflectance values over water",
 }
+TOO_LITTLE_OFFSHORE_WATER_TEXT = "too little offshore water in view to judge haze or sun glint"
 FT3_TO_M3 = 0.028316846592
 PLACES = (("Astoria", -123.831, 46.188), ("Cape Disappointment", -124.052, 46.277),
           ("Clatsop Spit", -123.99, 46.215), ("Long Beach Peninsula", -124.045, 46.385),
@@ -270,7 +271,11 @@ def scene_status(record: dict) -> dict[str, Any]:
     """What the record's automated checks say, in words, and whether they reject the image itself."""
     usability = record["usability"]
     failed = [name for name, passed in usability["checks"].items() if not passed]
-    image = [IMAGE_CHECK_TEXT.get(name, name) for name in failed if name not in STATION_CHECK_TEXT]
+    wording = dict(IMAGE_CHECK_TEXT)
+    if ("offshore_haze_measure_within_limit" in failed
+            and usability["haze_check"]["offshore_water_pixels"] < usability["min_water_pixels"]):
+        wording["offshore_haze_measure_within_limit"] = TOO_LITTLE_OFFSHORE_WATER_TEXT
+    image = [wording.get(name, name) for name in failed if name not in STATION_CHECK_TEXT]
     return {"image_rejected": bool(image), "image_failed": image,
             "station_missing": [STATION_CHECK_TEXT[name] for name in failed if name in STATION_CHECK_TEXT],
             "review_pending": usability["manual_review"].startswith("pending")}

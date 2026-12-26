@@ -273,8 +273,10 @@ def _usability(features, stations, row, min_clear_water_fraction, min_water_pixe
         "meaning": "above the limit, haze, thin cloud or sun glint covers more than half of the offshore water that "
                    "the scene classification calls clear; within it, some may still be present",
     }
-    # No offshore water to judge is not a pass.
-    result["checks"]["offshore_haze_measure_within_limit"] = haze is not None and haze <= sentinel.HAZE_SWIR16_LIMIT
+    # Too little offshore water to judge is not a pass: under cloud, a few clear pixels cannot vouch for the scene.
+    result["checks"]["offshore_haze_measure_within_limit"] = (
+        haze is not None and haze <= sentinel.HAZE_SWIR16_LIMIT
+        and row["offshore_water_pixel_count"] >= min_water_pixels)
     result["failed_checks"] = [name for name, ok in result["checks"].items() if not ok]
     result["usable_by_automated_criteria"] = all(result["checks"].values())
     return result

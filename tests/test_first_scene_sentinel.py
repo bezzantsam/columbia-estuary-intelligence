@@ -34,7 +34,7 @@ def synthetic_layers():
     row = {"scene_id": "SYNTHETIC_S2_A", "pixel_count_in_aoi": int(inside.sum()), "ndwi_water_pixel_count": int(water.sum()),
            "aoi_pixels_full": int(inside.sum()), "tile_coverage_of_aoi": 1.0,
            "median_red_reflectance_ndwi_water": 0.02, "median_green_reflectance_ndwi_water": 0.03,
-           "offshore_water_pixel_count": 4, "median_swir16_reflectance_offshore_water": 0.004,
+           "offshore_water_pixel_count": 8, "median_swir16_reflectance_offshore_water": 0.004,
            "offshore_water_fraction_above_haze_limit": 0.0}
     return row, ndwi, water, {"scl": scl, "inside": inside, "valid": valid}
 
@@ -118,10 +118,12 @@ def test_partial_tile_cannot_inflate_the_clear_water_fraction(tmp_path, offline,
     assert record["quality_mask"]["aoi_pixels_full"] == 80
 
 
-@pytest.mark.parametrize("median, passes", [(0.0215, True), (0.0216, False), (None, False)])
-def test_haze_or_glint_over_the_offshore_water_makes_a_scene_unusable(tmp_path, offline, monkeypatch, median, passes):
+@pytest.mark.parametrize("median, pixels, passes", [
+    (0.0215, 8, True), (0.0216, 8, False), (None, 0, False),
+    (0.001, 5, True), (0.001, 4, False)])      # the run asks for at least 5 water pixels: 4 offshore cannot vouch for a scene
+def test_haze_or_too_little_offshore_water_makes_a_scene_unusable(tmp_path, offline, monkeypatch, median, pixels, passes):
     row, ndwi, water, masks = synthetic_layers()
-    row = {**row, "median_swir16_reflectance_offshore_water": median}
+    row = {**row, "median_swir16_reflectance_offshore_water": median, "offshore_water_pixel_count": pixels}
     monkeypatch.setattr(sentinel, "process_item_with_masks", lambda *a, **k: (row, ndwi, water, masks))
     record, _ = run(tmp_path, scene_id="SYNTHETIC_S2_A")
     usability = record["usability"]
@@ -144,7 +146,8 @@ def test_committed_records_were_made_with_the_current_rules():
         measure = features["median_swir16_reflectance_offshore_water"]
         assert usability["haze_check"]["limit"] == sentinel.HAZE_SWIR16_LIMIT
         assert usability["checks"]["offshore_haze_measure_within_limit"] is (
-            measure is not None and measure <= sentinel.HAZE_SWIR16_LIMIT), path
+            measure is not None and measure <= sentinel.HAZE_SWIR16_LIMIT
+            and features["offshore_water_pixel_count"] >= usability["min_water_pixels"]), path
         assert usability["usable_by_automated_criteria"] is all(usability["checks"].values()), path
         assert usability["manual_review"].startswith("pending"), path
 
