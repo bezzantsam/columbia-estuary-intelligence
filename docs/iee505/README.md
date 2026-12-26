@@ -1,20 +1,18 @@
 # Columbia Estuary Intelligence — information system (IEE 505): setup and run
 
-How to build the PostgreSQL database, load it, check it and query it from a fresh checkout of
-branch `feature/iee505-information-system`.
+How to build the PostgreSQL database, load it, check it and query it from a fresh checkout.
 
 **Read this first.**
 
 - The scene features this system stores are **unvalidated reflectance proxies**. Manual review is
   `pending` on every scene record. Nothing here is an analysis result or a finding.
-- **The outputs below were captured with 25 scene records.** Five more came in from
-  `feature/dashboard` later on 2026-12-22. A fresh load of all 30 gave 30 loaded, 0 rejected; 180
-  condition rows (161 matched, 19 unmatched); `/scenes` 30, `?usable=true` 24, `?usable=false` 6; and
-  17 of 17 validation checks passed.
+- **The outputs in sections 5, 6 and 7 were captured on 2026-12-26** on a new, empty scratch database,
+  with migrations 0001 to 0009 and the 30 scene records rebuilt that day (record schema 1.2). Section 8
+  was run again the same day, with other output folders, and gave the same lines.
+- `VERIFICATION.md`, `STATUS.md` and section 2 of `HANDOFF.md` are dated records of 2026-12-22, with fewer
+  migrations and the earlier scene records, so their counts differ from the ones here.
 - **No real PlanetScope scene has been processed.** The only PlanetScope-shaped rows are synthetic.
-- **Sections 5.1, 5.2 and 5.4, and `/health` and `/observations` in section 7, were captured again on
-  2026-12-26** with migration 0008. The other outputs are from 2026-12-22.
-- Every command in sections 2–8 was run on 2026-12-22 on the development machine (macOS, Homebrew
+- Every command in sections 2–8 was first run on 2026-12-22 on the development machine (macOS, Homebrew
   PostgreSQL 17.12, Python 3.14). The output shown is real and trimmed where marked `…`. The runs
   used a scratch database on the local cluster, dropped afterwards, so the one line that names the
   database (`database: host:port/dbname`) is trimmed from the blocks; section 5 says what it reads
@@ -34,7 +32,9 @@ branch `feature/iee505-information-system`.
 **Do not run the Planet command without `--dry-run` unless the owner has approved it.** It needs
 `PLANET_API_KEY` (or `PL_API_KEY`), which is not set on the development machine, and it has never
 been run against Planet (`docs/FIRST_SCENE.md`, `API_ACCESS.md` §2). The live `ingest` command has
-not been run into PostgreSQL either; it is covered by offline tests with recorded responses.
+not been run into PostgreSQL either; it is covered by offline tests with recorded responses. With
+`--mode update` and no dates it also reads the last 60 days again once a week, as a second run, for the
+five sources named in `API_ACCESS.md` §3.2.
 
 ## 2. Prerequisites
 
@@ -104,7 +104,8 @@ They read the connection from `CEI_DATABASE_URL` and print only `host:port/dbnam
   applied 0006_revoke_truncate_and_sqlite_copy_mode.sql  sha256 c2b78b4d…
   applied 0007_dataset_screening_ranges.sql  sha256 0ae51326…
   applied 0008_crab_per_tow_and_copy_record.sql  sha256 c7e57f7d…
-8 migration(s) applied, 0 already applied; schema is up to date
+  applied 0009_sentinel_medians_at_or_below_zero.sql  sha256 287e288b…
+9 migration(s) applied, 0 already applied; schema is up to date
 ```
 
 The trimmed first line is `database: host:port/dbname`, naming the database of `CEI_DATABASE_URL`
@@ -115,7 +116,7 @@ Run it again and it changes nothing:
 
 ```text
 …
-nothing to do: all 8 migration(s) already applied
+nothing to do: all 9 migration(s) already applied
 ```
 
 `migrate --status` lists applied and pending files without changing anything.
@@ -128,7 +129,7 @@ nothing to do: all 8 migration(s) already applied
 
 ```text
 …
-nothing to do: all 8 migration(s) already applied
+nothing to do: all 9 migration(s) already applied
 seed loaded: synthetic_seed.sql
 ```
 
@@ -144,11 +145,15 @@ synthetic rows unless `include_synthetic=true` is given.
 
 ```text
 …
-run c50d768e78174990bd8a40a3af6ade6b: 25 record file(s) read, 25 scene(s) loaded (0 synthetic), 0 rejected; run status succeeded
+run e60dce6a68ef472a932c2bb5f8640a74: 30 record file(s) read, 30 scene(s) loaded (0 synthetic), 0 rejected; run status succeeded
 ```
 
 With no path it reads `results/first_scenes/`. A second run printed the same line with a new run id
-and left 25 scenes. It exits 1 if any record is rejected and prints `REJECTED <path>: <reason>`.
+and left 30 scenes. It exits 1 if any record is rejected and prints `REJECTED <path>: <reason>`.
+
+**A database loaded with the earlier records needs `load-scenes` again**: all 30 files were rebuilt on
+2026-12-26. Tried on a scratch database that held the 30 records of schema 1.1: `validate --records-dir`
+failed 3 of its 17 checks, `load-scenes` updated the 30 scenes in place, and all 17 passed.
 
 ### 5.4 Copy a week of station observations from the SQLite store (optional)
 
@@ -163,7 +168,7 @@ none: sections 6–8 work without it, except the `/observations` example.
 ```
 
 Run here with `--sqlite` pointing at the store in the owner's main checkout (opened read-only, about
-3.3 GB; the command took about 8 seconds). Trimmed report:
+3.3 GB; the command took about 7 seconds). Trimmed report:
 
 ```text
 [
@@ -199,29 +204,27 @@ SQLite store. That copy also corrects what earlier copies left wrong.
 
 ### 5.5 Row counts after 5.1–5.4
 
-Counted with `psql "$CEI_DATABASE_URL"` on the scratch database. The counts that do not depend on
-step 5.4 were counted again after migration 0006 (`station` 6, `ingest_run`
-5, `observation` 2,004 and `raw_file` 2 before the copy); the rows that include copied data are
-from the earlier run, reproduced by the verifier (`VERIFICATION.md` §3.2) and again on 2026-12-26.
-`schema_migrations`, `dataset_range` and `sqlite_copy` are as of migration 0008:
+Counted with `psql "$CEI_DATABASE_URL"` on the scratch database on 2026-12-26, after 5.3 and 5.4 had each
+been run twice. Before the copy the counts were `station` 6, `ingest_run` 5, `observation` 2,004 and
+`raw_file` 2:
 
 | Table | Rows | Of which |
 |---|---:|---|
-| `schema_migrations` | 8 | |
+| `schema_migrations` | 9 | |
 | `dataset_range` | 6 | seeded by migration 0007 |
 | `variable` | 88 | seeded by migration 0002 |
 | `source` | 20 | 16 pipelines + `scene_records` (migrations) + 3 synthetic seed sources |
 | `season` | 4 | |
 | `station` | 9 | 3 synthetic; 5 with provider metadata; 1 placeholder (`noaa_coops`/`9440581`) |
-| `ingest_run` | 7 | 3 seed, 2 scene loads (5.3 run twice), 2 copies (each repeat of 5.4 adds 2) |
+| `ingest_run` | 9 | 3 seed, 2 scene loads, 4 copies (each run of 5.4 adds one per source) |
 | `sqlite_copy` | 2 | one per copy that brought something new |
 | `observation` | 22,864 | 2,004 synthetic seed + 20,860 copied |
 | `raw_file` | 29 | 2 seed + 27 copied |
-| `scene` | 29 | 25 real Sentinel-2 + 4 synthetic seed |
-| `scene_feature` | 29 | one per scene |
-| `scene_check` | 200 | |
-| `scene_condition` | 174 | 150 on the real scenes: 131 matched, 19 unmatched (NULL value) |
-| `scene_tide_change` | 52 | |
+| `scene` | 34 | 30 real Sentinel-2 + 4 synthetic seed |
+| `scene_feature` | 34 | one per scene |
+| `scene_check` | 265 | 240 on the real scenes (8 each) + 25 synthetic seed |
+| `scene_condition` | 204 | 180 on the real scenes: 161 matched, 19 unmatched (NULL value); 24 synthetic seed |
+| `scene_tide_change` | 62 | 60 on the real scenes (2 each) + 2 synthetic seed |
 
 These are counts of what was loaded. They are not results about the estuary.
 
@@ -236,7 +239,7 @@ PASS  scenes_without_features                        offending=0      scenes wit
 PASS  scenes_missing_expected_conditions             offending=0      scene x expected variable with no scene_condition row (…)
 PASS  matched_conditions_null_or_beyond_tolerance    offending=0      …
 …
-PASS  record_files_vs_scenes                         offending=0      record files vs scene rows (25 record file(s) read, 25 scene row(s) loaded from a record)
+PASS  record_files_vs_scenes                         offending=0      record files vs scene rows (30 record file(s) read, 30 scene row(s) loaded from a record)
 PASS  record_scene_fields                            offending=0      stored scene fields that differ from the record JSON
 PASS  record_feature_values                          offending=0      stored feature values that differ from the record JSON
 PASS  record_condition_values                        offending=0      stored condition and tide-change values that differ from the record JSON
@@ -259,7 +262,7 @@ values.
 CEI read API on http://127.0.0.1:8765/ (read-only; Ctrl-C to stop)
 ```
 
-(Run here with `--port 8791`; the default is 8765.) The server is local, single-threaded and
+(Run here with `--port 8797`; the default is 8765.) The server is local, single-threaded and
 **unauthenticated**; do not expose the port. In a second terminal:
 
 **Health**
@@ -269,7 +272,7 @@ curl -s http://127.0.0.1:8765/health
 ```
 
 ```json
-{"status":"ok","api_version":"1.1.0","read_only":true,"database":{"reachable":true,"migrations_applied":8,"latest_migration":"0008_crab_per_tow_and_copy_record.sql"}}
+{"status":"ok","api_version":"1.1.0","read_only":true,"database":{"reachable":true,"migrations_applied":9,"latest_migration":"0009_sentinel_medians_at_or_below_zero.sql"}}
 ```
 
 **Scenes in a date range, filtered by a recorded condition**
@@ -279,32 +282,37 @@ curl -s "http://127.0.0.1:8765/scenes?start=2025-08-01&end=2025-09-30&tide_direc
 ```
 
 ```json
-{"total":2,"limit":5,"offset":0,"items":[
- {"provider":"sentinel-2-l2a","provider_scene_id":"S2C_T10TDS_20250822T191956_L2A",
-  "acquired_utc":"2025-08-22T19:22:01.484Z","season":"summer","data_origin":"real","record_mode":"live",
-  "cloud_cover":{"value":2.0739999999999998e-05,"unit":"fraction","original_value":0.002074,"original_unit":"percent"},
+{"total":3,"limit":5,"offset":0,"items":[
+ {"provider":"sentinel-2-l2a","provider_scene_id":"S2B_T10TDS_20250807T191540_L2A",
+  "acquired_utc":"2025-08-07T19:21:43.503Z","season":"summer","data_origin":"real","record_mode":"live",
+  "cloud_cover":{"value":0.7053598200000001,"unit":"fraction","original_value":70.535982,"original_unit":"percent"},
   "usable_by_automated_criteria":true,"failed_checks":[],"manual_review_status":"pending",
   "attribution":"Contains modified Copernicus Sentinel data 2025. Station data: NOAA CO-OPS and USGS.",
   "scientific_caveat":"Unvalidated reflectance proxies over AOI pixels that pass the scene-classification mask and NDWI > 0. Not turbidity, not plume extent. …",
   "conditions_recorded":6,"conditions_matched":6,
   "conditions":[
-   {"variable":"discharge_tidally_filtered","matched":true,"value":3539.605824,"unit":"m3/s",
-    "original_value":125000.0,"original_unit":"ft^3/s","source_id":"usgs_waterdata","station_id":"USGS-14246900",
-    "matched_timestamp_utc":"2025-08-22T19:00:00Z","offset_minutes":22.02,"tolerance_minutes":60.0,"quality_flag":"Provisional", …},
-   {"variable":"water_level","matched":true,"value":1.725,"unit":"m","vertical_datum":"MLLW",
-    "source_id":"noaa_coops","station_id":"9439040","matched_timestamp_utc":"2025-08-22T19:24:00Z",
-    "offset_minutes":1.98,"tolerance_minutes":10.0,"quality_flag":"v", …}, …],
+   …,
+   {"variable":"discharge_tidally_filtered","matched":true,"value":3426.338437632,"unit":"m3/s",
+    "original_value":121000.0,"original_unit":"ft^3/s","source_id":"usgs_waterdata","station_id":"USGS-14246900",
+    "matched_timestamp_utc":"2025-08-07T19:00:00Z","offset_minutes":21.73,"tolerance_minutes":60.0,"quality_flag":"Provisional", …},
+   {"variable":"water_level","matched":true,"value":1.7,"unit":"m","vertical_datum":"MLLW",
+    "source_id":"noaa_coops","station_id":"9439040","matched_timestamp_utc":"2025-08-07T19:24:00Z",
+    "offset_minutes":2.27,"tolerance_minutes":10.0,"quality_flag":"v", …}, …],
   "tide_changes":[
-   {"station_id":"9439040","lookback_hours":3.0,"at_overpass":{"timestamp_utc":"2025-08-22T19:24:00Z","value":1.725,"unit":"m"},
-    "before":{"timestamp_utc":"2025-08-22T16:24:00Z","value":-0.018,"unit":"m"},
-    "change":{"value":1.743,"unit":"m"},"direction":"rising", …}, …],
+   {"station_id":"9439040","lookback_hours":3.0,"at_overpass":{"timestamp_utc":"2025-08-07T19:24:00Z","value":1.7,"unit":"m"},
+    "before":{"timestamp_utc":"2025-08-07T16:24:00Z","value":0.269,"unit":"m"},
+    "change":{"value":1.431,"unit":"m"},"direction":"rising", …}, …],
   "features":{"validation_status":"unvalidated","note":"Unvalidated reflectance proxies, returned as stored. …", …}},
  …]}
 ```
 
-Other totals from the same database: `/scenes` 25; `/scenes?include_synthetic=true` 29;
-`/scenes?usable=true` 19 and `?usable=false` 6; `/scenes?manual_review_status=pending` 25;
+The catalog's cloud cover is for the whole tile, not for the area of interest, so a high value and
+`usable_by_automated_criteria: true` can stand side by side.
+
+Other totals from the same database: `/scenes` 30; `/scenes?include_synthetic=true` 34;
+`/scenes?usable=true` 18 and `?usable=false` 12; `/scenes?manual_review_status=pending` 30;
 `/scenes?provider=planetscope` 0 (the only PlanetScope rows are synthetic and hidden by default).
+Of the 12, 6 fail only `offshore_haze_measure_within_limit`, 3 fail only `wind_matched` and 3 fail both.
 
 **Observations at one station (needs step 5.4)**
 
@@ -353,7 +361,7 @@ network, no real data.
 
 ```text
 SYNTHETIC DRY RUN (no real data): scene SYNTHETIC_20260701_B processed. … Record: outputs/first_scene_dry_run/SYNTHETIC_20260701_B/first_scene_record.json. …
-run 863d3a4cdae54a7a9fdf0ebb3d041c88: 1 record file(s) read, 1 scene(s) loaded (1 synthetic), 0 rejected; run status succeeded
+run 329a23cb95d944a68a8509c1c60abc6e: 1 record file(s) read, 1 scene(s) loaded (1 synthetic), 0 rejected; run status succeeded
 ```
 
 The row is stored as `provider = planetscope`, `data_origin = synthetic`,
@@ -449,7 +457,7 @@ run. The others are taken from `scripts/pg_local.sh`, `pg/migrate.py` and `pg/st
 | Requirements, user stories, acceptance criteria | `docs/iee505/REQUIREMENTS.md` |
 | Data model, data dictionary | `docs/iee505/DATA_MODEL.md` |
 | ER diagram | `docs/iee505/er_diagram.mmd`, `.svg`, `.png` |
-| Migrations and synthetic seed | `db/migrations/0001…0008_*.sql`, `db/seeds/synthetic_seed.sql` |
+| Migrations and synthetic seed | `db/migrations/0001…0009_*.sql`, `db/seeds/synthetic_seed.sql` |
 | Local database script | `scripts/pg_local.sh` |
 | Access to external providers | `docs/iee505/API_ACCESS.md` |
 | Ingestion layer | `src/estuary_intelligence/pg/store.py`, `scenes.py`, `cli.py`, `migrate.py` |
