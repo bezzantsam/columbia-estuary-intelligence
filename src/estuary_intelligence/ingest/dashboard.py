@@ -315,21 +315,53 @@ def _plain_date(at: str) -> str:
     return f"{d:%b} {d.day}, {d.year}"
 
 
+def _newest_reading(db: sqlite3.Connection, source: str, s: Stored, now: datetime) -> tuple[str, float | None] | None:
+    """Time and depth of the newest value in one series, ignoring empty rows and times later than now."""
+    return db.execute(
+        "SELECT timestamp_utc, depth_m FROM observations WHERE source_id = ? AND dataset = ? AND station_id = ? "
+        "AND variable = ? AND aggregation = ? AND value IS NOT NULL AND timestamp_utc <= ? "
+        "ORDER BY timestamp_utc DESC LIMIT 1",
+        (source, s.dataset, s.station, s.variable, s.aggregation, now.strftime("%Y-%m-%dT%H:%M:%SZ"))).fetchone()
+
+
 def _newest(db: sqlite3.Connection, source: str, series: list[Stored], now: datetime) -> str | None:
-    """Newest time any of these series has a value, ignoring empty rows and times later than now."""
+    """Newest time any of these series has a value."""
     newest = None
     for s in sorted(series, key=lambda s: s.last, reverse=True):
         if newest is not None and s.last <= newest:
             break   # nothing after this one can be newer
-        row = db.execute(
-            "SELECT timestamp_utc FROM observations WHERE source_id = ? AND dataset = ? AND station_id = ? "
-            "AND variable = ? AND aggregation = ? AND value IS NOT NULL AND timestamp_utc <= ? "
-            "ORDER BY timestamp_utc DESC LIMIT 1",
-            (source, s.dataset, s.station, s.variable, s.aggregation,
-             now.strftime("%Y-%m-%dT%H:%M:%SZ"))).fetchone()
+        row = _newest_reading(db, source, s, now)
         if row and (newest is None or row[0] > newest):
             newest = row[0]
     return newest
+
+
+def _listed(names: list[str], last_word: str) -> str:
+    """"a, b and c", or with "or" as the last word."""
+    return f" {last_word} ".join(filter(None, [", ".join(names[:-1]), names[-1]]))
+
+
+def _silent_sensors(db: sqlite3.Connection, source: str, name: str, series: list[Stored], lag: int,
+                    now: datetime) -> list[str]:
+    """Plain notes on what a station has stopped measuring, for a station that has not stopped itself.
+
+    A sensor here is one variable at one depth, in whichever datasets it arrives: USGS sends the same
+    flow as single readings and as daily means.
+    """
+    newest: dict[tuple[float | None, str], str] = {}
+    for s in series:
+        row = _newest_reading(db, source, s, now)
+        if row and s.variable not in PAIRED.values():
+            newest[row[1], s.variable] = max(row[0], newest.get((row[1], s.variable), ""))
+    quiet: dict[tuple[str, str], list[str]] = {}
+    for (depth, variable), at in sorted(newest.items(), key=lambda item: item[0][1]):
+        if _age_days(at, now) > lag + STOPPED_AFTER_DAYS:
+            where = name if depth is None else f"{name}, {depth:g} m"
+            quiet.setdefault((at[:10], where), []).append(variable.removesuffix("_ntu").replace("_", " "))
+    if sum(map(len, quiet.values())) == len(newest):
+        return []   # all of them: the station itself has stopped, and is named for that
+    return [f"{where}: no {_listed(what, 'or')} since {_plain_date(day)}."
+            for (day, where), what in sorted(quiet.items(), reverse=True)]
 
 
 def _judge_stations(seen: list[tuple[str, str | None]], lag: int, now: datetime) -> tuple[str, list[str]]:
@@ -352,8 +384,7 @@ def _judge_stations(seen: list[tuple[str, str | None]], lag: int, now: datetime)
         state = "stopped" if all(stopped for stopped, _ in quiet) else "behind"
     notes = [f"{working} of {len(seen)} stations up to date."] if len(seen) > 1 else []
     for (stopped, day), names in sorted(quiet.items(), key=lambda item: item[0][1], reverse=True):
-        who = (f"All {len(names)} stations" if len(names) == len(seen) > 1
-               else " and ".join(filter(None, [", ".join(names[:-1]), names[-1]])))
+        who = f"All {len(names)} stations" if len(names) == len(seen) > 1 else _listed(names, "and")
         if not day:
             notes.append(f"{who}: no readings stored.")
         elif stopped:
@@ -363,9 +394,12 @@ def _judge_stations(seen: list[tuple[str, str | None]], lag: int, now: datetime)
     return state, notes
 
 
-def _freshness(db: sqlite3.Connection, source: str, stored: list[Stored], names: dict[tuple[str, str], str],
+def _freshness(db: sqlite3.Connection, source: str, stored: list[Stored], stations: dict[str, str | None],
                now: datetime) -> tuple[str, str | None, list[str]]:
-    """(state, newest data time, plain notes) for one source, judged by what was observed."""
+    """(state, newest data time, plain notes) for one source, judged by what was observed.
+
+    ``stations`` are the names in the ``stations`` table, by station id.
+    """
     if not stored:
         return "empty", None, []
     observed = [s for s in stored if not s.variable.endswith(PREDICTED)]
@@ -381,12 +415,54 @@ def _freshness(db: sqlite3.Connection, source: str, stored: list[Stored], names:
         if _age_days(newest, now) <= lag:
             return "predictions", newest, [note]
         return "behind", newest, [note, f"They end {_plain_date(newest)}."]
-    by_station: dict[str, list[Stored]] = {}
+    # A station that is listed but never sent a row counts too, or nobody would miss it.
+    by_station: dict[str, list[Stored]] = {station: [] for station in set(stations) - {s.station for s in stored}}
     for s in observed:
         by_station.setdefault(s.station, []).append(s)
-    state, notes = _judge_stations([(names.get((source, station)) or station, _newest(db, source, group, now))
-                                    for station, group in by_station.items()], lag, now)
+    named = [(STATION_NAMES.get((source, station)) or stations.get(station) or station, group)
+             for station, group in sorted(by_station.items())]
+    state, notes = _judge_stations([(name, _newest(db, source, group, now)) for name, group in named], lag, now)
+    for name, group in named:
+        notes += _silent_sensors(db, source, name, group, lag, now)
     return state, newest, notes
+
+
+@dataclass
+class Run:
+    """One row of ``ingest_runs``: the window it read (first and last day) and how it ended."""
+    mode: str
+    first_day: str
+    last_day: str
+    started: str
+    status: str
+    error: str | None
+
+    def days_back(self) -> int:
+        return (date.fromisoformat(self.started[:10]) - date.fromisoformat(self.first_day)).days
+
+
+def _last_runs(runs: list[Run]) -> tuple[Run | None, Run | None]:
+    """(newest run that ended, failed weekly re-read not made good since), from runs in order of start.
+
+    ``update`` reads the newest days first and, once a week, the last 60 days again as a second run. If
+    only the second fails, the new data is in. The table does not name it, but its window does: the
+    same last day as the usual run that just succeeded, and an earlier first day. It stays open until
+    a later run up to that run's own day, or the day before, has read at least as many days back.
+    """
+    last = reread = None
+    for run in runs:
+        if run.status == "running":
+            # Still going, or killed half way: no result, so keep showing how the last one ended.
+            last = last or run
+        elif (run.status == "failed" and last and last.status == "succeeded" and run.mode == last.mode == "update"
+              and run.last_day == last.last_day and run.first_day < last.first_day):
+            reread = run
+        else:
+            last = run
+            if (reread and run.status == "succeeded" and run.days_back() >= reread.days_back()
+                    and run.last_day >= _shift(run.started[:10], -1)):
+                reread = None
+    return last, reread
 
 
 def _health(db: sqlite3.Connection, now: datetime, titles: dict[str, str]) -> list[dict[str, Any]]:
@@ -395,27 +471,31 @@ def _health(db: sqlite3.Connection, now: datetime, titles: dict[str, str]) -> li
             "SELECT source_id, dataset, station_id, variable, aggregation, COUNT(*), MIN(timestamp_utc), "
             "MAX(timestamp_utc) FROM observations GROUP BY source_id, dataset, station_id, variable, aggregation"):
         stored.setdefault(source, []).append(Stored(*rest))
-    names = {(source, station): name for source, station, name in db.execute(
-        "SELECT source_id, station_id, name FROM stations")} | STATION_NAMES
-    runs: dict[str, tuple[str, str, str | None]] = {}
-    for source, started, status, error in db.execute(
-            "SELECT source_id, started_at_utc, status, error FROM ingest_runs ORDER BY started_at_utc"):
-        # A run still going, or killed half way, has no result: keep showing how the last one ended.
-        if status != "running" or source not in runs:
-            runs[source] = (started, status, error)
+    stations: dict[str, dict[str, str | None]] = {}
+    for source, station, name in db.execute("SELECT source_id, station_id, name FROM stations"):
+        stations.setdefault(source, {})[station] = name
+    runs: dict[str, list[Run]] = {}
+    for source, *rest in db.execute("SELECT source_id, mode, window_start, window_end, started_at_utc, status, error "
+                                    "FROM ingest_runs ORDER BY started_at_utc, rowid"):
+        runs.setdefault(source, []).append(Run(*rest))
     out = []
     for source in sorted(set(stored) | (set(runs) & set(titles))):
         series = stored.get(source, [])
-        started, status, error = runs.get(source, (None, None, None))
-        state, latest, notes = _freshness(db, source, series, names, now)
-        if status == "failed":
+        run, reread = _last_runs(runs.get(source, []))
+        state, latest, notes = _freshness(db, source, series, stations.get(source, {}), now)
+        if run and run.status == "failed":
             state = "failed"
-            notes = [f"The last update failed on {_plain_date(started)}, so newer data may be missing.", *notes]
+            notes = [f"The last update failed on {_plain_date(run.started)}, so newer data may be missing.", *notes]
+        elif reread:
+            state = "reread" if state == "current" else state   # a late or quiet station is the bigger problem
+            failed_on = _plain_date(reread.started)
+            notes.insert(0, f"The usual update worked, but the weekly re-read of older days failed on {failed_on}, "
+                            "so older gaps may stay open.")
         out.append({"source_id": source, "title": titles.get(source, source), "rows": sum(s.rows for s in series),
                     "first": min((s.first for s in series), default=None), "latest": latest,
                     "days_behind": _age_days(latest, now) if latest else None,
-                    "last_run": started, "last_run_status": status,
-                    "last_error": (error or "")[:200] or None, "state": state, "notes": notes})
+                    "last_run": run and run.started, "last_run_status": run and run.status,
+                    "last_error": (run and run.error or "")[:200] or None, "state": state, "notes": notes})
     return out
 
 

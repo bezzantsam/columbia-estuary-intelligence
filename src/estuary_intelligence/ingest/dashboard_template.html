@@ -89,7 +89,7 @@
   .status .ic { width: 16px; height: 16px; border-radius: 50%; display: inline-grid; place-items: center;
                 font-size: 10px; font-weight: 700; color: #fff; }
   .st-current .ic { background: var(--good); }
-  .st-behind .ic, .st-partial .ic, .st-unknown .ic { background: var(--warning); color: #0b0b0b; }
+  .st-behind .ic, .st-partial .ic, .st-reread .ic, .st-unknown .ic { background: var(--warning); color: #0b0b0b; }
   .st-failed .ic, .st-empty .ic, .st-stopped .ic { background: var(--critical); }
   .st-seasonal .ic, .st-reports .ic, .st-predictions .ic { background: transparent; border: 1.5px solid var(--ink-2); color: var(--ink-2); }
   footer { color: var(--ink-2); font-size: 12.5px; margin-top: 30px; }
@@ -476,7 +476,8 @@ syncRange();
 
 /* Data sources table */
 const LABEL = { current: ['✓', 'Current'], partial: ['!', 'Some stations quiet'], behind: ['!', 'Behind'],
-                stopped: ['✕', 'Stopped reporting'], failed: ['✕', 'Last run failed'], empty: ['✕', 'No data'],
+                stopped: ['✕', 'Stopped reporting'], failed: ['✕', 'Last run failed'],
+                reread: ['!', 'Weekly re-read failed'], empty: ['✕', 'No data'],
                 seasonal: ['', 'Seasonal'], reports: ['', 'Past reports'], predictions: ['', 'Predictions only'],
                 unknown: ['?', 'Not judged'] };
 const dateOnly = iso => iso ? fmtDay(Date.parse(iso), true) : '';

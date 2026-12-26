@@ -184,19 +184,26 @@ def test_one_blank_day_breaks_the_line():
     assert 1 < gap_days < 2
 
 
-def _reading(store, source, station, at, variable="salinity", value=1.0, dataset="d"):
+def test_the_page_draws_the_freshness_notes_and_the_age_of_a_late_tile():
+    page = TEMPLATE.read_text(encoding="utf-8")
+    assert "st.append(wrap, ...h.notes.map(n => $('small', {}, n)));" in page
+    assert re.search(r"if \(t\.late_days\) el\.append\(.*\$\{t\.late_days\} days old", page)
+
+
+def _reading(store, source, station, at, variable="salinity", value=1.0, dataset="d", depth=None):
     store.upsert_observations([Observation(source, dataset, station, at, "instant_utc", variable, "instantaneous",
-                                           value, "PSU", str(value), "1")], "test-run")
+                                           value, "PSU", str(value), "1", depth_m=depth)], "test-run")
 
 
 def _station(store, source, station, name):
     store.upsert_stations([Station(source, station, name, None, None)])
 
 
-def _run(store, source, started, status, error=None):
+def _run(store, source, started, status, error=None, start="2026-12-20", end=None, mode="update"):
+    """A row of ``ingest_runs``; the window ends on the day of the run unless ``end`` says otherwise."""
     store.db.execute("INSERT INTO ingest_runs (run_id, source_id, mode, window_start, window_end, started_at_utc,"
-                     " status, error, schema_version) VALUES (?,?,'update','2026-12-20','2026-12-21',?,?,?,'1.3')",
-                     (source + started, source, started, status, error))
+                     " status, error, schema_version) VALUES (?,?,?,?,?,?,?,?,'1.3')",
+                     (source + started, source, mode, start, end or started[:10], started, status, error))
 
 
 def _health(store, source, now=NOW):
@@ -214,6 +221,42 @@ def test_a_source_with_stopped_stations_is_not_current(store):
     assert health["notes"] == ["1 of 4 stations up to date.",
                                "SATURN-03 and SATURN-07 stopped reporting Nov 14, 2025.",
                                "SATURN-02 (offshore buoy) stopped reporting Oct 23, 2025."]
+
+
+def test_a_listed_station_that_never_sent_a_reading_is_named(store):
+    _reading(store, "ndbc", "46243", "2026-12-21T06:00:00Z")
+    _station(store, "ndbc", "46243", "Clatsop Spit, OR (162)")
+    _station(store, "ndbc", "46099", "New buoy")
+    health = _health(store, "ndbc")
+    assert health["state"] == "partial"
+    assert health["notes"] == ["1 of 2 stations up to date.", "New buoy: no readings stored."]
+
+
+def test_a_sensor_that_stopped_at_a_live_station_is_named_without_changing_the_status(store):
+    for at, variable, dataset, depth in [
+            ("2026-12-21T06:00:00Z", "salinity", "top_CT", 0.3), ("2026-11-03T20:41:51Z", "salinity", "low_CT", 6.2),
+            ("2026-11-03T20:41:51Z", "water_temperature", "low_CT", 6.2),
+            ("2026-10-27T19:03:00Z", "dissolved_oxygen", "low_Oxygen", 6.2),
+            ("2026-10-27T19:03:00Z", "dissolved_oxygen_saturation", "low_Oxygen", 6.2),
+            ("2026-10-27T19:03:47Z", "turbidity_ntu", "low_Turbidity", 6.2),
+            ("2026-12-01T00:00:00Z", "chlorophyll_fluorescence", "top_Fluorometer", 0.3)]:   # late, not stopped
+        _reading(store, "cmop_saturn", "saturn04", at, variable, dataset=dataset, depth=depth)
+    _station(store, "cmop_saturn", "saturn04", "Mott Basin")
+    health = _health(store, "cmop_saturn")
+    assert health["state"] == "current"
+    assert health["notes"] == ["Mott Basin, 6.2 m: no salinity or water temperature since Nov 3, 2026.",
+                               "Mott Basin, 6.2 m: no dissolved oxygen or turbidity since Oct 27, 2026."]
+    # Once the whole station has stopped, that says it all.
+    late = _health(store, "cmop_saturn", datetime(2027, 3, 1, tzinfo=timezone.utc))
+    assert late["notes"] == ["Mott Basin stopped reporting Dec 21, 2026."]
+
+
+def test_a_measurement_still_arriving_by_another_route_is_not_called_silent(store):
+    """USGS sends flow as single readings and as daily means; one of them stopping is not a dead sensor."""
+    _reading(store, "usgs_waterdata", "USGS-14246900", "2026-12-21T06:00:00Z", "discharge", dataset="continuous")
+    _reading(store, "usgs_waterdata", "USGS-14246900", "2026-06-01T00:00:00Z", "discharge", dataset="daily")
+    _reading(store, "usgs_waterdata", "USGS-14246900", "2026-12-21T06:00:00Z", "gage_height", dataset="continuous")
+    assert _health(store, "usgs_waterdata")["notes"] == []
 
 
 def test_a_station_a_few_days_late_is_told_apart_from_one_that_stopped(store):
@@ -289,10 +332,70 @@ def test_a_failed_run_stays_visible_beside_the_quiet_stations(store):
     assert (health["state"], health["notes"]) == ("failed", expected)
 
 
+REREAD_FAILED = ("The usual update worked, but the weekly re-read of older days failed on {}, "
+                 "so older gaps may stay open.")
+
+
+def test_a_failed_weekly_reread_is_not_reported_as_missing_new_data(store):
+    """``update`` reads the newest days first, then once a week the last 60 days again as a second run."""
+    _reading(store, "ndbc", "46029", "2026-12-21T06:00:00Z")
+    _run(store, "ndbc", "2026-12-21T06:00:00Z", "succeeded")
+    _run(store, "ndbc", "2026-12-21T06:10:00Z", "failed", "SourceUnavailable: HTTP 400", start="2026-10-22")
+    health = _health(store, "ndbc")
+    assert (health["state"], health["notes"]) == ("reread", [REREAD_FAILED.format("Dec 21, 2026")])
+    assert (health["last_run"], health["last_run_status"]) == ("2026-12-21T06:00:00Z", "succeeded")
+    # A quiet station is the bigger problem, so it keeps the status; both are said.
+    _reading(store, "ndbc", "46243", "2026-02-01T06:00:00Z")
+    health = _health(store, "ndbc")
+    assert health["state"] == "partial"
+    assert health["notes"] == [REREAD_FAILED.format("Dec 21, 2026"), "1 of 2 stations up to date.",
+                               "Clatsop Spit buoy stopped reporting Feb 1, 2026."]
+
+
+def test_a_failed_reread_stays_visible_until_a_later_run_reads_as_far_back(store):
+    _reading(store, "ndbc", "46029", "2026-12-21T06:00:00Z")
+    _run(store, "ndbc", "2026-12-20T06:00:00Z", "succeeded", start="2026-12-17")
+    _run(store, "ndbc", "2026-12-20T06:10:00Z", "failed", start="2026-10-21")
+    _run(store, "ndbc", "2026-12-21T06:00:00Z", "succeeded", start="2026-12-18")
+    _run(store, "ndbc", "2026-12-21T06:10:00Z", "running", start="2026-10-22")            # killed half way
+    _run(store, "ndbc", "2026-12-21T07:00:00Z", "succeeded", start="2020-01-01", end="2020-12-31", mode="backfill")
+    assert _health(store, "ndbc")["notes"] == [REREAD_FAILED.format("Dec 20, 2026")]
+    _run(store, "ndbc", "2026-12-21T08:00:00Z", "succeeded", start="2026-10-22")
+    assert _health(store, "ndbc")["state"] == "current"
+
+
+def test_a_backfill_over_the_same_days_repairs_a_failed_reread(store):
+    _reading(store, "ndbc", "46029", "2026-12-21T06:00:00Z")
+    _run(store, "ndbc", "2026-12-21T06:00:00Z", "succeeded")
+    _run(store, "ndbc", "2026-12-21T06:10:00Z", "failed", start="2026-10-22")
+    _run(store, "ndbc", "2026-12-21T07:00:00Z", "succeeded", start="2026-10-01", end="2026-12-20", mode="backfill")
+    assert (_health(store, "ndbc")["state"], _health(store, "ndbc")["notes"]) == ("current", [])
+
+
+def test_a_failed_usual_run_still_says_newer_data_may_be_missing(store):
+    """Also when an earlier update of the same day worked, and when an old re-read is still open."""
+    _reading(store, "ndbc", "46029", "2026-12-21T06:00:00Z")
+    _run(store, "ndbc", "2026-12-21T06:00:00Z", "succeeded", start="2026-12-18")
+    _run(store, "ndbc", "2026-12-21T06:10:00Z", "failed", start="2026-10-22")
+    _run(store, "ndbc", "2026-12-21T09:00:00Z", "failed", start="2026-12-18")
+    missing = "The last update failed on Dec 21, 2026, so newer data may be missing."
+    assert (_health(store, "ndbc")["state"], _health(store, "ndbc")["notes"]) == ("failed", [missing])
+
+
+def test_a_long_run_after_a_failed_one_is_an_ordinary_failure(store):
+    """No new data came in before it, so it is not the weekly re-read, and the next good run settles it."""
+    _reading(store, "ndbc", "46029", "2026-12-21T06:00:00Z")
+    _run(store, "ndbc", "2026-12-20T06:00:00Z", "failed", start="2026-12-17")
+    _run(store, "ndbc", "2026-12-20T06:10:00Z", "failed", start="2026-10-21")
+    assert _health(store, "ndbc")["state"] == "failed"
+    _run(store, "ndbc", "2026-12-21T06:00:00Z", "succeeded", start="2026-12-17")
+    assert _health(store, "ndbc")["state"] == "current"
+
+
 def test_every_health_state_has_a_label_and_a_style_on_the_page():
     page = TEMPLATE.read_text(encoding="utf-8")
     labels = re.search(r"const LABEL = \{(.*?)\};", page, re.DOTALL).group(1)
-    for state in ("current", "partial", "behind", "stopped", "failed", "empty", "seasonal", "reports",
+    for state in ("current", "partial", "behind", "stopped", "failed", "reread", "empty", "seasonal", "reports",
                   "predictions", "unknown"):
         assert re.search(rf"\b{state}: \[", labels), state
         assert f".st-{state} .ic" in page, state
