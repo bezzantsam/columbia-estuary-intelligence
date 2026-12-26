@@ -283,8 +283,9 @@ No `cei_test_…` database remains. Roles named `cei_test…` remaining
 
 ## 8. What these runs do not show
 
-- **Live ingest.** No provider was contacted. Ingest into PostgreSQL is tested with recorded
-  responses for NOAA CO-OPS and USGS Water Data only.
+- **Live ingest.** No provider was contacted in these runs. Ingest into PostgreSQL is tested with
+  recorded responses for NOAA CO-OPS and USGS Water Data only; one live run of all sources, by hand,
+  is described in `docs/iee505/TRACEABILITY.md`, note 1.
 - **PlanetScope.** No real PlanetScope scene exists. The PlanetScope path ran only as the existing
   synthetic dry run, and its rows are labelled synthetic.
 - **Supabase.** Not connected. Portability was checked on the local PostgreSQL {out['pg'].split()[1]} only.
@@ -294,7 +295,7 @@ No `cei_test_…` database remains. Roles named `cei_test…` remaining
   see `docs/iee505/VERIFICATION.md`. It has not been repeated at the commit under test.
 - **Manual reviews (AC-27, AC-28, AC-29).** The supporting scans ran and passed here. The reviews
   were done by the independent verifier at commit `c80ee9f` (`docs/iee505/VERIFICATION.md`).
-- **Any finding.** The 25 scene records are real, their features are unvalidated reflectance
+- **Any finding.** The 30 scene records are real, their features are unvalidated reflectance
   proxies, and manual review is pending on all of them. No test compares features with conditions.
 
 This file is read by the hygiene scans it reports on. It was written from the outputs above and the
