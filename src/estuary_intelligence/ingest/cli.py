@@ -29,7 +29,7 @@ import json
 from pathlib import Path
 import sys
 
-from .core import Fetcher, RawArchive, Store, redact_text, reread_window, run_source, update_window
+from .core import Fetcher, RawArchive, RunReport, Store, redact_text, reread_window, run_source, update_window
 from .sources import REGISTRY, get_source
 
 DEFAULT_DATA = Path("data")
@@ -136,13 +136,18 @@ def _run(store: Store, source, window: tuple[date, date], fetcher: Fetcher, mode
     except Exception as exc:
         print(f"[fail] {what}: {type(exc).__name__}: {redact_text(str(exc))}", file=sys.stderr)
         return False
+    print_report(report, what)
+    return True
+
+
+def print_report(report: RunReport, what: str) -> None:
+    """The report as one JSON line on stdout, and what somebody should look at as notes on stderr."""
     print(json.dumps(asdict(report)))
     loud = [note for note in report.notes if "SKIPPED" in note]
     if not report.observations:
         loud.append(report.notes[-1])
     for note in loud:
         print(f"[note] {what}: {note}", file=sys.stderr)
-    return True
 
 
 def _check(source_ids: list[str]) -> int:

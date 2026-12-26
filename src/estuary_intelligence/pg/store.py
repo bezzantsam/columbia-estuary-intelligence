@@ -451,3 +451,14 @@ class PgStore:
             sql, args = sql + " AND dataset = %s", args + [dataset]
         row = self.db.execute(sql, args).fetchone()
         return iso_z(row[0]) if row and row[0] is not None else None
+
+    def last_reread(self, source_id: str, days: int) -> date | None:
+        """Day (UTC) of the newest succeeded fetch that read the last ``days`` days, or None.
+
+        The rule of ``ingest.core.Store.last_reread``. A copy from a SQLite store, which makes no
+        request, is not a fetch.
+        """
+        return self.db.execute(
+            "SELECT max(day) FROM (SELECT *, (started_at_utc AT TIME ZONE 'UTC')::date AS day FROM cei.ingest_run) AS run"
+            " WHERE source_id = %s AND status = 'succeeded' AND requests > 0"
+            " AND window_start <= day - %s::int AND window_end >= day - 1", (source_id, days)).fetchone()[0]

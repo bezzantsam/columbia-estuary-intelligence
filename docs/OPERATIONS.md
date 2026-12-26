@@ -87,7 +87,7 @@ Measured on 2026-12-26 with the window 2026-10-27 to 2026-12-26, on a busy Mac, 
 
 The re-read comes on top of the usual run, so it adds about seven and a half minutes and 47 MB of raw files a week.
 
-Gaps older than 60 days still need a `backfill`. The PostgreSQL route (`python -m estuary_intelligence.pg ingest --mode update`) does not do the weekly re-read.
+Gaps older than 60 days still need a `backfill`. The PostgreSQL route (`python -m estuary_intelligence.pg ingest <source> --mode update`) does the weekly re-read by the same rule, from the fetches recorded in `cei.ingest_run`; a copy from the SQLite store does not count as one.
 
 **Check without writing.** `python -m estuary_intelligence.ingest check --source all` makes one small request per source, after reading its index page if it has one. `reachable` is good. `unreachable` means no usable answer. `format_changed` means the site answered but its index page no longer has the links the source needs. `nothing_planned` means there is nothing to request at this time of year. The exit code is 1 for `unreachable` and `format_changed`.
 

@@ -128,7 +128,7 @@ def ingest(source_id: str, start: date | None, end: date | None, *, mode: str = 
     real ``Fetcher`` with the raw archive under ``<data_dir>/raw`` are used. In ``update``
     mode a missing window is taken from ``update_window``.
     """
-    from ..ingest.core import Fetcher, RawArchive, run_source, update_window
+    from ..ingest.core import run_source, update_window
     from ..ingest.sources import get_source
     from .store import PgStore
 
@@ -140,23 +140,29 @@ def ingest(source_id: str, start: date | None, end: date | None, *, mode: str = 
             if mode != "update":
                 raise ValueError("--start and --end are required unless --mode update")
             start, end = update_window(store, source)
-        if fetcher is None:
-            fetcher = Fetcher(RawArchive(Path(data_dir) / "raw", source.source_id),
-                              min_interval=getattr(source, "min_request_interval", 0.0))
-        return run_source(source, start, end, store, fetcher, mode=mode)
+        return run_source(source, start, end, store, fetcher or _fetcher(source, data_dir), mode=mode)
     finally:
         if own_store:
             store.close()
 
 
+def _fetcher(source, data_dir: str | Path):
+    from ..ingest.core import Fetcher, RawArchive
+    return Fetcher(RawArchive(Path(data_dir) / "raw", source.source_id),
+                   min_interval=getattr(source, "min_request_interval", 0.0))
+
+
 def ingest_main(argv: list[str] | None = None) -> int:
-    from ..ingest.sources import REGISTRY
-    from .store import redact_text
+    from ..ingest.cli import print_report
+    from ..ingest.core import reread_window, update_window
+    from ..ingest.sources import REGISTRY, get_source
+    from .store import PgStore, PgStoreError, redact_text
 
     parser = argparse.ArgumentParser(
         prog=f"{PROG} ingest",
         description="Fetch one source over an inclusive date window, archive the raw responses and "
-                    "upsert the observations into PostgreSQL. This contacts the provider.")
+                    "upsert the observations into PostgreSQL. This contacts the provider. An update without "
+                    "a window also reads the last 60 days of a sensor source again once a week, as a second run.")
     parser.add_argument("source_id", choices=sorted(REGISTRY))
     parser.add_argument("--start", type=date.fromisoformat, help="first day, YYYY-MM-DD (UTC)")
     parser.add_argument("--end", type=date.fromisoformat, help="last day, YYYY-MM-DD (UTC), inclusive")
@@ -164,22 +170,37 @@ def ingest_main(argv: list[str] | None = None) -> int:
     parser.add_argument("--data-dir", type=Path, default=Path("data"), help="raw archive goes to <data-dir>/raw")
     add_database_argument(parser)
     args = parser.parse_args(argv)
-    if args.mode == "backfill" and (args.start is None or args.end is None):
+    given = args.start is not None and args.end is not None
+    if args.mode == "backfill" and not given:
         parser.error("--start and --end are required for --mode backfill")
-    try:
-        report = ingest(args.source_id, args.start, args.end, mode=args.mode,
-                        database_url=args.database_url, data_dir=args.data_dir)
-    except LookupError as exc:           # update with nothing stored yet
-        print(f"[skip] {exc}", file=sys.stderr)
-        return 1
-    except Exception as exc:
-        from .store import PgStoreError
-        if isinstance(exc, PgStoreError):
-            raise
-        print(f"[fail] {args.source_id}: {redact_text(f'{type(exc).__name__}: {exc}')}", file=sys.stderr)
-        return 1
-    print(json.dumps(asdict(report)))
-    return 0
+
+    source = get_source(args.source_id)
+    fetcher = _fetcher(source, args.data_dir)       # one for both runs, so the pause between requests holds
+    with PgStore(args.database_url) as store:
+        def run(start: date, end: date, label: str = "") -> bool:
+            what = f"{args.source_id} {start}..{end}{label}"
+            try:
+                report = ingest(args.source_id, start, end, mode=args.mode, store=store, source=source, fetcher=fetcher)
+            except PgStoreError:
+                raise
+            except Exception as exc:
+                print(f"[fail] {what}: {redact_text(f'{type(exc).__name__}: {exc}')}", file=sys.stderr)
+                return False
+            print_report(report, what)
+            return True
+
+        if given:
+            return 0 if run(args.start, args.end) else 1
+        try:
+            usual = update_window(store, source)
+        except LookupError as exc:                  # nothing stored yet
+            print(f"[skip] {exc}", file=sys.stderr)
+            return 1
+        done = run(*usual)
+        window = reread_window(store, source) if done else None
+        if window:
+            done = run(*window, " (weekly re-read)")
+    return 0 if done else 1
 
 
 # --- copy-sqlite -----------------------------------------------------------
