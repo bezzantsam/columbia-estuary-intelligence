@@ -139,6 +139,11 @@ Stated plainly; none of these is hidden behind a "Covered".
 13. **Credential redaction outside PostgreSQL (added at integration).** NFR-03 is also covered on the
     existing SQLite and scene-time paths by `tests/ingest/test_fetcher_redaction.py::test_sqlite_store_run_error_is_redacted`
     and `tests/ingest/test_fetcher_redaction.py::test_insitu_request_error_has_no_key`.
+14. **Screening ranges per dataset (added 2026-12-22, migration `0007`).** The table `cei.dataset_range`
+    is a supporting table under FR-01. `tests/pg/test_schema_constraints.py::test_observations_screened_gives_the_flags_of_the_sqlite_view`
+    compares both stores, `tests/pg/test_schema_constraints.py::test_dataset_range_table_equals_the_site_ranges_in_code` guards against drift, and
+    `tests/pg/test_schema_constraints.py::test_migration_0007_on_a_database_at_0006_reflags_stored_rows_and_keeps_readers_working`
+    covers the upgrade. Added after the independent verification, so not covered by it.
 
 ## Independent verification (added 2026-12-22)
 

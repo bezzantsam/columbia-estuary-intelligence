@@ -9,13 +9,17 @@ merge record). **Nothing has been deployed.** Before the merge the branch took i
 `feature/dashboard` at `30e17ee`, which has 30 scene records instead of 25; the tests now count the
 record files, and `TEST_RESULTS.md` was regenerated. The table in section 2 is the earlier run.
 
+**Added after the merge** on branch `feature/pg-dataset-screening-ranges`: migration `0007`, which gives
+the PostgreSQL screen the SATURN-02 salinity bounds SQLite already had (`DATA_MODEL.md` §4.1). It was
+not part of the independent verification.
+
 ## 1. What was built
 
 | # | Deliverable | Where |
 |---|---|---|
 | 1 | Requirements: stakeholders, questions, 33 functional and 12 non-functional requirements, user stories, 30 acceptance criteria, scope, risks | `docs/iee505/REQUIREMENTS.md` |
 | 2 | Data model: ER diagram (Mermaid source and rendered images) and data dictionary | `docs/iee505/DATA_MODEL.md`, `er_diagram.mmd`, `er_diagram.svg`, `er_diagram.png` |
-| 3 | Database: six PostgreSQL migrations for schema `cei`, a seed whose rows are all labelled synthetic, a migration runner and a local cluster script | `db/migrations/`, `db/seeds/synthetic_seed.sql`, `src/estuary_intelligence/pg/migrate.py`, `scripts/pg_local.sh` |
+| 3 | Database: seven PostgreSQL migrations for schema `cei`, a seed whose rows are all labelled synthetic, a migration runner and a local cluster script | `db/migrations/`, `db/seeds/synthetic_seed.sql`, `src/estuary_intelligence/pg/migrate.py`, `scripts/pg_local.sh` |
 | 4 | External API access: Planet, Sentinel-2 STAC, NOAA CO-OPS, USGS, NDBC, NCEI, OISST, CMOP; mapping into the model | `docs/iee505/API_ACCESS.md` |
 | 5 | Ingestion: a PostgreSQL store the existing parsers write to unchanged, a scene-record loader, a bounded copy from the existing SQLite store | `src/estuary_intelligence/pg/store.py`, `scenes.py`, `cli.py` |
 | 6 | Read layer: query module, read-only JSON API, validation command | `src/estuary_intelligence/pg/query.py`, `api.py`, `validate.py`; `docs/iee505/API_REFERENCE.md` |
@@ -90,8 +94,8 @@ re-verified**):
 
 ## 4. Decisions needed from the owner
 
-1. **SATURN-02 salinity bounds.** The SQLite screen has tighter bounds for this buoy; the PostgreSQL
-   screen does not (`DATA_MODEL.md` §4.1). Closing the gap needs a new migration.
+1. **SATURN-02 salinity bounds.** Decided: the owner asked for the gap to be closed, and migration
+   `0007` does it (`DATA_MODEL.md` §4.1). An existing database needs `pg migrate` once.
 2. **Planet.** Whether to run one real PlanetScope scene (uses quota; licensed, noncommercial terms).
    The account's quota, expiry, download and publication terms are not recorded in the repository.
 3. **Supabase.** Whether a hosted project is wanted for the submission.
@@ -135,23 +139,24 @@ b6c5a54439c8c550d02a15a419e1491d11b2d5d794ab51e5d42090e656d3ada3  db/migrations/
 ddd4a7beeb3dc52aef87d780f2aecd698da195b329fc951c1bcd07c59355b791  db/migrations/0004_views_functions.sql
 8eb310d3226cafeb9b655bd799a71bc7db8e0f03adf2fbc42980acc82e00596b  db/migrations/0005_row_level_security.sql
 c2b78b4dcb75e90cc4fb70ccbf766c441807748cd3a23646e46a90305b423933  db/migrations/0006_revoke_truncate_and_sqlite_copy_mode.sql
+0ae513266ae52282d58113997c1bf98cc8497c8de02f6c0f4967f7c899b1503e  db/migrations/0007_dataset_screening_ranges.sql
 10ce14225305dda0207ca7361f96ada70153e6f7e224a26b1d6c31b95053c08a  db/seeds/synthetic_seed.sql
-9d9096308f6087c6cc9744cb4d505cfb820b5c6328f345e6e72e03d50c1a75d3  docs/iee505/API_ACCESS.md
-f0d781c96012aad4a381fc0352897f71df267ee687a119a3299811ad3fda829f  docs/iee505/API_REFERENCE.md
-54b8f5e9afec27e3c2496b03bb14e490176875a88f677b1af86457cfaa5b5eb4  docs/iee505/ARCHITECTURE.md
-8bd867ad4bb110109a56d8f8e5f331b04951133806e7a94ab917c6dedfa8edc2  docs/iee505/architecture.mmd
-cdbee4ac58178f06d839a9059d8c534e91f8e8038a73f814deb995dd2040e7b4  docs/iee505/architecture.png
-b37b0b8e3b9cf8c4f7d69c2bc8a5be12fa0770a8d7a6fe97ad6c4285d618c4c6  docs/iee505/architecture.svg
-c5c055239ddb44a4696fac99cfcfb05b5830b88fbca157da554f5dfafb87ef4c  docs/iee505/DATA_MODEL.md
-37c646c51c8b0e22a7e989052830c9831c0b9dfe65b88c32b2567a75d40e3a3e  docs/iee505/er_diagram.mmd
-0601c7be068bb5c0fa9e1e4b423cbb9629c6b576011ce2f21e60907cb73ef70b  docs/iee505/er_diagram.png
-a7802fd8411916ae8d41d4fbc2554c1aeb91ddbd7be8f441d257c36a1ababdfb  docs/iee505/er_diagram.svg
-05fa4e547192c3c645d525ffd6b66a97f49f2585767b3af60c9c1b12fbd79611  docs/iee505/README.md
-39f895432a78cd6f63290be06b03155e55ae34bf094f6073496d4bcd5031fc68  docs/iee505/REPORT_DRAFT.md
-00f20e0ad9e262de8a3928ccaab0f1a9aea099527d4e80946858bafb2342b2cd  docs/iee505/REQUIREMENTS.md
-54a9c8f29aaa9de149f1930edbe711fd2f85055ff8fdbe064bdc2bb6c4064609  docs/iee505/STATUS.md
-8e26e796382e0976ed0e2e30bf26eac5db9ae4c8ae68adbd8b24414b478b411e  docs/iee505/TEST_RESULTS.md
-e03b7f296a4e9427b49234140f824c580a405d1762f023e86e7acd8d3c6dd7e8  docs/iee505/TRACEABILITY.md
+625973e63b17b56f156bb7d0c21bed16b07fa4a0d387c855363109bdfaf90430  docs/iee505/API_ACCESS.md
+4087a4e6198c48add888b66fcf86d8b41463ae478673e042e8744bea1fd8206f  docs/iee505/API_REFERENCE.md
+508b2109ba62886268f9bc57c00fb22034ad9fa36551b66262267ed4215e8221  docs/iee505/ARCHITECTURE.md
+1889170fd3c326d75ce7e7d780ef7acd9551ca6b01e35573e4aa7dee604d30f9  docs/iee505/architecture.mmd
+af021d275f7418e0a577c38381a7c69d4cf3c4b6cd2397d2de69beeb18d2dfd9  docs/iee505/architecture.png
+cc916cd4da39e67159a9ef8996db9b9b3f9d9755d25fc3abbe08fb2422afbfe3  docs/iee505/architecture.svg
+4ee9e6b49ca8c152aa730eac6b53c8c0427c243fd3eb386c9d3227eaf7b0e664  docs/iee505/DATA_MODEL.md
+da6fa45357aa78cda871f60267cd92dcb0af97ae335a8a5d6e172be0c4d61fbf  docs/iee505/er_diagram.mmd
+e82b4de5c236e98483249e76a8511b0c25cd4406b24d1bc01611c5bdd2831104  docs/iee505/er_diagram.png
+699d16ae74e5f70fb5d5fabf696fde298fd1ae326776240114eab1513d7da7b8  docs/iee505/er_diagram.svg
+b0be84557fb6fc66f6beff517dbedddf2e9286dee72d959edcb55cdee6c3c69a  docs/iee505/README.md
+60fec2e23cab53fa83b72cc7ed1dddb946e35d603af9ab4670f511689fefdff3  docs/iee505/REPORT_DRAFT.md
+d77f10e6108f9a6e517c500177d60ed644872b345233a5239bcd82ea2ee0f0d8  docs/iee505/REQUIREMENTS.md
+fe58f308ff7c322eab3c8585e9fe5a9cc5811fff498b5a7a6bd1e538249d0cd7  docs/iee505/STATUS.md
+da876027b79d109990572bad9cb71c96ffe0169dc13fd09f8bd9106a4564439f  docs/iee505/TEST_RESULTS.md
+340987cc0a28992ff885cf7544ba75be016c6c8ba2a3fe49df22eb8c51b98d18  docs/iee505/TRACEABILITY.md
 7e5b764ef688b62ee5f228ceadfba9bca68bbbd2777d4a5a8c256fd2f6c8390e  docs/iee505/VALIDATION_CHECKLIST.md
 292d42127e4d7c3d7ed32ff58746a166af8757dc34b9901c492bb137c927eae2  docs/iee505/VERIFICATION.md
 40da808cba29e52c50ac0861d633ea8036c32c2d46f916f62ed6f02a581e8030  docs/NEXT_STEPS.md
@@ -170,7 +175,7 @@ b363834034840434bf7499c1cc01cdfec84adc429885dcd1b21e6497067aa7f3  src/estuary_in
 901bd1d362d1a23da7c203830c773dcbf9f9a58116fecbddd7a9d9322790f449  src/estuary_intelligence/pg/query.py
 0a8837a9687c891028e19104ce4f00586cabe3e104d6feaa6fdd7b2913a3cb74  src/estuary_intelligence/pg/scenes.py
 1c46704db051793a7b184e5a7ea072623187e956267dd6780f9463f99da93d22  src/estuary_intelligence/pg/store.py
-ce13bb5d77545c133564e7e0ce2cc3edfd35d20e880ba27972b3b76110fe6c51  src/estuary_intelligence/pg/validate.py
+3900a5f9cb7fc28b8c138388e0175efdb5c3d8666a85e12a4bd934ba76d90306  src/estuary_intelligence/pg/validate.py
 ab97943a8e275044ff34b5b0981073b443d18abc8f757e1dffedc09c0bb9a5b2  tests/ingest/test_fetcher_redaction.py
 e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855  tests/pg/__init__.py
 7bdc0e5bfdba8032f826d935e9bae7853097ee422b743e2aadbee8c9fd7e2d07  tests/pg/_readlayer_fixtures.py
@@ -181,8 +186,8 @@ ac5b7f4f7133206138f6c5b4cef0928375054f4fdc8e41f9cf0efbf68f42a217  tests/pg/test_
 2b5349281c135d9923f62ffc6f26b6c17a8cc3bf68cc615bd646ab0d3fde5baa  tests/pg/test_repo_hygiene.py
 149630fff253acbb53169abb2cceebd9edb30692a8fae377cc2c2008e466cdb2  tests/pg/test_results_script.py
 807c86d898187188fe555c057b9e70a7a2f2c5551459a100536bb2a46c3a5903  tests/pg/test_scene_loader.py
-22de29fc7e5ece4f05337a8ef7e9ab6288460feafed9b57293f13f930b9df490  tests/pg/test_schema_constraints.py
-b040be0d65a4f8f4985afb6fa9d0ceedc767f6e954a59a405b1ca8e871f48993  tests/pg/test_seed_and_end_to_end.py
+9fb0cc1c797600d6eb4ced930e9af3825ce5ec4d63182d8436e2e5c8e90f177d  tests/pg/test_schema_constraints.py
+c558887feb6a94fd17ceb38e0372ef7a23bb16495d17cb35fb42a50650e60c2e  tests/pg/test_seed_and_end_to_end.py
 138081bbf621287ad3429266a36b54f1cff08d1c34619fb0c03efc95c47a0b66  tests/pg/test_store.py
 9416a2db43ba13a5326a046f041d551cc585d36390e989e6cc9e5b9c08e70ae7  tests/pg/test_validate.py
 ```

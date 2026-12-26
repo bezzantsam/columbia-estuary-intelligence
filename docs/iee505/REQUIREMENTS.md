@@ -56,7 +56,7 @@ Priority: **M** = must (in scope for the term project), **S** = should (build if
 
 | ID | Requirement | Pri |
 |---|---|---|
-| FR-01 | The database shall have a schema named `cei` with separate tables for sources, stations, variables, ingest runs, raw files, observations, scenes, scene features and scene conditions. Supporting tables (scene checks, scene tide changes, the season lookup and the migration record) are allowed; the full list is in `docs/iee505/DATA_MODEL.md`. | M |
+| FR-01 | The database shall have a schema named `cei` with separate tables for sources, stations, variables, ingest runs, raw files, observations, scenes, scene features and scene conditions. Supporting tables (scene checks, scene tide changes, the season lookup, the per-dataset screening ranges and the migration record) are allowed; the full list is in `docs/iee505/DATA_MODEL.md`. | M |
 | FR-02 | The observations table shall enforce uniqueness on source, dataset, station, variable, aggregation and timestamp — the same key the SQLite store uses (`src/estuary_intelligence/ingest/core.py` `KEY_COLUMNS`). | M |
 | FR-03 | Each observation shall store its value in a canonical unit together with the unit, the provider's original value and unit, and the provider's quality flag; the value shall be nullable so a provider blank is stored as NULL. | M |
 | FR-04 | A scene shall be uniquely identified by provider and provider scene ID, and the provider shall be restricted to a controlled list that includes Sentinel-2 L2A and PlanetScope PSScene. | M |

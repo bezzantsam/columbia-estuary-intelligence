@@ -28,7 +28,7 @@ MIGRATION_FILES = sorted(path.name for path in MIGRATIONS_DIR.glob("*.sql"))
 # FR-01: the nine tables it names, then the supporting tables it allows.
 FR01_TABLES = {"source", "station", "variable", "ingest_run", "raw_file", "observation",
                "scene", "scene_feature", "scene_condition"}
-SUPPORTING_TABLES = {"scene_check", "scene_tide_change", "season", "schema_migrations"}
+SUPPORTING_TABLES = {"scene_check", "scene_tide_change", "season", "schema_migrations", "dataset_range"}
 EXPECTED_VIEWS = {"observations_screened", "v_scene_conditions", "v_scene_nearest_observation"}
 EXPECTED_FUNCTIONS = {"local_date", "season_of", "season_start_year", "nearest_observation"}
 
@@ -327,7 +327,8 @@ OBJECT_STATEMENTS = re.compile(
 DYNAMIC_STATEMENTS = re.compile(
     r"'\s*(?:ALTER\s+TABLE\s+([\w.%]+)"
     r"|(?:CREATE|DROP)\s+POLICY\s+(?:IF\s+EXISTS\s+)?%I\s+ON\s+([\w.%]+)"
-    r"|(?:GRANT|REVOKE)\b[^']*?\b(?:IN\s+SCHEMA|ON\s+SCHEMA)\s+(\w+))", re.IGNORECASE)
+    r"|(?:GRANT|REVOKE)\b[^']*?\b(?:IN\s+SCHEMA|ON\s+SCHEMA)\s+(\w+)"
+    r"|(?:GRANT|REVOKE)\b[^']*?\bON\s+(?:TABLE\s+)?(?!ALL\b|SCHEMA\b|TABLE\b)([\w.%]+))", re.IGNORECASE)      # one table (0007)
 
 
 @pytest.mark.parametrize("filename", MIGRATION_FILES)
@@ -361,6 +362,8 @@ def test_the_scan_helpers_catch_what_they_are_meant_to():
     assert re.findall(r"\bCREATE\s+EXTENSION\s+(\w+)", sql) == ["pgcrypto"]
     assert OBJECT_STATEMENTS.findall(sql) == ["public.t"]
     assert not re.search(r"CREATE\s+ROLE", sql)
+    grants = "'GRANT SELECT ON public.t TO %I' 'REVOKE ALL ON cei.t FROM %I' 'GRANT SELECT ON ALL TABLES IN SCHEMA x TO %I'"
+    assert [next(g for g in found if g) for found in DYNAMIC_STATEMENTS.findall(grants)] == ["public.t", "cei.t", "x"]
     assert [p for p in SUPERUSER_ONLY if re.search(p, sql, re.IGNORECASE)] == [r"\bALTER\s+SYSTEM\b"]
 
 
@@ -443,7 +446,7 @@ def test_migrations_and_seed_apply_as_a_role_that_is_not_a_superuser():
             owners = {r[0] for r in conn.execute("SELECT tableowner FROM pg_tables WHERE schemaname = 'cei'")}
             scenes = conn.execute("SELECT count(*) FROM cei.scene WHERE data_origin = 'synthetic'").fetchone()[0]
             policies = conn.execute("SELECT count(*) FROM pg_policies WHERE schemaname = 'cei'").fetchone()[0]
-        assert owners == {role} and scenes == 4 and policies == 13
+        assert owners == {role} and scenes == 4 and policies == 14
     finally:
         admin.execute(sql.SQL("DROP DATABASE IF EXISTS {} WITH (FORCE)").format(sql.Identifier(database)))
         admin.execute(sql.SQL("DROP ROLE IF EXISTS {}").format(sql.Identifier(role)))
@@ -481,6 +484,7 @@ EXPECTED_FOREIGN_KEYS = {
     ("scene_check", "scene"), ("scene_feature", "scene"), ("scene_condition", "scene"),
     ("scene_condition", "variable"), ("scene_condition", "station"),
     ("scene_tide_change", "scene"), ("scene_tide_change", "station"),
+    ("dataset_range", "source"), ("dataset_range", "variable"),
 }
 
 
@@ -921,6 +925,43 @@ def test_observations_screened_flags_without_changing_values(series):
     assert len(rows) == _count(series, "observation") == 7
 
 
+def _site_range_cases() -> list[tuple[str, float | None]]:
+    """(dataset, SYNTHETIC salinity) at, just inside and just outside both ends of every site range."""
+    import math
+    from estuary_intelligence.ingest.units import SITE_RANGES
+
+    cases: list[tuple[str, float | None]] = []
+    for (_, dataset, _), (lo, hi) in sorted(SITE_RANGES.items()):
+        cases += [(dataset, v) for v in (0.0, math.nextafter(lo, -1), lo, 33.6, hi, math.nextafter(hi, 99), None)]
+    return cases + [("saturn04_30_B_CT", 0.0), ("saturn04_30_B_CT", 43.0)]      # river: general range only
+
+
+def test_observations_screened_gives_the_flags_of_the_sqlite_view(pg_url, tmp_path):
+    """The same rows in both stores get the same flag, SATURN-02 out-of-water salinity included."""
+    from datetime import date
+    from estuary_intelligence.ingest.core import Observation, Store
+    from estuary_intelligence.pg.store import PgStore
+
+    rows = [Observation("cmop_saturn", dataset, dataset.split("_")[0],
+                        (T0 + timedelta(hours=i)).strftime("%Y-%m-%dT%H:%M:%SZ"), "instant_utc", "salinity",
+                        "instantaneous", value, "PSU", None, None)
+            for i, (dataset, value) in enumerate(_site_range_cases())]
+    sqlite, pg = Store(tmp_path / "cei.sqlite"), PgStore(pg_url, data_origin="synthetic")
+    try:
+        for store in (sqlite, pg):
+            store.upsert_observations(rows, store.start_run("cmop_saturn", "backfill", date(2026, 7, 1), date(2026, 7, 3)))
+        expected = sqlite.db.execute(
+            "SELECT dataset, value, screen_flag FROM observations_screened ORDER BY timestamp_utc").fetchall()
+        stored = pg.db.execute(
+            "SELECT dataset, value, screen_flag FROM cei.observations_screened ORDER BY timestamp_utc").fetchall()
+    finally:
+        sqlite.close()
+        pg.close()
+    assert ("saturn02_3500_P_CT", 0.0, "out_of_plausible_range") in expected
+    assert ("saturn04_30_B_CT", 0.0, "pass") in expected
+    assert [tuple(row) for row in stored] == expected and len(stored) == len(rows)
+
+
 # --------------------------------------------------------------------------- season (FR-08)
 
 def _utc(text: str) -> datetime:
@@ -994,7 +1035,7 @@ def test_row_level_security_is_on_with_exactly_one_select_policy_per_table(pg_co
         "SELECT tablename, policyname, cmd, roles::text, qual, permissive FROM pg_policies "
         "WHERE schemaname = 'cei' ORDER BY 1").fetchall()
     names = [t[0] for t in tables]
-    assert set(names) == FR01_TABLES | SUPPORTING_TABLES and len(names) == 13
+    assert set(names) == FR01_TABLES | SUPPORTING_TABLES and len(names) == 14
     assert all(enabled and not forced for _, enabled, forced in tables)
     assert [p[0] for p in policies] == names                   # exactly one policy per table
     for table, policy, command, roles, qual, permissive in policies:
@@ -1090,7 +1131,7 @@ def test_a_role_with_only_what_the_migrations_grant_cannot_truncate_or_write(dat
             owner.execute(sql.SQL("GRANT SELECT ON ALL TABLES IN SCHEMA cei TO {}").format(ident))
             tables = [r[0] for r in owner.execute(
                 "SELECT tablename FROM pg_tables WHERE schemaname = 'cei' ORDER BY 1")]
-            assert len(tables) == 13
+            assert len(tables) == 14
             before = {t: owner.execute(sql.SQL("SELECT count(*) FROM cei.{}").format(sql.Identifier(t))).fetchone()[0]
                       for t in tables}
             assert before["scene_check"] == 1 and before["scene"] == 1
@@ -1211,6 +1252,53 @@ def test_migration_0006_on_a_database_at_0005_revokes_a_mistaken_public_grant_an
             owner.execute(sql.SQL("DROP ROLE {}").format(ident))
 
 
+def test_migration_0007_on_a_database_at_0006_reflags_stored_rows_and_keeps_readers_working(
+        database_factory, migrations_copy):
+    """The upgrade path: rows and a read-only role exist, then 0007 alone.
+
+    The view runs with the caller's rights, so a role that could read it before must be able to
+    read the table 0007 adds; a role that could not read ``cei.variable`` gains nothing.
+    """
+    import psycopg
+    from psycopg import sql
+    from estuary_intelligence.pg.migrate import migrate
+
+    name_0007 = "0007_dataset_screening_ranges.sql"
+    assert MIGRATION_FILES[6] == name_0007
+    held_back = (migrations_copy / name_0007).read_text(encoding="utf-8")
+    for later in MIGRATION_FILES[6:]:
+        (migrations_copy / later).unlink()
+    url = database_factory()
+    assert migrate(url, migrations_copy, out=lambda text: None) == MIGRATION_FILES[:6]
+    query = "SELECT value, screen_flag FROM cei.observations_screened"
+    with psycopg.connect(url, autocommit=True) as owner:
+        reader, stranger = _throwaway_role(owner), _throwaway_role(owner)
+        try:
+            _insert(owner, "ingest_run", _run(source_id="cmop_saturn"))
+            _insert(owner, "station", _station(source_id="cmop_saturn"))
+            _insert(owner, "observation", _observation(source_id="cmop_saturn", dataset="saturn02_3500_P_CT",
+                                                       variable="salinity", unit="PSU", value=0.5))
+            owner.execute(sql.SQL("GRANT USAGE ON SCHEMA cei TO {}, {}").format(
+                sql.Identifier(reader), sql.Identifier(stranger)))
+            owner.execute(sql.SQL("GRANT SELECT ON ALL TABLES IN SCHEMA cei TO {}").format(sql.Identifier(reader)))
+            assert owner.execute(query).fetchall() == [(0.5, "pass")]                  # the gap 0007 closes
+
+            (migrations_copy / name_0007).write_text(held_back, encoding="utf-8")
+            assert migrate(url, migrations_copy, out=lambda text: None) == [name_0007]
+
+            with psycopg.connect(url) as conn:
+                conn.execute(sql.SQL("SET ROLE {}").format(sql.Identifier(reader)))
+                assert conn.execute(query).fetchall() == [(0.5, "out_of_plausible_range")]   # value unchanged
+            privileges = "SELECT p, has_table_privilege(%s, 'cei.dataset_range', p) FROM unnest(ARRAY[" \
+                         "'SELECT','INSERT','UPDATE','DELETE','TRUNCATE','REFERENCES','TRIGGER']) AS p"
+            assert {p for p, held in owner.execute(privileges, (reader,)).fetchall() if held} == {"SELECT"}
+            assert {p for p, held in owner.execute(privileges, (stranger,)).fetchall() if held} == set()
+        finally:
+            for role in (reader, stranger):
+                owner.execute(sql.SQL("DROP OWNED BY {}").format(sql.Identifier(role)))
+                owner.execute(sql.SQL("DROP ROLE {}").format(sql.Identifier(role)))
+
+
 def test_migration_0006_corrects_the_0005_comment_and_revokes_what_rls_does_not_cover():
     """The correction is in the migration text itself, and 0005 is byte-for-byte what was applied."""
     text = (MIGRATIONS_DIR / "0006_revoke_truncate_and_sqlite_copy_mode.sql").read_text(encoding="utf-8")
@@ -1258,6 +1346,33 @@ def test_variable_table_equals_the_canonical_units_and_plausible_ranges_in_code(
     assert stored_ranges == {v: (float(lo), float(hi)) for v, (lo, hi) in units.PLAUSIBLE_RANGES.items()}
     assert all((lo is None) == (hi is None) for _, _, lo, hi in rows)
     assert len(rows) == len(units.CANONICAL_UNITS)
+
+
+def test_dataset_range_table_equals_the_site_ranges_in_code(pg_conn):
+    """``cei.dataset_range`` is ``units.SITE_RANGES``; a change there needs a new migration."""
+    from estuary_intelligence.ingest import units
+
+    rows = pg_conn.execute("SELECT source_id, dataset, variable, plausible_min, plausible_max "
+                           "FROM cei.dataset_range").fetchall()
+    assert len(units.SITE_RANGES) > 0
+    assert {(s, d, v): (lo, hi) for s, d, v, lo, hi in rows} == units.SITE_RANGES
+
+
+@pytest.mark.parametrize("over, error", [
+    ({"plausible_min": 43.0}, "CheckViolation"),                   # min above max
+    ({"plausible_max": None}, "NotNullViolation"),
+    ({"variable": "not_a_variable"}, "ForeignKeyViolation"),
+    ({"source_id": "not_a_source"}, "ForeignKeyViolation"),
+    ({"dataset": "saturn02_100_P_CT"}, "UniqueViolation"),         # one range per dataset and variable
+])
+def test_dataset_range_rejects_rows_that_cannot_be_a_range(pg_conn, over, error):
+    import psycopg
+
+    row = {"source_id": "cmop_saturn", "dataset": "SYNTHETIC_TEST_dataset", "variable": "salinity",
+           "plausible_min": 5.0, "plausible_max": 42.0, "reason": "SYNTHETIC test row", **over}
+    with pytest.raises(getattr(psycopg.errors, error)):
+        _insert(pg_conn, "dataset_range", row)
+    pg_conn.rollback()
 
 
 def test_source_table_contains_every_registered_ingestion_source(pg_database_url):

@@ -84,7 +84,7 @@ the limits above; the error names the parameter. The API applies no rate limit.
 No parameters. Reports whether the database answers and how many migrations are applied.
 
 ```json
-{"status":"ok","api_version":"1.0.0","read_only":true,"database":{"reachable":true,"migrations_applied":6,"latest_migration":"0006_revoke_truncate_and_sqlite_copy_mode.sql"}}
+{"status":"ok","api_version":"1.0.0","read_only":true,"database":{"reachable":true,"migrations_applied":7,"latest_migration":"0007_dataset_screening_ranges.sql"}}
 ```
 
 ### 3.2 `GET /scenes`
@@ -243,7 +243,9 @@ reference it; its name and coordinates are unknown.
 
 No parameters. The vocabulary of `cei.variable`, ordered by name:
 `{"total": 88, "items": [{"variable", "canonical_unit", "plausible_min", "plausible_max"}, …]}`.
-The plausible bounds only flag values (`screen_flag`); they never reject or change one.
+The plausible bounds only flag values (`screen_flag`); they never reject or change one. These are the
+general bounds: six SATURN-02 salinity datasets have their own (`DATA_MODEL.md` §3.2), which
+`screen_flag` uses and this route does not list.
 
 ### 3.6 `GET /observations`
 
@@ -336,7 +338,7 @@ Prints one line per check (`PASS`/`FAIL`/`WARN`, the check name, `offending=<row
 | `usability_flag_disagrees_with_checks` | error | `usable_by_automated_criteria` ≠ "all recorded checks passed" |
 | `orphan_scene_children`, `orphan_station_references`, `orphan_run_references` | error | child rows whose parent row is missing |
 | `synthetic_label_mismatch` | error | synthetic rows without a `SYNTHETIC_` id, or a `SYNTHETIC_` id labelled real |
-| `observation_values_outside_plausible_range`, `condition_values_outside_plausible_range` | **warning** | values outside the `cei.variable` plausible bounds |
+| `observation_values_outside_plausible_range`, `condition_values_outside_plausible_range` | **warning** | values outside the plausible bounds: for observations `screen_flag`, so a dataset's own bounds count; for conditions `cei.variable` |
 | `record_files_vs_scenes` | error (with `--records-dir`) | record files without a scene row, scene rows naming a record with no file found, duplicate or unreadable records, `record_sha256` ≠ SHA-256 of the file |
 | `record_scene_fields`, `record_feature_values`, `record_condition_values` | error (with `--records-dir`) | stored values that differ from the record JSON |
 
