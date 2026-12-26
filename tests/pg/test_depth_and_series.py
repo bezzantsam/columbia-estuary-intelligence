@@ -95,6 +95,8 @@ def test_depth_and_dataset_filters_select_one_series(conn):
     assert {i["depth_m"] for i in observations(conn, depth_max=1.0)["items"]} == {1.0}       # inclusive
     # A row of unknown depth is not "at every depth": no depth filter returns it.
     assert None not in {i["depth_m"] for i in observations(conn, depth_min=-1000, depth_max=1000)["items"]}
+    assert {i["depth_m"] for i in observations(conn, depth_min=-1000)["items"]} == set(DEPTHS_M)
+    assert {i["depth_m"] for i in observations(conn, depth_max=1000)["items"]} == set(DEPTHS_M)
     assert observations(conn, dataset="synthetic_unknown_depth")["total"] == 2
     assert observations(conn, dataset=dataset_of(6.0), depth_min=11)["total"] == 0           # filters combine with AND
     assert observations(conn, dataset="no_such_dataset")["items"] == []

@@ -1366,6 +1366,43 @@ def test_migration_0008_on_a_database_at_0007_keeps_rows_and_gives_readers_the_n
                 owner.execute(sql.SQL("DROP ROLE {}").format(sql.Identifier(role)))
 
 
+def test_migration_0008_takes_back_what_default_privileges_give_on_its_new_objects(database_factory, migrations_copy):
+    """Supabase gives ``anon`` and ``authenticated`` every privilege on a new table by default privileges.
+
+    RLS does not cover TRUNCATE, and a view has no RLS, so 0008 must revoke them. The two roles are
+    made here if the server lacks them. This is plain PostgreSQL, not a Supabase test.
+    """
+    import psycopg
+    from psycopg import sql
+    from estuary_intelligence.pg.migrate import migrate
+
+    held_back = (migrations_copy / MIGRATION_FILES[7]).read_text(encoding="utf-8")
+    for later in MIGRATION_FILES[7:]:
+        (migrations_copy / later).unlink()
+    url = database_factory()
+    with psycopg.connect(url, autocommit=True) as owner:
+        stranger = _throwaway_role(owner)
+        missing = [r for r in ("anon", "authenticated")
+                   if not owner.execute("SELECT 1 FROM pg_roles WHERE rolname = %s", (r,)).fetchone()]
+        for role in missing:
+            owner.execute(sql.SQL("CREATE ROLE {} NOLOGIN").format(sql.Identifier(role)))
+        try:
+            migrate(url, migrations_copy, out=lambda text: None)
+            owner.execute("ALTER DEFAULT PRIVILEGES IN SCHEMA cei GRANT ALL ON TABLES TO anon, authenticated, PUBLIC")
+            (migrations_copy / MIGRATION_FILES[7]).write_text(held_back, encoding="utf-8")
+            assert migrate(url, migrations_copy, out=lambda text: None) == [MIGRATION_FILES[7]]
+            for name in ("cei.nwfsc_dungeness_per_tow", "cei.sqlite_copy"):
+                for role, expected in (("anon", {"SELECT"}), ("authenticated", {"SELECT"}), (stranger, set())):
+                    held = owner.execute(
+                        "SELECT p FROM unnest(ARRAY['SELECT','INSERT','UPDATE','DELETE','TRUNCATE','REFERENCES',"
+                        "'TRIGGER']) AS p WHERE has_table_privilege(%s, %s, p)", (role, name)).fetchall()
+                    assert {p for p, in held} == expected, (name, role)
+        finally:
+            for role in (stranger, *missing):
+                owner.execute(sql.SQL("DROP OWNED BY {}").format(sql.Identifier(role)))
+                owner.execute(sql.SQL("DROP ROLE {}").format(sql.Identifier(role)))
+
+
 def test_migration_0006_corrects_the_0005_comment_and_revokes_what_rls_does_not_cover():
     """The correction is in the migration text itself, and 0005 is byte-for-byte what was applied."""
     text = (MIGRATIONS_DIR / "0006_revoke_truncate_and_sqlite_copy_mode.sql").read_text(encoding="utf-8")
