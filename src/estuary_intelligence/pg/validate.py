@@ -175,11 +175,13 @@ _SQL_CHECKS: tuple[tuple[str, str, str, str], ...] = (
             UNION ALL
             SELECT 'scene_feature scene_id ' || scene_id FROM cei.scene_feature
             WHERE NOT (coalesce(median_ndwi_water, 0) BETWEEN -1 AND 1
-                       AND coalesce(median_red_reflectance_water, 1) > 0
+                       AND coalesce(median_red_reflectance_water, 1)
+                           > CASE feature_extent WHEN 'aoi' THEN -0.1 ELSE 0 END      -- Sentinel; Planet
                        AND coalesce(median_red_reflectance_water, 1) <= 1.5
                        AND coalesce(median_green_reflectance_water, 1) > 0
                        AND coalesce(median_green_reflectance_water, 1) <= 1.5
-                       AND coalesce(median_red_green_ratio_water, 0) >= 0
+                       AND coalesce(median_red_green_ratio_water, 0) NOT IN ('NaN', 'Infinity', '-Infinity')
+                       AND (coalesce(median_red_green_ratio_water, 0) >= 0 OR feature_extent = 'aoi')
                        AND coalesce(clear_valid_fraction, 0) BETWEEN 0 AND 1
                        AND coalesce(water_fraction_of_clear, 0) BETWEEN 0 AND 1
                        AND coalesce(tile_coverage_of_aoi, 0) BETWEEN 0 AND 1

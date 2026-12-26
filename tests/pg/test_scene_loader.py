@@ -267,6 +267,21 @@ def test_reloading_a_changed_record_replaces_its_rows_without_leftovers(pg_store
     assert path == f"b/{WIND_MATCHED}/first_scene_record.json" and sha == hashlib.sha256(second.read_bytes()).hexdigest()
 
 
+def test_a_scene_whose_median_red_is_just_below_zero_loads_and_validates(pg_store, tmp_path):
+    """Sentinel stores small negative results over dark water, and the processor keeps them (migration 0009)."""
+    from estuary_intelligence.pg import validate
+
+    def edit(record):                    # test input only: no real scene is this dark
+        record["features"]["median_red_reflectance_ndwi_water"] = -0.0004
+        record["features"]["median_red_green_ratio_ndwi_water"] = -0.02
+    report = load_scene_records(_copy_scene(WIND_MATCHED, tmp_path, edit), pg_store, repo_root=tmp_path)
+    assert report.ok, report.rejected
+    assert pg_store.db.execute("SELECT median_red_reflectance_water, median_red_green_ratio_water "
+                               "FROM cei.scene_feature").fetchall() == [(-0.0004, -0.02)]
+    checks = {result.name: result for result in validate.run_checks(pg_store.db)}
+    assert checks["values_outside_hard_ranges"].passed
+
+
 # --- FR-15: malformed records ---------------------------------------------------
 
 def _set(path: str, value):
