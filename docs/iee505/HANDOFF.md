@@ -104,9 +104,8 @@ re-verified**):
    store; the idempotency test treats those as run rows.
 8. **Root `README.md` lines 100 and 110–112** (pre-existing, unchanged here) use wording that the
    claim scan for `docs/iee505/` would flag. Reword or leave.
-9. **Existing daily job.** Discovery found `scripts/daily_update.sh` in the main checkout assigns to
-   `status`, which is read-only in zsh, so the script appears to stop before the dashboard rebuild.
-   Not changed; not confirmed by a run.
+9. **Existing daily job.** Fixed on 2026-12-25 (`fix/daily-job`): the script assigned to `status`, which
+   zsh reserves, so it stopped before the dashboard rebuild. Confirmed by a real run started through launchd.
 10. **Report draft placeholders**: course section, rubric and format, AI-assistance statement,
     literature citations, author details.
 
@@ -122,9 +121,10 @@ Follow `docs/iee505/README.md`. In short: create the venv and install with the `
 `python -m estuary_intelligence.pg migrate`, `migrate --seed`, `load-scenes`, `validate`, `serve`,
 and `python -m pytest -q`.
 
-## 7. SHA-256 of the deliverables
+## 7. SHA-256 of the deliverables as merged on 2026-12-22 (`dac466d`)
 
-Computed with `shasum -a 256` in the working tree that this file was committed from. This file
+A record of that commit, not of the current tree: later changes are in `git log`. Computed with
+`shasum -a 256` in the working tree that this file was committed from. This file
 cannot contain its own hash; take it from `git` (`git rev-parse HEAD:docs/iee505/HANDOFF.md` gives
 the blob id) or run `shasum -a 256 docs/iee505/HANDOFF.md`.
 
