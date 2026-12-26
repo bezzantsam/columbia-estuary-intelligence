@@ -6,9 +6,9 @@ GHCN-Daily values cover the station's local standard-time day (not the UTC day).
 a non-blank quality flag means the value failed an NCEI check and is kept but flagged.
 
 A day with no value for an element comes without that element's two fields (55 of the 1,146 daily
-records archived up to 2026-12-25 have no AWND), so an absent element is a gap here, not an error. It
-is an error when the same record carries a field this pipeline does not know, because that is what a
-renamed element looks like. An element absent from every record of a response is named in the note.
+records archived up to 2026-12-25 have no AWND), so an absent element is a gap here, not an error. An
+element absent from every record of a response is named in the note. It is an error if the response
+also has a field this pipeline does not know, because that is what a renamed element looks like.
 """
 from __future__ import annotations
 
@@ -61,11 +61,17 @@ class NceiGhcnd:
             raise ValueError(f"NCEI returned a non-list document: {str(doc)[:200]}")
         if not doc:
             return ParseResult(note="provider returned no records for this window")
+        names = set().union(*doc)
+        never = [element for element in ELEMENTS if element not in names]
+        unknown = sorted(names - KNOWN_FIELDS)
+        if never and unknown:
+            raise ValueError(f"{SOURCE_ID} {req.dataset}: the provider's format changed, no record has "
+                             f"{', '.join(map(repr, never))} and there are unknown fields "
+                             f"{', '.join(map(repr, unknown))}")
         rows, station = [], None
         for rec in doc:
-            unknown = set(rec) - KNOWN_FIELDS
             # The attributes carry the quality flag: a value without them would lose its flag.
-            require_fields(rec, (*STATION_FIELDS, *(ELEMENTS if unknown else ()),
+            require_fields(rec, (*STATION_FIELDS,
                                  *(f"{element}_ATTRIBUTES" for element in ELEMENTS if element in rec)),
                            SOURCE_ID, req.dataset)
             if rec["STATION"] != req.station_id:
@@ -90,6 +96,5 @@ class NceiGhcnd:
                     original_value=str(raw).strip(), original_unit=unit, latitude=lat, longitude=lon,
                     quality_flag=qflag or None, qualifier=attributes,
                     raw_sha256=payload.sha256))
-        never = [element for element in ELEMENTS if not any(element in rec for rec in doc)]
         note = f"no {', '.join(never)} in any of the {len(doc)} daily records" if never else None
         return ParseResult(rows, [station] if station else [], note=note)

@@ -191,6 +191,25 @@ def test_ncei_day_without_an_element_is_a_gap_and_an_element_missing_every_day_i
     assert never.note == f"no AWND in any of the {len(doc)} daily records"
 
 
+def test_ncei_new_unrelated_field_does_not_turn_a_gap_into_an_error():
+    doc = json.loads(fixture_bytes("ncei_ghcnd_USW00094224_20261101.json"))
+    del doc[0]["AWND"], doc[0]["AWND_ATTRIBUTES"]                  # a day without a value: normal
+    expected = _parse("ncei", doc).observations
+    for record in doc:
+        record["COUNTRY"] = "US"
+    result = _parse("ncei", doc)
+    assert len(result.observations) == len(expected) and result.note is None
+
+
+def test_ncei_unknown_field_and_an_element_missing_every_day_is_a_rename():
+    doc = json.loads(fixture_bytes("ncei_ghcnd_USW00094224_20261101.json"))
+    for record in doc:
+        for name in ("AWND", "AWND_ATTRIBUTES"):
+            record[name.replace("AWND", "WIND")] = record.pop(name)
+    with pytest.raises(ValueError, match="ncei_ghcnd daily-summaries: .*'AWND'.*'WIND'"):
+        _parse("ncei", doc)
+
+
 # --- text and CSV files: the header names the columns -----------------------------
 
 @pytest.mark.parametrize("fixture, old, new", [
