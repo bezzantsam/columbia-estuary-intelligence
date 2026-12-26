@@ -13,7 +13,7 @@ The first imagery-backed CEI sample was processed on 2026-12-07 from public Sent
 | USGS tidally filtered discharge | Same station; 24 hourly rows | 2025-08-22 19:00 UTC: 125,000 ft³/s, Provisional, 22.02 min from scene time |
 | USGS turbidity | Same station; 288 five-minute rows, source unit `_FNU` | 2025-08-22 19:20 UTC: 2.8 FNU, Provisional, 2.02 min from scene time |
 
-The optical numbers above are from the 2026-12-07 run. The pixel rule changed on 2026-12-26 (see below); the current record of the same scene is in `results/first_scenes/S2C_T10TDS_20250822T191956_L2A/`: @@2025@@.
+The optical numbers above are from the 2026-12-07 run. The pixel rule changed on 2026-12-26 (see below); the current record of the same scene is in `results/first_scenes/S2C_T10TDS_20250822T191956_L2A/`: median NDWI 0.2937, red 0.0166, green 0.0264, red/green 0.6331, over 2,758,300 NDWI-water pixels.
 
 These station records are environmental context, not measurements at the satellite pixels. The Port Westward turbidity reading is a separate instrument measurement and has **not** calibrated the Sentinel reflectance proxies. No association or fish-location prediction was fitted.
 
