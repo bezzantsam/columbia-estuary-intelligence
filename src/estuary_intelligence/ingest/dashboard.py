@@ -249,7 +249,7 @@ def _left_out(days_by_series: list[dict[str, Day]]) -> str:
     blank = sum(len(days) - len(_daily(days)) for days in days_by_series)
     if not bad:
         return "No readings were left out."
-    text = (f"Left out: {bad:,} bad reading{'' if bad == 1 else 's'} (outside the plausible range, "
+    text = (f"Left out of the full record: {bad:,} bad reading{'' if bad == 1 else 's'} (outside the plausible range, "
             "or marked bad by the provider)")
     if blank:
         text += (f" and {blank:,} whole day{'' if blank == 1 else 's'} with mostly bad readings on or around "
@@ -312,13 +312,13 @@ def _newest(db: sqlite3.Connection, source: str, series: list[Stored], now: date
     return newest
 
 
-def _judge_stations(seen: dict[str, str | None], lag: int, now: datetime) -> tuple[str, list[str]]:
-    """State and plain notes for a source from the newest reading of each station (by name).
+def _judge_stations(seen: list[tuple[str, str | None]], lag: int, now: datetime) -> tuple[str, list[str]]:
+    """State and plain notes for a source, from (name, time of newest reading) of each station.
 
     "current" needs every station to be current, so a dead station cannot hide behind a live one.
     """
     quiet: dict[tuple[bool, str], list[str]] = {}
-    for name, at in sorted(seen.items()):
+    for name, at in sorted(seen, key=lambda item: item[0]):
         age = _age_days(at, now) if at else None
         if age is None or age > lag:
             stopped = age is None or age > lag + STOPPED_AFTER_DAYS
@@ -363,9 +363,9 @@ def _freshness(db: sqlite3.Connection, source: str, stored: list[Stored], names:
         return "behind", newest, [note, f"They end {_plain_date(newest)}."]
     by_station: dict[str, list[Stored]] = {}
     for s in observed:
-        by_station.setdefault(names.get((source, s.station)) or s.station, []).append(s)
-    state, notes = _judge_stations({name: _newest(db, source, group, now) for name, group in by_station.items()},
-                                   lag, now)
+        by_station.setdefault(s.station, []).append(s)
+    state, notes = _judge_stations([(names.get((source, station)) or station, _newest(db, source, group, now))
+                                    for station, group in by_station.items()], lag, now)
     return state, newest, notes
 
 
@@ -451,9 +451,11 @@ def build_payload(db: sqlite3.Connection, now: "datetime | None" = None,
     tiles = []
     for label, unit, decimals, s in TILES:
         latest = _latest(db, s)
-        age = _age_days(latest[0], now) if latest else 0
+        daily = s[4] == "daily_mean"
+        # A daily mean is stamped with the start of its day but is only complete at the end of it.
+        age = _age_days(latest[0], now - timedelta(days=daily)) if latest else 0
         tiles.append({"label": label, "unit": unit, "decimals": decimals,
-                      "daily": s[4] == "daily_mean",
+                      "daily": daily,
                       "at": latest[0] if latest else None, "value": latest[1] if latest else None,
                       "late_days": age if age > EXPECTED_LAG_DAYS[s[1]] else None})
     health = _health(db, now, titles)

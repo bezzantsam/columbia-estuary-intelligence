@@ -289,7 +289,7 @@ def test_each_chart_note_says_what_was_left_out(store):
         for hour, value in enumerate([2.5, None])], "test-run")
     payload = build_payload(store.db, NOW, titles={})
     assert _note(payload, "oxygen").endswith(
-        " Left out: 4 bad readings (outside the plausible range, or marked bad by the provider) and "
+        " Left out of the full record: 4 bad readings (outside the plausible range, or marked bad by the provider) and "
         "1 whole day with mostly bad readings on or around it.")
     assert _note(payload, "waves").endswith(" No readings were left out.")   # a row with no value is not a reading
     assert "outside the plausible range are left out" in payload["tide"]["note"]
@@ -303,3 +303,13 @@ def test_a_tile_says_how_old_a_late_reading_is(store):
     assert _tile(payload, "Dissolved oxygen, Mott Basin")["late_days"] == 9
     assert _tile(payload, "Wave height, bar buoy")["late_days"] is None      # within the source's normal lag
     assert _tile(payload, "Salinity, Mott Basin")["late_days"] is None       # nothing stored, nothing to age
+
+
+def test_a_daily_mean_is_aged_from_the_end_of_its_day(store):
+    store.upsert_observations([
+        Observation("usgs_waterdata", "daily", "USGS-14246900", "2026-12-17T00:00:00Z", "local_standard_day",
+                    "discharge_tidally_filtered", "daily_mean", 5000.0, "m3/s", "5000", "m3/s")], "test-run")
+    # At noon on the 21st the mean for the 17th is 3 days past the end of its day, inside the 3 allowed.
+    label = "River flow, Port Westward"
+    assert _tile(build_payload(store.db, NOW, titles={}), label)["late_days"] is None
+    assert _tile(build_payload(store.db, NOW.replace(day=22), titles={}), label)["late_days"] == 4
