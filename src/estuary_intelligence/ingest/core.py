@@ -107,7 +107,9 @@ class ParseResult:
     observations: list[Observation] = field(default_factory=list)
     stations: list[Station] = field(default_factory=list)
     next_request: Request | None = None
-    note: str | None = None   # e.g. "provider reported no data for this window"
+    # e.g. "provider reported no data for this window". A linked document that was not used is a note
+    # that starts with SKIPPED; the command line prints those on a line of their own.
+    note: str | None = None
 
 
 class Source(Protocol):

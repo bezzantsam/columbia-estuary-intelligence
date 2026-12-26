@@ -49,13 +49,23 @@ Dates are inclusive UTC dates; a run is limited to 28 days. Do not commit run ou
 
 In both cases compare the raw response or page with what the source file expects, change the source, and run `update` again. Nothing has to be repaired in the store.
 
-**What is only noted.** A run that stores nothing succeeds, but its report carries a note and the log has a line such as:
+**What is only noted.** Two things do not fail a run but get a `[note]` line in the log.
+
+A run that stores nothing succeeds, but its report carries a note and the log has a line such as:
 
 ```
 [note] odfw_ocean_sport 2026-12-05..2026-12-26: 0 observations stored; data requests made: 1
 ```
 
 In a `backfill` over an off-season window this is normal. When links are on the page but none falls in the window, the `notes` in the JSON line say so. In the daily `update` it is unusual, because the window always includes the newest stored day (or today, if predictions are stored further ahead): the provider returned nothing even for a day it gave before. None of the 103 `update` runs up to 2026-12-25 did that. Look at the provider's site.
+
+A document that was found but not used is `SKIPPED`: an ODFW ocean salmon PDF whose layout the source cannot read with certainty, or a linked PDF the server does not have. It is archived if it arrived, none of its rows are stored, and the run goes on with the other documents. Each one gets its own line:
+
+```
+[note] odfw_ocean_salmon 2026-04-20..2026-04-26: ocean_sport_salmon_weekly  2026-04-20..2026-04-26: SKIPPED week 17 of 2026: linked on the index page but not published (HTTP 404): ...
+```
+
+"Not published" is a gap at ODFW. With any other reason, someone has to look at the PDF and the source file.
 
 NCEI leaves an element out of a day that has no value for it. If an element is missing from every day of a response, the `notes` in the JSON line name it. If the response also has a field the pipeline does not know, that is taken as a renamed element and the run fails.
 

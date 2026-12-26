@@ -16,7 +16,7 @@ safe: rows are keyed and replaced, never duplicated.
 
 ``backfill`` and ``update`` print one JSON line per source on stdout. On stderr a
 ``[fail]`` line means the source failed (exit code 1). A ``[note]`` line means it
-succeeded but stored no observations.
+succeeded but stored no observations, or did not use a document it found.
 ``update`` prints a second JSON line for a source whose weekly re-read was due.
 """
 from __future__ import annotations
@@ -137,8 +137,11 @@ def _run(store: Store, source, window: tuple[date, date], fetcher: Fetcher, mode
         print(f"[fail] {what}: {type(exc).__name__}: {redact_text(str(exc))}", file=sys.stderr)
         return False
     print(json.dumps(asdict(report)))
+    loud = [note for note in report.notes if "SKIPPED" in note]
     if not report.observations:
-        print(f"[note] {what}: {report.notes[-1]}", file=sys.stderr)
+        loud.append(report.notes[-1])
+    for note in loud:
+        print(f"[note] {what}: {note}", file=sys.stderr)
     return True
 
 

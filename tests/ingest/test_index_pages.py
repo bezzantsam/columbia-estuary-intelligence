@@ -5,9 +5,11 @@ links all fall outside the requested window is the normal off-season answer, and
 succeed and say so. The pages are the recorded real ones (see fixtures/README.md).
 """
 from datetime import date
+import json
 
 import pytest
 
+from estuary_intelligence.ingest import cli
 from estuary_intelligence.ingest.check import check_source
 from estuary_intelligence.ingest.core import Fetcher, run_source
 from estuary_intelligence.ingest.sources import get_source
@@ -82,3 +84,31 @@ def test_check_says_the_page_changed_not_that_the_site_is_down(source_id):
     fetcher, _ = _fetcher(b"<html><p>We moved.</p></html>")
     result = check_source(get_source(source_id), fetcher, today=date(2026, 12, 26))
     assert result.status == "format_changed" and "the page changed" in result.error
+
+
+# --- a linked document that cannot be used ---------------------------------------
+
+@pytest.mark.parametrize("source_id, window, good", [
+    ("odfw_ocean_salmon", ("2026-08-10", "2026-08-23"), b"Wk_33_2026"),
+    ("odfw_ocean_sport", ("2026-08-03", "2026-08-23"), None),
+])
+def test_cli_prints_a_line_for_every_skipped_document(tmp_path, monkeypatch, capsys, source_id, window, good):
+    """The run succeeds, but the skip must not be buried in the JSON line, above all when other
+    documents of the same run were read."""
+    pytest.importorskip("pypdf")
+    page = fixture_bytes(PAGES[source_id][0])
+    routes = [("catchindex.asp", FakeResponse(page, ctype="text/html"))]
+    if good:
+        routes.append((good.decode(), FakeResponse(fixture_bytes("odfw_ocean_salmon_Wk_33_2026_20261221.pdf"),
+                                                   ctype="application/pdf")))
+    routes.append(("", FakeResponse(b"not a PDF at all", ctype="application/pdf")))
+    monkeypatch.setattr(cli, "Fetcher", lambda archive, min_interval: Fetcher(
+        None, session=FakeSession(routes), sleep=lambda s: None))
+    assert cli.main(["--data-dir", str(tmp_path), "backfill", "--source", source_id,
+                     "--start", window[0], "--end", window[1]]) == 0
+    out, err = capsys.readouterr()
+    report = json.loads(out)
+    skipped = [note for note in report["notes"] if "SKIPPED" in note]
+    assert skipped and bool(report["observations"]) == bool(good)
+    lines = [line for line in err.splitlines() if "SKIPPED" in line]
+    assert lines == [f"[note] {source_id} {window[0]}..{window[1]}: {note}" for note in skipped]
