@@ -269,7 +269,7 @@ def test_a_failed_run_stays_visible_beside_the_quiet_stations(store):
 
 def test_every_health_state_has_a_label_and_a_style_on_the_page():
     page = TEMPLATE.read_text(encoding="utf-8")
-    labels = re.search(r"const LABEL = \{(.*?)\};", page, re.S).group(1)
+    labels = re.search(r"const LABEL = \{(.*?)\};", page, re.DOTALL).group(1)
     for state in ("current", "partial", "behind", "stopped", "failed", "empty", "seasonal", "reports",
                   "predictions", "unknown"):
         assert re.search(rf"\b{state}: \[", labels), state
