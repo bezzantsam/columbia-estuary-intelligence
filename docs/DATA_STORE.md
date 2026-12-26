@@ -1,13 +1,34 @@
 # Durable data store
 
 The ingestion store (`data/processed/cei.sqlite`) is git-ignored and workflow artifacts expire
-after 14 days. Its durable copy lives as **GitHub Release assets on this repository**, under the
-rolling pre-release tag [`data-store`](https://github.com/bezzantsam/columbia-estuary-intelligence/releases/tag/data-store).
+after 14 days. There are two durable copies, both kept as GitHub Release files:
+
+- **Public, a small sample:** the rolling pre-release
+  [`data-store`](https://github.com/bezzantsam/columbia-estuary-intelligence/releases/tag/data-store)
+  of this repository, filled by the backfill workflow. Most of this page is about it.
+- **Private, everything:** a weekly backup of the full store and all raw files from the Mac that
+  runs the daily update. See [Weekly private backup](#weekly-private-backup).
 
 Why release assets: free, no new account or secret (the workflow's own `GITHUB_TOKEN` with
 `contents: write`), up to 2 GiB per file, no stated total or bandwidth cap, and downloadable
-with `gh` or a plain URL. The repository is public, so the release is public. That is
-acceptable because every ingested source is a public agency dataset.
+with `gh` or a plain URL. The repository is public, so the release is public.
+
+**Not every source may be republished.** Anyone can read the agencies' pages, but two agencies
+limit passing their documents on:
+
+- **WDFW** allows it only for non-commercial use, and each copy must carry a set notice
+  ([privacy notice, section H](https://wdfw.wa.gov/privacy), read on 2026-12-26).
+- **ODFW** pages say "All rights reserved".
+
+So the raw files of every WDFW and ODFW source are left out of the public release and of the
+public workflow artifacts. A source counts as one of theirs if its id or title names the agency,
+so a new one is left out without being listed anywhere. `raw-info.json`, and `raw_archive` in the
+manifest, list what was withheld and why.
+
+This covers the agencies' files. The store holds numbers read out of those files, and whether the
+same limits cover the numbers has **not been settled**. The public store has none of them today
+(it holds NOAA, NDBC and USGS rows only, see below), but a workflow run with `all`, or with a WDFW
+or ODFW source, would add them. Do not start such a run before the owner has decided.
 
 ## What is in it
 
@@ -30,11 +51,13 @@ SHA-256 and source URL, and the bathymetry catalog (survey and tile listings, no
 **Not in it, ever:** satellite imagery or anything derived from it, Planet or other licensed
 files, anything from `captures/`, downloaded bathymetry survey files, API keys. The values are
 public agency observations as ingested, many provisional. They are **not a research result**.
+The raw files of WDFW and ODFW are not in the public release either (see above).
 
 **Raw responses.** They are shipped, but separately and per run: each run uploads only what it
 fetched, as its own asset, so the store asset stays small and nothing has to be re-downloaded
 to add to it. `pack-raw` only takes folders under `data/raw` named after a registered source
-(so `data/raw/bathymetry` and anything else is left out), skips `.tif`, `.tiff`, `.jp2`, `.zip`
+(so `data/raw/bathymetry` and anything else is left out), leaves out WDFW and ODFW files unless
+`--include-restricted` is given (for private storage only), skips `.tif`, `.tiff`, `.jp2`, `.zip`
 and `.sqlite` files, and skips the whole archive if the run's raw files exceed 1 GiB
 uncompressed (the manifest then says `"status": "skipped_too_large"`). A skipped raw archive
 loses nothing from the store: each stored row keeps the SHA-256 of the response it came from
@@ -86,6 +109,60 @@ To do the same by hand on any machine: restore (above), run the backfill, then
 `python scripts/store_release.py pack --store data/processed/cei.sqlite --out dist --previous-manifest dist/store-manifest.json`
 and `gh release upload data-store dist/cei-store.sqlite.zst dist/store-manifest.json --clobber`
 (use a fresh `--out` folder if `dist` still holds the downloaded copy).
+
+## Weekly private backup
+
+The full store and all raw files exist on one Mac. `scripts/offsite_backup.py` copies them to the
+private repository `bezzantsam/columbia-estuary-data`, one release per backup, named
+`store-YYYY-MM-DD` (UTC date). `scripts/daily_update.sh` runs it every day after the dashboard; it
+does something only when the newest backup is at least 7 days old. Each backup holds
+`cei-store.sqlite.zst`, `store-manifest.json`, `raw-<date>-full.tar.zst` and `raw-info.json`. WDFW
+and ODFW files are included, which is why the repository must stay private.
+
+```bash
+python scripts/offsite_backup.py           # back up if one is due
+python scripts/offsite_backup.py --now     # back up today anyway (one backup per day at most)
+python scripts/offsite_backup.py --check   # prove the newest backup can be restored
+```
+
+What it does, in order:
+
+1. Asks GitHub whether the repository is private, and stops if the answer is anything else.
+2. Checks the free disk space. It needs room for a temporary copy, about 4.4 GB at the current
+   size, and prints the number.
+3. Packs a snapshot of the store and the raw files. It stops if any source or table has fewer
+   rows than in the newest backup. If rows were removed on purpose, run it once by hand with
+   `--allow-shrink`.
+4. Uploads to an unpublished draft named `incomplete-store-...`, then compares the size and
+   SHA-256 that GitHub reports for each file with the files on the Mac.
+5. Only if all of them match, gives the draft its real name and publishes it.
+
+The temporary copy is deleted whether it worked or not. A failure is one line starting with
+`[fail]` in the day's log (`outputs/logs/update_*.log`) and makes the daily run end with an error,
+but does not stop the ingest or the dashboard. The next daily run tries again. Nothing sends a
+message about a failure, so look at the log or at the date of the newest release.
+
+The script never deletes anything on GitHub. A failed upload leaves its draft behind; it is not a
+backup, does not get in the way, and can be deleted by hand on the repository's Releases page. Old
+backups are kept until somebody deletes them.
+
+`--check` downloads the newest backup to a temporary folder, compares it with what GitHub reports,
+restores the store with the same checks as below, counts the raw files in the archive and prints
+the row counts. It does not touch the real store. Run it after the first backup and every month
+or so: matching checksums prove the upload, but only a restore proves the backup.
+
+### Restore from the private backup
+
+`gh` must be signed in to an account that can read the private repository.
+
+```bash
+gh release list -R bezzantsam/columbia-estuary-data      # find the newest store-YYYY-MM-DD
+gh release download store-2026-12-25 -R bezzantsam/columbia-estuary-data -D restore
+python scripts/store_release.py restore --archive restore/cei-store.sqlite.zst --manifest restore/store-manifest.json --store data/processed/cei.sqlite
+tar --zstd -xf restore/raw-20261225-full.tar.zst -C data # puts the raw files back under data/raw
+```
+
+`restore` refuses to replace an existing store; move the old one away first, or pass `--force`.
 
 ## Size limits and the plan near 2 GiB
 
@@ -144,4 +221,9 @@ twenty years about 0.7 GB, so the 2 GiB limit is far off for them; the other sou
 
 `tests/ingest/test_store_release.py` (offline): round trip, checksum mismatch refused, overwrite
 refused, a failed forced restore keeps the existing store, manifest row counts, the row-loss
-guard, and the raw archive's folder allowlist and size bound.
+guard, the raw archive's folder allowlist and size bound, and that WDFW and ODFW files are withheld.
+
+`tests/test_offsite_backup.py` (offline, against a stand-in for `gh`): the weekly backup and its
+check, including a public repository, wrong checksums, failed uploads, drafts left behind, a store
+that lost rows, too little disk space and being stopped halfway. `tests/test_daily_update_script.py`:
+the daily job runs the backup last and reports its failure.
