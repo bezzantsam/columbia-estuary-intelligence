@@ -33,3 +33,17 @@ def test_every_canonical_variable_is_in_dictionary():
     words = set(re.findall(r"\w+", _expand((DOCS / "DATA_DICTIONARY.md").read_text(encoding="utf-8"))))
     missing = [v for v in CANONICAL_UNITS if v not in words]
     assert not missing, f"variables missing from DATA_DICTIONARY.md: {missing}"
+
+
+WDFW_NOTICE = ("This is a reproduction of a Washington Department of Fish and Wildlife document and is not the "
+               "official document or regulations of the Washington Department of Fish and Wildlife. The accuracy "
+               "of the reproduction cannot be guaranteed by WDFW.")
+
+
+def test_wdfw_excerpts_carry_the_notice_wdfw_requires():
+    """https://wdfw.wa.gov/privacy section H: any copy, or portion of one, must include this text."""
+    fixtures = Path(__file__).with_name("fixtures")
+    assert list(fixtures.glob("wdfw_*")), "no WDFW excerpts left: remove the notice and this test"
+    notice = (fixtures / "NOTICE_WDFW.md").read_text(encoding="utf-8").replace("\n> ", " ").replace("> ", "")
+    assert WDFW_NOTICE in notice
+    assert "NOTICE_WDFW.md" in (fixtures / "README.md").read_text(encoding="utf-8")
