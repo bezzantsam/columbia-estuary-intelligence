@@ -212,12 +212,13 @@ function render() {
       c.flow_ft3s ? `${num(c.flow_ft3s)} ft³/s, tides filtered out` : ''),
     fact('Wind at Astoria', c.wind_ms !== null ? `${c.wind_ms.toFixed(1)} m/s` : 'No reading',
       c.wind_ms !== null && c.wind_direction_deg !== null && c.wind_direction_deg !== undefined ? `from ${compass(c.wind_direction_deg)}` : ''));
-  const why = s.status.failed.join('; ');
+  const why = s.status.image_failed.join('; '), missing = s.status.station_missing;
   el('rejected').hidden = !s.status.image_rejected;
   el('rejected').textContent = `Rejected by automated checks: ${why}. Its water is not put on the colour scale.`;
   el('checks').replaceChildren(
     fact('Image', s.status.image_rejected ? 'Rejected' : 'Passed', 'automated checks, study area only'),
-    ...(s.status.failed.length ? [$('p', { class: 'note', style: 'margin:4px 0' }, `Failed: ${why}.`)] : []),
+    ...(why ? [$('p', { class: 'note', style: 'margin:4px 0' }, `Failed: ${why}.`)] : []),
+    ...(missing.length ? [fact('Station readings', 'Incomplete', missing.join('; '))] : []),
     fact('Human review', s.status.review_pending ? 'Not done' : 'Done',
       s.status.review_pending ? 'not reviewed by a person' : ''));
   const st = s.stats, read = el('read');

@@ -73,7 +73,7 @@ Station values are the nearest non-null observation to the overpass (water level
 
 How the 30 scenes fall on that measure, against the limit of 0.0215:
 
-- 2025-07-13 stands alone at 0.1147. Haze or thin cloud covers its ocean.
+- 2025-07-13 stands alone at 0.1147. In true colour, thick haze or cloud covers its ocean.
 - Eight more are above the limit, between 0.0220 and 0.0395: 2026-05-11, 2025-05-24, 2026-05-31, 2025-06-03, 2025-06-08, 2026-06-13, 2026-07-13 and 2026-08-02.
 - 21 are below it, from about zero in winter to 0.0205.
 

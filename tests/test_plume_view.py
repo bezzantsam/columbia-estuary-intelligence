@@ -52,16 +52,19 @@ def _record(**failed):
 
 def test_scene_status_separates_a_rejected_image_from_a_missing_station_reading():
     passed = pv.scene_status(_record())
-    assert passed == {"image_rejected": False, "failed": [], "review_pending": True}
+    assert passed == {"image_rejected": False, "image_failed": [], "station_missing": [], "review_pending": True}
     hazy = pv.scene_status(_record(offshore_haze_measure_within_limit=False, wind_matched=False))
     assert hazy["image_rejected"] is True
-    assert hazy["failed"] == ["no wind reading", "haze, thin cloud or sun glint over most of the offshore water in view"]
+    # The reason given for a rejected image names only what is wrong with the image.
+    assert hazy["image_failed"] == ["haze, thin cloud or sun glint over most of the offshore water in view"]
+    assert hazy["station_missing"] == ["no wind reading"]
     calm = pv.scene_status(_record(wind_matched=False))
-    assert calm["image_rejected"] is False and calm["failed"] == ["no wind reading"]
+    assert calm["image_rejected"] is False and calm["station_missing"] == ["no wind reading"]
     # A check this page has no wording for is shown by its own name and rejects the image.
     unknown = _record()
     unknown["usability"]["checks"]["synthetic_new_check"] = False
-    assert pv.scene_status(unknown) == {"image_rejected": True, "failed": ["synthetic_new_check"], "review_pending": True}
+    assert pv.scene_status(unknown)["image_failed"] == ["synthetic_new_check"]
+    assert pv.scene_status(unknown)["image_rejected"] is True
 
 
 def test_page_and_video_wording_says_what_is_measured_and_shows_rejections():
@@ -119,11 +122,11 @@ def test_video_frame_has_both_pictures_and_an_even_size_for_the_encoder():
     base = pv.true_colour(bands)
     proxy, _ = pv.water_colour(bands, base)
     context = {"flow_ft3s": 1.0, "tide_direction": "falling"}
-    status = {"image_rejected": False, "failed": [], "review_pending": True}
+    status = pv.scene_status(_record())
     frame = pv.video_frame(base, proxy, "2025-04-14T19:22:02+00:00", context, status)
     w, h = pv.VIDEO_PANEL
     rejected = pv.video_frame(base, proxy, "2025-04-14T19:22:02+00:00", context,
-                              {**status, "image_rejected": True, "failed": ["haze"]})
+                              pv.scene_status(_record(offshore_haze_measure_within_limit=False)))
     assert rejected.size == frame.size and rejected.tobytes() != frame.tobytes()     # the rejection is written on it
     assert frame.size == (2 * w, h + pv.VIDEO_CAPTION_H) and frame.size[0] % 8 == 0 and frame.size[1] % 8 == 0
     assert frame.getpixel((w + w // 4, h // 8)) == pv.PROXY_RAMP[1][1] or frame.getpixel((w + 10, h - 10)) != (12, 14, 18)

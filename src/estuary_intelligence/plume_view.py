@@ -270,9 +270,9 @@ def scene_status(record: dict) -> dict[str, Any]:
     """What the record's automated checks say, in words, and whether they reject the image itself."""
     usability = record["usability"]
     failed = [name for name, passed in usability["checks"].items() if not passed]
-    wording = {**STATION_CHECK_TEXT, **IMAGE_CHECK_TEXT}
-    return {"image_rejected": any(name not in STATION_CHECK_TEXT for name in failed),
-            "failed": [wording.get(name, name) for name in failed],
+    image = [IMAGE_CHECK_TEXT.get(name, name) for name in failed if name not in STATION_CHECK_TEXT]
+    return {"image_rejected": bool(image), "image_failed": image,
+            "station_missing": [STATION_CHECK_TEXT[name] for name in failed if name in STATION_CHECK_TEXT],
             "review_pending": usability["manual_review"].startswith("pending")}
 
 
