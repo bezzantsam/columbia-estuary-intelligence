@@ -3,7 +3,7 @@
 This is the reference for the system's **own** read-only HTTP API (FR-21 … FR-26, FR-34, FR-35 and FR-37), with the page
 that browses it and the validation command. It is for looking things up and is not part of the demonstration. **Every
 parameter with its type and allowed values is in `GET /openapi.json`**; this file has what a reader needs beyond that. The tables and views are described in `DATA_MODEL.md`. How the external providers are read is in
-[working-papers/API_ACCESS.md](working-papers/API_ACCESS.md).
+[docs/history/API_ACCESS.md](../history/API_ACCESS.md).
 
 | | |
 |---|---|

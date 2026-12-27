@@ -186,7 +186,7 @@ Second run (exit status {c2}):
 A test file that is skipped as a whole, because it needs a package that is not installed, counts as one
 skip and as no collected test. Then the run reports more results than were collected.
 
-Baseline for NFR-10, from `docs/iee505/working-papers/STATUS.md`: 488 passed, 13 skipped before this
+Baseline for NFR-10, from `docs/history/STATUS.md`: 488 passed, 13 skipped before this
 project.
 
 ## 3. PostgreSQL tests only
@@ -290,9 +290,9 @@ No `cei_test_…` database remains. Roles named `cei_test…` remaining
 - **Docker.** Not installed on the development machine; no container was used.
 - **Clean checkout with networking off (AC-23).** Not part of these runs, which were made in the
   working tree with networking available. The independent verifier did it at commit `c80ee9f`;
-  see `docs/iee505/working-papers/VERIFICATION.md`. It has not been repeated at the commit under test.
+  see `docs/history/VERIFICATION.md`. It has not been repeated at the commit under test.
 - **Manual reviews (AC-27, AC-28, AC-29).** The supporting scans ran and passed here. The reviews
-  were done by the independent verifier at commit `c80ee9f` (`docs/iee505/working-papers/VERIFICATION.md`).
+  were done by the independent verifier at commit `c80ee9f` (`docs/history/VERIFICATION.md`).
   They have not been repeated since.
 - **Any finding.** The 30 scene records are real, their features are unvalidated reflectance
   proxies. What a person thinks of a scene is no part of these runs. No test compares features with conditions.

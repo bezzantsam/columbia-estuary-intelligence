@@ -1,4 +1,4 @@
-> **Working paper:** the column-by-column dictionary of the PostgreSQL schema and the hand checks of its first version, 2026-12-22 to 2026-12-27. It is kept as a record and not updated: its counts, file names and paths are those of its date. Start at `docs/iee505/README.md`.
+> **Appendix of `docs/iee505/DATA_MODEL.md`:** the column-by-column dictionary of the PostgreSQL schema, as of 2026-12-27, and the hand checks of its first version. Where it differs from the SQL files, the SQL files are right.
 
 # Column dictionary, and other text taken out of the data model
 

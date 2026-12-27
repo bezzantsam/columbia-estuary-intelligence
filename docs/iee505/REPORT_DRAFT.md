@@ -135,7 +135,7 @@ Points of design (`DATA_MODEL.md` §5):
 
 The older code reads 16 public sources (`docs/SOURCE_INVENTORY.md`), Sentinel-2 scenes and, so far only with synthetic
 answers, PlanetScope. Notes on the endpoints, parameters, rate limits and licences of ten of these, as read on
-2026-12-22, are in `working-papers/API_ACCESS.md`. What could not be confirmed on a provider's page is marked there.
+2026-12-22, are in `docs/history/API_ACCESS.md`. What could not be confirmed on a provider's page is marked there.
 
 | Source | Authentication | Environment variable (name only) |
 |---|---|---|
@@ -193,7 +193,7 @@ mean scientific validation of the features, which has not been done (section 8).
   used its own database and followed the README. The documented numbers reproduced, and the README
   path and test suite also passed with non-loopback network access denied (DNS was not blocked). It
   judged 42 of the 45 requirements met and three partly met (FR-11, FR-23, NFR-05), and reported no
-  blocker, seven should-fix defects and nine minor ones (`working-papers/VERIFICATION.md`). All but two minor items
+  blocker, seven should-fix defects and nine minor ones (`docs/history/VERIFICATION.md`). All but two minor items
   were then fixed. The fixes, and everything built since, are covered by tests but have not been
   checked in that way. This was not a review by a person outside the project.
 
@@ -256,10 +256,10 @@ section 5).
   project, no licensed imagery or signed download link is in the repository or database, and any
   download needs the owner's approval.
 - **Sentinel-2.** Free, full and open access; the required notice for modified data is stored with
-  each scene and returned by the API (Copernicus legal notice; `working-papers/API_ACCESS.md` §5.6).
+  each scene and returned by the API (Copernicus legal notice; `docs/history/API_ACCESS.md` §5.6).
 - **NOAA and USGS.** Public-domain data with requested attribution; recent values are provisional
   and may be revised, and the provider's quality flag is stored with each row
-  (`working-papers/API_ACCESS.md` §6.6, §7.6).
+  (`docs/history/API_ACCESS.md` §6.6, §7.6).
 - **Credentials.** Read only from environment variables; none is stored or printed
   (`ARCHITECTURE.md` §7).
 - **Honesty of labelling.** Synthetic rows are labelled in the data and excluded from API responses
@@ -290,7 +290,7 @@ Documents in the repository:
 - `docs/PROJECT_CHARTER.md`, `docs/ACCESS_AND_ETHICS.md`, `docs/FIRST_SCENE.md`, `docs/SOURCE_INVENTORY.md`,
   `docs/VALIDATION_TARGET.md`, `docs/MODELING_ROADMAP.md`, `results/first_scenes/README.md`
 
-Official provider pages (read on 2026-12-22; listed in `working-papers/API_ACCESS.md` §14.1):
+Official provider pages (read on 2026-12-22; listed in `docs/history/API_ACCESS.md` §14.1):
 
 - Planet Data API: https://docs.planet.com/develop/apis/data/
 - Planet authentication: https://docs.planet.com/develop/authentication/

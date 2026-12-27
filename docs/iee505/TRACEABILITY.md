@@ -170,6 +170,6 @@ The check that tells most about each criterion; for a criterion with several par
 
 On 2026-12-22 an AI agent that had not built the system cloned commit `c80ee9f`, followed the README and checked the
 four manual criteria. All four passed, one with a caveat that migration `0006` then removed. The full report, with the
-defects it found, is [working-papers/VERIFICATION.md](working-papers/VERIFICATION.md); the first result for each
-criterion is in [working-papers/VALIDATION_CHECKLIST.md](working-papers/VALIDATION_CHECKLIST.md). Everything added
+defects it found, is [docs/history/VERIFICATION.md](../history/VERIFICATION.md); the first result for each
+criterion is in [docs/history/VALIDATION_CHECKLIST.md](../history/VALIDATION_CHECKLIST.md). Everything added
 after that commit (migrations 0006 to 0011, FR-34 to FR-39) has tests but has not been checked in this way.
