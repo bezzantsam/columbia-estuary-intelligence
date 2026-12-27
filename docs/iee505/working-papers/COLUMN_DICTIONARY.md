@@ -110,8 +110,8 @@ how a later copy uses it.
 | `source_id` | text | no | | FK `source` | | argument of `Store.record_raw` |
 | `dataset` | text | no | | | | `Request.dataset` |
 | `station_id` | text | yes | | no FK (a request need not name a station) | | `Request.station_id` |
-| `request_url` | text | no | | | URL with credentials redacted | `redact_url(Request.url)` |
-| `request_params` | jsonb | yes | | | query parameters, credentials redacted | `redact_params(Request.params)` (SQLite `request_params_json`) |
+| `request_url` | text | no | | | URL with credentials redacted | `redact_text(redact_url(Request.url))` |
+| `request_params` | jsonb | yes | | | query parameters, credentials redacted: every name that ends in key, token, secret, password, passwd or signature | `redact_request_params(Request.params)` (SQLite `request_params_json`) |
 | `http_status` | integer | no | | 100..599 | | `RawPayload.status` |
 | `retrieved_at_utc` | timestamptz | no | | | | `RawPayload.retrieved_at_utc` |
 | `archive_path` | text | yes | | | path of the archived body | `RawPayload.archive_path` |

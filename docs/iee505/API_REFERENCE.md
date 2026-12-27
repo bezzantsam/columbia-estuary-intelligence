@@ -49,8 +49,9 @@ one thread for each request and no login. Do not expose the port.
 
 ### Limits
 
-- A page holds 50 scenes, runs or raw files, 200 stations or tows, or 1,000 observations, unless `limit` says otherwise. The most is
-  200, and 5,000 for observations. `offset` goes up to 1,000,000,000. `/sources`, `/variables` and `/series` have no pages.
+- A page holds 50 scenes, runs or raw files, 200 stations or tows, or 1,000 observations, unless `limit` says otherwise. The
+  most is 200, and 5,000 for observations. `offset` goes up to 1,000,000,000. `/sources`, `/variables` and `/series` have no
+  pages.
 - A window of observations is at most 366 days. Dates run from year 1 to `9999-12-30`.
 - A number in a filter lies between -1e15 and 1e15, a cloud fraction between 0 and 1, longitude and latitude within
   ±180 and ±90, a year between 1 and 9999. `nan` and `inf` are refused. A text has at most 200 characters.
@@ -64,7 +65,7 @@ A value outside a limit is **refused**, not capped.
 Whether the database answers, and how many migrations are applied.
 
 ```json
-{"status":"ok","api_version":"1.3.0","read_only":true,"database":{"reachable":true,"migrations_applied":11,"latest_migration":"0011_observation_series_index.sql"}}
+{"status":"ok","api_version":"1.3.0","read_only":true,"database":{"reachable":true,"migrations_applied":12,"latest_migration":"0012_decisions_runs_positions_and_units.sql"}}
 ```
 
 ### 3.2 `GET /scenes`
@@ -185,9 +186,9 @@ none was named).
 #### `GET /runs`
 
 What was fetched, copied or loaded, when, and how it ended (`DATA_MODEL.md` §3.3). **Filters:** `run_id`, `source_id` and
-`status` (`running`, `succeeded` or `failed`). Newest first. `requests` and `observations` are counts; for `mode: "scene_load"` they are
-record files read and scenes written. For `mode: "sqlite_copy"` the run that fetched the rows from the provider is recorded
-in the SQLite store, not here.
+`status` (`running`, `succeeded` or `failed`). Newest first. `requests` and `observations` are counts; for
+`mode: "scene_load"` they are record files read and scenes written. For `mode: "sqlite_copy"` the run that fetched the rows
+from the provider is recorded in the SQLite store, not here.
 
 #### `GET /raw-files`
 
@@ -281,8 +282,8 @@ HTML pages for a browser, without parameters.
 - A page that was not built is a 404 that names the command to build it.
 - The pages folder is `outputs`, or `--pages-dir`. Only those two files are read from it.
 - `/app` has four views with an address each: `/app#overview`, `/app#scenes`, `/app#observations` and `/app#crab`. It gets
-  everything from the JSON routes of this section and shows the requests it made. Synthetic rows appear only when "Include
-  synthetic rows" is ticked, with a label. Its header links to the other two pages only when their file is there.
+  everything from the JSON routes of this section and shows the requests it made. A chosen row under Observations shows its run
+  and raw file. Synthetic rows appear only when "Include synthetic rows" is ticked, with a label. Its header links to the other two pages only when their file is there.
 - Every page has a `Content-Security-Policy`: `/app` may only call this API, and the two built pages may call nothing.
 - The pages load without a database; `/app` then says that it is not reachable.
 

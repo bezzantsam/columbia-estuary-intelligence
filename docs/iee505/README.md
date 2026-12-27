@@ -86,8 +86,8 @@ are from 2026-12-27, on a new database, with the public sample; `…` marks what
 ```text
   applied 0001_core_ingest.sql  sha256 b6c5a544…
   …
-  applied 0011_observation_series_index.sql  sha256 bd147f29…
-11 migration(s) applied, 0 already applied; schema is up to date
+  applied 0012_decisions_runs_positions_and_units.sql  sha256 0eefc1bf…
+12 migration(s) applied, 0 already applied; schema is up to date
 ```
 
 A second run says `nothing to do`. `migrate --status` only lists them.
@@ -114,12 +114,12 @@ run e313b81780fd4892aa5644b33a45ea4c: 30 record file(s) read, 30 scene(s) loaded
 With no path it reads `results/first_scenes/`. A second run leaves 30 scenes. A record it cannot use is named with the
 reason, the others are loaded, and the exit status is 1.
 
-**Record a review** after looking at a scene's preview image. A person does this. A note is required for `accepted` and
-`rejected`. The API returns it, so put no name or email address in it.
+**Record a review** after looking at a scene's preview image. A person does this. `accepted` and `rejected` need a note. The
+command asks for it, "What did you see?", and an empty answer records nothing; a script gives it with `--note`. The API returns
+the note, so put no name or email address in it.
 
 ```bash
-.venv/bin/python -m estuary_intelligence.pg review sentinel-2-l2a <provider_scene_id> \
-    --status accepted --note "what you saw"
+.venv/bin/python -m estuary_intelligence.pg review sentinel-2-l2a <provider_scene_id> --status accepted
 ```
 
 It prints the review as it was and as it is now. If the record file on disk is newer than the loaded one, it stops and asks
@@ -201,7 +201,7 @@ curl -s "http://127.0.0.1:8765/scenes?provider=landsat"      # HTTP 400
 ```
 
 ```json
-{"status":"ok","api_version":"1.2.0","read_only":true,"database":{"reachable":true,"migrations_applied":11,"latest_migration":"0011_observation_series_index.sql"}}
+{"status":"ok","api_version":"1.3.0","read_only":true,"database":{"reachable":true,"migrations_applied":12,"latest_migration":"0012_decisions_runs_positions_and_units.sql"}}
 {"total":2, …}
 {"error":{"code":"invalid_parameter","message":"expected one of: planetscope, sentinel-2-l2a","parameter":"provider"}}
 ```
@@ -218,8 +218,8 @@ This rehearses the PlanetScope path with made-up answers and images: no key, no 
 .venv/bin/python -m estuary_intelligence.pg load-scenes outputs/first_scene_dry_run
 ```
 
-It adds one scene, `SYNTHETIC_20260701_B`. After that, `validate --records-dir results/first_scenes` fails on
-`record_files_vs_scenes`, because the file of this scene is in another folder. That is the check doing its work.
+It adds one scene, `SYNTHETIC_20260701_B`. `validate` compares it with its file too. If you delete that folder later, the check
+`record_files_vs_scenes` fails and `scripts/cei start` stops there, because the scene is still in the database.
 
 ## 9. Run the tests
 
@@ -256,8 +256,9 @@ The SQLite store and its commands (`python -m estuary_intelligence.ingest …`) 
 | `could not connect to the database (OperationalError)` | `scripts/pg_local.sh status`, then `start`. |
 | `pg_local: server did not start; see …/server.log` | Usually the port is taken. Set `CEI_PG_PORT=55433` for `start` and for `url`, and `CEI_TEST_DATABASE_URL` for the tests. |
 | the migration runner says that an applied file changed or is missing | Restore the file; an applied migration is never edited. |
+| the migration runner says that what is stored breaks a rule | It names the rows and says how to correct each kind. Nothing was changed. Correct them and run it again. |
 | `copy-sqlite` says `nothing new`, but rows are missing | `DATA_MODEL.md` §5.10 has the way out. |
-| `validate` fails on `record_files_vs_scenes` | A scene came from another folder (section 8), or a record file changed after loading. |
+| `validate` fails on `record_files_vs_scenes` | A record file changed or was deleted after loading. Run `load-scenes` again, or bring the file back (section 8). |
 
 ## 13. Map of the code
 

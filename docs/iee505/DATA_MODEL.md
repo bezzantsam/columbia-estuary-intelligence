@@ -18,10 +18,6 @@ whose comments say what each column means. This page says how the parts fit toge
 | `db/migrations/0011_observation_series_index.sql` | an index for `/sources` and `/series` |
 | `db/migrations/0012_decisions_runs_positions_and_units.sql` | rules that only the Python code kept before: a decision needs a note and a time; a row names a run of its own source; a position is whole; a failed run says why; a conversion needs a rule |
 
-Migration 0012 checks every stored row first. If one breaks a rule it stops, names the row and changes nothing. With 7.35
-million generated observations it took 14 and 18 seconds on one Mac (2 runs, 2026-12-27). Nobody could write observations
-for the last 9 to 12 of them, or read them for the last 3.5.
-
 Scene features are **unvalidated reflectance proxies**; no table, view or column of this schema says anything else about
 them.
 
@@ -468,6 +464,10 @@ The schema is written so that it could run on a hosted Supabase project. **Nothi
 
 The runner applies the files in the order of their names, each in one transaction with its row in `schema_migrations`. It
 refuses to go on if an applied file has changed or is missing. The commands are in `README.md` section 5.
+
+**A migration that adds rules can stop at old rows.** Migration 0012 checks every stored row first. If one breaks a rule it
+stops, names the row and changes nothing. With 7.35 million generated observations it took 14 and 18 seconds on one Mac (2 runs,
+2026-12-27). Nobody could write observations for the last 9 to 12 of them, or read them for the last 3.5.
 
 ## 9. Synthetic seed
 
