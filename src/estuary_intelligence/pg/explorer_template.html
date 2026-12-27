@@ -69,12 +69,15 @@
     background: var(--surface); border: 1px solid var(--axis); border-radius: 6px; padding: 6px 8px; height: 34px; min-width: 0; max-width: 100%; }
   input[type="number"] { width: 96px; }
   select { text-overflow: ellipsis; }
+  select:disabled { min-width: 160px; }          /* an emptied list keeps its place in the form */
+  select:disabled, input:disabled { opacity: 0.55; }
   .btn { border: 1px solid var(--axis); background: var(--surface); border-radius: 6px; padding: 6px 12px; height: 34px; cursor: pointer; white-space: nowrap; }
   .btn:hover:not(:disabled) { background: var(--wash); }
   .btn:disabled { color: var(--ink-2); opacity: 0.55; cursor: default; }
 
   /* The request behind what is on screen. */
   .reqs { margin-top: 14px; }
+  .reqs:empty { display: none; }
   .req { display: flex; flex-wrap: wrap; align-items: baseline; gap: 2px 14px; padding: 9px 16px; }
   .req + .req { border-top: 1px solid var(--grid); }
   .req code { font: 12.5px/1.5 ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; word-break: break-all; flex: 1 1 320px; min-width: 0; }
@@ -87,6 +90,8 @@
   .state.error { color: var(--ink); background: var(--flag); border-radius: 10px; padding: 14px 16px; margin-top: 14px; }
   .state.error .btn { margin-top: 10px; display: block; }
   .busy { opacity: 0.45; }
+  .wait { color: var(--ink-2); font-size: 14px; font-weight: 400; letter-spacing: 0; }
+  .tablewrap > .wait { display: block; padding: 14px 16px; }
 
   .bar { display: flex; align-items: center; justify-content: space-between; gap: 8px 14px; flex-wrap: wrap; margin: 16px 0 10px; }
   .bar .btns { display: flex; gap: 8px; }
@@ -426,12 +431,13 @@ function loadOverview() {
   box.replaceChildren();
   return load('overview', async ask => () => {
     const part = async (path, params, nodes, show) => {
-      nodes.forEach(node => node.replaceChildren('Loading…'));
+      const say = text => nodes.forEach(node => node.replaceChildren(el('span', { class: 'wait' }, text)));
+      say('Loading…');
       try {
         show(await ask(box, path, params, { refill: false }));
       } catch (error) {
         if (error instanceof Superseded) return;
-        nodes.forEach(node => node.replaceChildren('Not available'));
+        say('Not available');
         showFailure(state, error, loadOverview);
       }
     };
@@ -677,7 +683,7 @@ const extent = s => `Stored for this series: ${many(s.observations, 'row')} from
 function firstWindow() {
   const s = chosen(), DAY = 86400000;
   byId('obsExtent').textContent = s ? extent(s) : '';
-  obs.start.disabled = obs.end.disabled = !s;
+  for (const field of [obs.start, obs.end]) { field.disabled = !s; field.value = ''; }
   if (!s) return;
   const first = Date.parse(day(s.first_timestamp_utc)), last = Date.parse(day(s.last_timestamp_utc));
   const stored = Math.round((last - first) / DAY) + 1;
@@ -722,7 +728,8 @@ function showObservations(page, s) {
   byId('obsCsv').disabled = !rows.length;
   const gap = drawChart(page, kinds);
   const reasons = [far ? `${num(far)} outside the plausible range` : '',
-    bad ? `${num(bad)} that the provider's own quality flag calls bad (flag ${BAD_FLAGS[page.items[0].source_id].join(' or ')})` : ''].filter(Boolean);
+    bad ? `${num(bad)} that the provider's own quality flag calls bad (flag ${BAD_FLAGS[page.items[0].source_id].join(' or ')})` : '',
+    far + bad > marked ? `${num(far + bad - marked)} for both reasons` : ''].filter(Boolean);
   byId('obsNote').textContent = [datums.length ? `Heights are above ${datums.join(', ')}.` : '',
     kinds.some(isEvent) ? 'Each point is one event. No line joins them, because nothing is stored for the time between.' : '',
     kinds.every(isEvent) ? '' : `The line breaks where a value is missing${gap ? ` or more than ${gap} pass without a reading` : ''}. Nothing is filled in.`,

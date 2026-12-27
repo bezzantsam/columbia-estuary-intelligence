@@ -223,7 +223,7 @@ test('while a list is on its way the lists of the earlier choice are gone', asyn
   hold = url => url.startsWith('/stations');
   await choose('oSource', 'sensors');
   for (const id of ['oStation', 'oVariable', 'oSeries']) assert.equal(`${text(id)} ${byId(id).disabled}`, ' true', id);
-  for (const id of ['oStart', 'oEnd']) assert.equal(byId(id).disabled, true, id);
+  for (const id of ['oStart', 'oEnd']) assert.equal(`${byId(id).value} ${byId(id).disabled}`, ' true', id);
   assert.equal(text('obsExtent'), '');
   await release();
   allAbout('S1');
@@ -360,7 +360,7 @@ test('readings the provider calls bad are marked, left out of the line, counted 
   assert.deepEqual(lines().join('').split('M').slice(1).map(part => part.split('L').length), [3, 1, 3], 'the line runs 0 to 2, 5, and 7 to 9');
   assert.equal(marks(), 4, 'one for each reason; the last reading has both');
   assert.match(text('obsLegend'), /Outside the plausible range.*Marked bad by the provider/);
-  assert.match(text('obsNote'), /3 readings here are marked, left out of the line and kept in the table: 1 outside the plausible range, 3 that the provider's own quality flag calls bad \(flag 4 or 5\)\./);
+  assert.match(text('obsNote'), /3 readings here are marked, left out of the line and kept in the table: 1 outside the plausible range, 3 that the provider's own quality flag calls bad \(flag 4 or 5\), 1 for both reasons\./);
   const table = tableRows('obsTable');
   assert.deepEqual(table.map(row => row.attrs.class === 'flagged'), [0, 0, 0, 1, 1, 0, 1, 0, 0, 0].map(Boolean));
   assert.match(table[3].textContent, /41\.5.*5, bad/);

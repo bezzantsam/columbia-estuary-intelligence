@@ -495,7 +495,7 @@ def _own_code_only(html: str) -> _Page:
                         for b in blocks) or "'none'"
 
     return _Page(html.encode("utf-8"), _POLICY + f"script-src {sources('script')}; style-src {sources('style')}; "
-                                                 "connect-src 'self'; img-src 'self'")
+                                                 "connect-src 'self'; img-src 'self' data:")      # data: is its empty icon
 
 
 def _built_page(route: str, pages_dir: Path):

@@ -92,7 +92,8 @@ def test_other_methods_and_parameters_are_refused_in_the_module_style(app, path)
 def test_the_policy_allows_only_this_pages_own_code_and_same_origin_requests(app):
     response = call(app, "/app")
     rules = policy(response)
-    assert rules["default-src"] == "'none'" and rules["connect-src"] == rules["img-src"] == "'self'"
+    assert rules["default-src"] == "'none'" and rules["connect-src"] == "'self'"
+    assert rules["img-src"] == "'self' data:" and '<link rel="icon" href="data:,">' in response.text    # or its own icon is refused
     assert rules["base-uri"] == rules["form-action"] == rules["frame-ancestors"] == "'none'"
     for tag, directive in (("script", "script-src"), ("style", "style-src")):
         blocks = re.findall(rf"<{tag}[^>]*>(.*?)</{tag}>", response.text, re.DOTALL)
