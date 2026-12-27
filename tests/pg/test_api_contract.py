@@ -348,11 +348,11 @@ def test_raw_files_of_a_hash_or_a_run_come_newest_first_with_pages(raw_files):
 def test_no_address_and_no_parameter_of_a_raw_file_shows_a_key(raw_files, name):
     """Keys are taken out before a row is stored. A row that came in another way must not show one either."""
     app, add = raw_files
-    add("a" * 64, "one", 1, "https://user:MARKER@example.invalid/data?" + urlencode({"station": "S1", name: "MARKER"}),
-        {"station": "S1", name: "MARKER"})
+    add("a" * 64, "one", 1, "https://user:SYNTHETIC-MARKER@example.invalid/data?" + urlencode({"station": "S1", name: "SYNTHETIC-MARKER"}),
+        {"station": "S1", name: "SYNTHETIC-MARKER"})
     response = get(app, "/raw-files", run_id="one")
     (file,) = response.json()["items"]
-    assert "MARKER" not in response.text and "/Users/" not in response.text
+    assert "SYNTHETIC-MARKER" not in response.text and "/Users/" not in response.text
     assert file["request_params"] == {"station": "S1", name: "REDACTED"}
     assert "station=S1" in file["request_url"] and "REDACTED" in file["request_url"]
 
