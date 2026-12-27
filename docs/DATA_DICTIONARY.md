@@ -245,7 +245,7 @@ box are kept as fixtures because the grammar must not read them: Coos Bay (`CB_0
 Low Water (MLLW) 1983-2001." → `unparsed`). A Willamette survey ("at Willamette River Mile 9.7")
 is also left `offset_unparsed`: the grammar accepts Columbia river miles only.
 
-Derived view `bathymetry_navd88_offsets_exact` (rebuilt by `ensure_table`; stores nothing): one
+Derived view `bathymetry_navd88_offsets_exact` (kept up to date by `ensure_table`; stores nothing): one
 row per stated river mile of each survey whose `datum_parse_status` is `exact` and whose unit is
 feet — `asset_id`, `channel_area`, `survey_date`, `datum_name`, `river_mile`, `offset_stated`,
 `offset_unit`, `direction`, `reference_text`, and `datum_height_above_navd88_ft` (the stated

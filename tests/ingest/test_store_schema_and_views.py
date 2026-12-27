@@ -1,5 +1,6 @@
 """Store schema versioning and the Dungeness per-tow view (offline)."""
 import contextlib
+import shutil
 import sqlite3
 
 import pytest
@@ -157,6 +158,27 @@ def test_export_only_reads_the_store(tmp_path):
     assert store.path.read_bytes() == before
     lines = out.read_text(encoding="utf-8").splitlines()
     assert lines[0].startswith("source_id,dataset,station_id,") and len(lines) == 1 + 9
+
+
+def test_export_after_a_killed_ingest_says_what_to_do(tmp_path):
+    """A half-written change has to be undone first, and that needs a program that may write."""
+    source = tmp_path / "running" / "cei.sqlite"
+    Store(source).close()
+    writer = sqlite3.connect(source)
+    writer.execute("PRAGMA cache_size=1")
+    writer.execute("CREATE TABLE filler (x)")
+    writer.commit()
+    writer.executemany("INSERT INTO filler VALUES (?)", [("x" * 3000,)] * 200)   # spills into the file
+    left = tmp_path / "processed"                                               # what a kill leaves behind
+    shutil.copytree(source.parent, left)
+    writer.rollback()
+    writer.close()
+    assert (left / "cei.sqlite-journal").stat().st_size > 0
+
+    with pytest.raises(SystemExit) as caught:
+        cli.main(["--data-dir", str(tmp_path), "export", "--source", "ndbc", "--output", str(tmp_path / "x.csv")])
+    assert "ingest update" in str(caught.value.code)
+    assert not (tmp_path / "x.csv").exists()
 
 
 def test_export_without_a_store_says_so_and_makes_none(tmp_path):

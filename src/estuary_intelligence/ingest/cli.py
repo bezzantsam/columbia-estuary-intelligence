@@ -184,6 +184,12 @@ def _export(path: Path, source_id: str, output: Path) -> int:
             for row in cur:
                 w.writerow(row)
                 n += 1
+    except sqlite3.OperationalError as exc:
+        if "readonly" not in str(exc):
+            raise
+        # A killed run left a half-written change; undoing it takes a program that may write.
+        raise SystemExit(f"[fail] {path} was left in the middle of a change by a run that was stopped. "
+                         "Run `python -m estuary_intelligence.ingest update --source all` once, then export again.") from None
     finally:
         db.close()
     print(f"wrote {n} rows to {output}")

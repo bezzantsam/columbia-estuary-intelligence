@@ -199,9 +199,19 @@ def redact_url(url: str) -> str:
     return urlunsplit(parts._replace(query=query))
 
 
-def redact_text(text: str) -> str:
-    """Free text (an error message) with the value of any credential parameter replaced."""
+def secret_values(url: str, params: dict | None) -> list[str]:
+    """The credentials a request carries, in its address or its parameters."""
+    from urllib.parse import parse_qsl, urlsplit
+    pairs = [*parse_qsl(urlsplit(url).query), *(params or {}).items()]
+    return [str(v) for k, v in pairs if k.lower() in SECRET_PARAMS and v]
+
+
+def redact_text(text: str, secrets: Iterable[str] = ()) -> str:
+    """Free text (an error message) with the value of any credential parameter replaced, and each
+    of ``secrets`` wherever it stands: a provider can repeat a key in a form no pattern knows."""
     import re
+    for secret in secrets:
+        text = text.replace(secret, "REDACTED")
     names = "|".join(re.escape(name) for name in sorted(SECRET_PARAMS))
     return re.sub(rf"(?i)\b({names})=[^&\s'\")]+", r"\1=REDACTED", text)
 
@@ -263,6 +273,7 @@ class Fetcher:
 
     def get(self, request: Request) -> RawPayload:
         last_error: Exception | None = None
+        secrets = secret_values(request.url, request.params)
         for attempt in range(self.retries + 1):
             response = None
             self._pace()
@@ -276,14 +287,15 @@ class Fetcher:
                 status = int(response.status_code)
                 if status == 200 or status in request.allow_status:
                     return self._payload(request, response, status)
-                last_error = SourceUnavailable(
-                    f"HTTP {status} from {redact_url(request.url)}: {response.content[:300]!r}")
+                # Redacted before it is cut, so that no part of a key is left at the end.
+                body = redact_text(repr(bytes(response.content)), secrets)[:300]
+                last_error = SourceUnavailable(f"HTTP {status} from {redact_url(request.url)}: {body}")
                 if not self._is_transient(status, response):
                     break
             if attempt < self.retries:
                 self.sleep(self._retry_delay(attempt, response))
         # No chained cause: a traceback would print its text, with the key in the address.
-        raise SourceUnavailable(redact_text(str(last_error))) from None
+        raise SourceUnavailable(redact_text(str(last_error), secrets)) from None
 
     def _payload(self, request: Request, response: Any, status: int) -> RawPayload:
         content = bytes(response.content)

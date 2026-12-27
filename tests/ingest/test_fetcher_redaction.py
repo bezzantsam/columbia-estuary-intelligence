@@ -40,6 +40,28 @@ def test_failed_fetch_error_has_no_key(session):
     assert FAKE not in "".join(traceback.format_exception(caught.value))
 
 
+@pytest.mark.parametrize("in_params", [True, False])
+@pytest.mark.parametrize("body", [
+    '{"query": {"api_key": "%s"}}' % FAKE,                       # as JSON
+    "https://example.invalid/login?next=%2Fitems%3Fapi_key%3D" + FAKE,   # an address inside an address
+    "x" * (300 - len(FAKE) // 2 - len("api_key=")) + "api_key=" + FAKE,  # cut in the middle by the length limit
+])
+def test_key_repeated_by_the_provider_in_any_form_is_removed(body, in_params):
+    class Session:
+        def get(self, url, **kwargs):
+            response = _Response()
+            response.content = body.encode()
+            return response
+
+    fetcher = Fetcher(None, session=Session(), retries=0, sleep=lambda s: None)
+    url = "https://example.invalid/items"
+    request = Request(url=url if in_params else f"{url}?api_key={FAKE}",
+                      params={"api_key": FAKE} if in_params else None, dataset="continuous")
+    with pytest.raises(SourceUnavailable) as caught:
+        fetcher.get(request)
+    assert FAKE[:8] not in str(caught.value)
+
+
 def test_refused_usgs_next_link_has_no_key():
     from estuary_intelligence.ingest.sources import usgs_waterdata
 
