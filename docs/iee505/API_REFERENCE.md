@@ -7,7 +7,7 @@ query module behind it, with the page that browses it. Access to the external pr
 | | |
 |---|---|
 | Code | `src/estuary_intelligence/pg/api.py` (WSGI app), `src/estuary_intelligence/pg/explorer_template.html` (the page at `/app`), `src/estuary_intelligence/pg/query.py` (query module), `src/estuary_intelligence/pg/validate.py` (validation command) |
-| Version | `1.2.0` (`api.API_VERSION`, returned by `/health`). 1.2.0 added `/sources` and the HTML pages under `/app`. 1.1.0 added `/series`, `/dungeness-tows`, and `depth_m` with the filters `dataset`, `depth_min` and `depth_max` on `/observations`. Nothing was removed or renamed, so a client of 1.0.0 keeps working |
+| Version | `1.2.0` (`api.API_VERSION`, returned by `/health`). 1.2.0 added `/sources` and, under `/app`, the HTML pages and the pictures of a scene. 1.1.0 added `/series`, `/dungeness-tows`, and `depth_m` with the filters `dataset`, `depth_min` and `depth_max` on `/observations`. Nothing was removed or renamed, so a client of 1.0.0 keeps working |
 | Tests | `tests/pg/test_api_contract.py`, `tests/pg/test_query.py`, `tests/pg/test_depth_and_series.py`, `tests/pg/test_dungeness_tows.py`, `tests/pg/test_explorer_page.py`, `tests/pg/test_validate.py` |
 | Machine-readable contract | `GET /openapi.json` (OpenAPI 3.0.3, built by `api.openapi_document()`; a test asserts it lists exactly the routed paths and every accepted parameter) |
 | Dependencies | Python standard library (`wsgiref`) and `psycopg`; no web framework |
@@ -26,7 +26,7 @@ them `validation_status: "unvalidated"`, and derives nothing from them.
 export CEI_DATABASE_URL="$(scripts/pg_local.sh url)"      # the variable name is all that is ever printed
 python -m estuary_intelligence.pg.api                     # http://127.0.0.1:8765
 python -m estuary_intelligence.pg.api --port 9000 --host 127.0.0.1
-python -m estuary_intelligence.pg.api --pages-dir outputs # where the two built pages of §3.11 are; this is the default
+python -m estuary_intelligence.pg.api --pages-dir outputs --scenes-dir results/first_scenes   # the defaults; see §3.11 and §3.12
 ```
 
 Then open `http://127.0.0.1:8765/app` in a browser (§3.11).
@@ -36,8 +36,8 @@ Then open `http://127.0.0.1:8765/app` in a browser (§3.11).
   There is no authentication; do not expose the port.
 - If `CEI_DATABASE_URL` is unset the command exits with status 2 and a message that names the
   variable. The connection string is never printed, logged or returned.
-- From Python, `create_app(database_url=None, pages_dir="outputs")` returns the WSGI callable and
-  `serve(host="127.0.0.1", port=8765, database_url=None, pages_dir="outputs")` runs it.
+- From Python, `create_app(database_url=None, pages_dir="outputs", scenes_dir="results/first_scenes")` returns
+  the WSGI callable; `serve(host="127.0.0.1", port=8765, …)` takes the same three and runs it.
 
 ## 2. Rules that apply to every endpoint
 
@@ -45,7 +45,7 @@ Then open `http://127.0.0.1:8765/app` in a browser (§3.11).
 |---|---|
 | Methods | `GET` and `HEAD` only. Anything else on a routed path is `405` with `Allow: GET, HEAD`. There is no endpoint that writes. |
 | Read-only | Each request opens its own connection whose transactions are `READ ONLY` (`query.connect_readonly`), so PostgreSQL itself refuses a write. |
-| Content type | `application/json; charset=utf-8` for every response, including errors, except the HTML pages of §3.11. |
+| Content type | `application/json; charset=utf-8` for every response, including errors, except the HTML pages of §3.11 and the pictures of §3.12. |
 | Time | Instants are ISO-8601 UTC ending in `Z` (fractional seconds only when present). |
 | Depth | `depth_m` is in metres, positive down. `null` means the provider states no depth; it does not mean the surface. The zero level differs by mounting: the water surface for floating sensors, mean sea level for fixed ones (`docs/DATA_DICTIONARY.md`, table of `cmop_saturn` stations). |
 | Missing | `null` is unknown or not recorded, never 0. The one zero the API infers is marked as inferred (`zero_inferred`, §3.9). |
@@ -438,9 +438,29 @@ HTML pages (`text/html; charset=utf-8`) for a browser. None takes a parameter.
   requests it made with a link to the JSON. Synthetic rows appear only when "Include synthetic rows" is
   ticked, and then carry a label.
 - Every page has a `Content-Security-Policy`. The one for `/app` allows its own inline script and style
-  (by hash) and requests to this API, and nothing else. The one for the two built pages allows inline
+  (by hash), and requests and pictures from this API, and nothing else. The one for the two built pages allows inline
   code and embedded pictures and no requests.
 - The pages need no database to load. Without one, `/app` says that the database is not reachable.
+
+### 3.12 `GET /app/scene-preview` and `GET /app/scene-mask`
+
+The two pictures that were made with a scene record (`image/png`), for a person who reviews the scene.
+
+| Route | File in the scene's folder | What it shows |
+|---|---|---|
+| `/app/scene-preview` | `scene_preview.png` | A map of the water index (NDWI, an unvalidated proxy). It is not a photograph |
+| `/app/scene-mask` | `quality_mask.png` | Blue: clear water by that index. Tan: clear, not water. Grey: left out by the quality mask. White: outside the study area |
+
+| Parameter | Required | Meaning |
+|---|---|---|
+| `provider` | yes | `planetscope` or `sentinel-2-l2a` |
+| `provider_scene_id` | yes | As `/scenes` returns it |
+| `include_synthetic` | no | Default `false`. |
+
+- The folder that holds one folder per scene is `results/first_scenes` in the folder the server was started from, or `--scenes-dir`.
+- The scene is looked up in the database first, and the file is found by the id stored there, only if that id
+  is one plain folder name. Text from the request is never part of a file name.
+- An unknown scene, or a scene without the picture, is `404` with the JSON error of §2; the message says which.
 
 ## 4. Python query module
 

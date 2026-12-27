@@ -119,6 +119,9 @@
   #sceneBack { display: none; }
   #sceneDetail .reqs { margin: 10px 0 0; }
   .tight td:first-child, .tight th:first-child { padding-left: 0; }
+  .picture { margin: 14px 0 0; }
+  .picture img { display: block; width: 100%; height: auto; border: 1px solid var(--grid); border-radius: 6px; background: #fff; }
+  .picture figcaption { margin-top: 6px; color: var(--ink-2); font-size: 12.5px; }
   .checks { list-style: none; margin: 0; padding: 0; }
   .checks li { display: flex; gap: 8px; padding: 5px 0; }
   .checks .ic { margin-top: 2px; }
@@ -485,6 +488,13 @@ function sceneDetail(scene) {
     rejected: 'A person reviewed this image and rejected it.' }[scene.manual_review_status] || '';
   const checks = [...scene.checks].sort((a, b) => a.passed - b.passed);
   return [
+    el('h4', {}, 'Pictures made from the image'),
+    picture(scene, '/app/scene-preview', 'Water index map', 'Map of the water index over the river mouth for this scene.',
+      'It is a map of the water index (NDWI), not a photograph. Green: above 0, counted as water, with a black outline. Brown: below 0. ' +
+      'Paler: closer to 0. White: left out by the quality mask, or outside the study area. The index is an unvalidated proxy.'),
+    picture(scene, '/app/scene-mask', 'Quality mask', 'Map of the same area that shows which pixels were kept and which were left out.',
+      'Blue: clear water, by the same index. Tan: clear, not water. Grey: left out (cloud, shadow, dark area, snow or an unusable value). ' +
+      'White: outside the study area.'),
     el('h4', {}, 'Station readings matched to the image'),
     el('div', { class: 'tablewrap tight', tabindex: '0', role: 'region', 'aria-label': 'Matched readings' },
       table([['Condition and station'], ['Value', 'num'], ['Time from image']], scene.conditions.map(c => conditionRow(c, scene)))),
@@ -501,6 +511,23 @@ function sceneDetail(scene) {
     el('p', { class: 'note' }, 'The record also holds reflectance values. They are unvalidated proxies, so this page does not put them next to station readings; the JSON has them under "features". ',
       scene.attribution),
   ];
+}
+
+/* One picture of a scene with its caption, linked to its full size. If it does not load, say why. */
+function picture(scene, route, title, alt, caption) {
+  const query = new URLSearchParams({ provider: scene.provider, provider_scene_id: scene.provider_scene_id });
+  if (byId('synthetic').checked) query.set('include_synthetic', 'true');
+  const url = `${route}?${query}`, img = el('img', { alt, width: 1350, height: 900 });
+  const box = el('figure', { class: 'picture' }, el('a', { href: url, target: '_blank', rel: 'noopener' }, img),
+    el('figcaption', {}, el('b', {}, title + '. '), caption, ' ', el('a', { href: url, target: '_blank', rel: 'noopener' }, 'Open full size')));
+  img.addEventListener('error', async () => {
+    let status = 0;
+    try { status = (await fetch(url, { method: 'HEAD' })).status; } catch { /* no answer: 0 */ }
+    box.replaceChildren(el('p', { class: 'note' }, `${title}: ` + (status === 404 ? 'no picture is stored for this scene.'
+      : status === 200 ? 'the picture could not be shown.' : plainError(new ApiError(status)))));
+  });
+  img.src = url;
+  return box;
 }
 
 function conditionRow(c, scene) {

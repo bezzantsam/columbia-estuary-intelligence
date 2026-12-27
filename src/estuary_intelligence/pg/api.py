@@ -24,6 +24,8 @@ Endpoints (GET and HEAD only; anything else is 405):
     /app                   HTML page that reads the routes above (explorer_template.html)
     /app/dashboard         the dashboard already built under --pages-dir
     /app/plume             the satellite image page already built under --pages-dir
+    /app/scene-preview     PNG: the water index map of one stored scene, from --scenes-dir
+    /app/scene-mask        PNG: the quality mask of the same scene
 
 Errors are JSON: ``{"error": {"code", "message"[, "parameter"]}}``. Scene features are
 unvalidated reflectance proxies and are labelled so in every response.
@@ -52,8 +54,10 @@ DEFAULT_PORT = 8765
 ALLOWED_METHODS = "GET, HEAD"
 JSON_TYPE = "application/json; charset=utf-8"
 HTML_TYPE = "text/html; charset=utf-8"
+PNG_TYPE = "image/png"
 EXPLORER_TEMPLATE = Path(__file__).with_name("explorer_template.html")
 DEFAULT_PAGES_DIR = Path("outputs")
+DEFAULT_SCENES_DIR = Path("results/first_scenes")
 
 _STATUS = {200: "200 OK", 400: "400 Bad Request", 404: "404 Not Found", 405: "405 Method Not Allowed",
            500: "500 Internal Server Error", 503: "503 Service Unavailable"}
@@ -132,12 +136,19 @@ TOW_PARAMETERS = (
     ("limit", "integer", f"Page size, 1 to {query.MAX_LIMIT} (default {query.MAX_LIMIT})."),
     ("offset", "integer", f"Number of tows to skip, 0 to {query.MAX_OFFSET} (default 0)."),
 )
-_REQUIRED = {"/series": ("station_id",), "/observations": ("station_id", "variable", "start", "end")}
+PICTURE_PARAMETERS = (
+    ("provider", ("enum", query.PROVIDERS), "Provider of the scene (required)."),
+    ("provider_scene_id", "string", "Scene identifier, as /scenes returns it (required)."),
+    _INCLUDE_SYNTHETIC,
+)
+_REQUIRED = {"/series": ("station_id",), "/observations": ("station_id", "variable", "start", "end"),
+             "/app/scene-preview": ("provider", "provider_scene_id"), "/app/scene-mask": ("provider", "provider_scene_id")}
 
 # Routed path templates. test_api_contract asserts that this tuple and the OpenAPI paths agree.
-PAGE_ROUTES = ("/app", "/app/dashboard", "/app/plume")          # HTML; every other route answers JSON
+PAGE_ROUTES = ("/app", "/app/dashboard", "/app/plume")          # HTML
+PICTURE_ROUTES = ("/app/scene-preview", "/app/scene-mask")      # PNG; every other route answers JSON
 ROUTES = ("/", "/openapi.json", "/health", "/sources", "/scenes", "/scenes/{provider}/{provider_scene_id}",
-          "/stations", "/variables", "/series", "/observations", "/dungeness-tows", *PAGE_ROUTES)
+          "/stations", "/variables", "/series", "/observations", "/dungeness-tows", *PAGE_ROUTES, *PICTURE_ROUTES)
 
 
 def _parse_value(name: str, kind, text: str):
@@ -220,6 +231,13 @@ def openapi_document() -> dict:
         html = {"text/html": {"schema": {"type": "string"}}}
         return {"get": {"summary": summary, "parameters": [], "responses": {
             code: {"description": text, "content": html} for code, text in codes.items()}}}
+
+    def picture_path(summary: str, path: str) -> dict:
+        png = {"image/png": {"schema": {"type": "string", "format": "binary"}}}
+        return {"get": {"summary": summary, "parameters": _parameters(PICTURE_PARAMETERS, path), "responses": {
+            "200": {"description": "The picture", "content": png},
+            "404": {**error, "description": "No such scene, or no picture is stored for it"},
+            **{code: error for code in ("400", "500", "503")}}}}
 
     path_parameters = [
         {"name": "provider", "in": "path", "required": True,
@@ -328,6 +346,10 @@ def openapi_document() -> dict:
                                         {"200": "The page", "404": "Not built yet; says which command builds it"}),
             "/app/plume": page_path("The satellite image page, if it has been built",
                                     {"200": "The page", "404": "Not built yet; says which command builds it"}),
+            "/app/scene-preview": picture_path("Map of the water index (NDWI) of one scene; not a photograph",
+                                               "/app/scene-preview"),
+            "/app/scene-mask": picture_path("Quality mask of one scene: pixels kept, and pixels left out",
+                                            "/app/scene-mask"),
         },
         "components": {"schemas": {
             "Error": {"type": "object", "required": ["error"], "properties": {"error": {
@@ -427,14 +449,17 @@ def openapi_document() -> dict:
     }
 
 
-# --------------------------------------------------------------------------- HTML pages
+# --------------------------------------------------------------------------- HTML pages and scene pictures
 
 # Route -> (file under the pages folder, command that writes it). A request only ever picks a key.
 _BUILT_PAGES = {
     "/app/dashboard": ("dashboard/index.html", "python -m estuary_intelligence.ingest dashboard"),
     "/app/plume": ("plume/index.html", "python -m estuary_intelligence.plume_view"),
 }
-_POLICY = "default-src 'none'; img-src data:; base-uri 'none'; form-action 'none'; frame-ancestors 'none'; "
+# Route -> file name in the folder of one scene record.
+_PICTURES = {"/app/scene-preview": "scene_preview.png", "/app/scene-mask": "quality_mask.png"}
+_FOLDER_NAME = re.compile(r"[A-Za-z0-9][A-Za-z0-9._-]*")         # one plain name: no separator, no leading dot
+_POLICY = "default-src 'none'; base-uri 'none'; form-action 'none'; frame-ancestors 'none'; "
 _NOT_BUILT = """<!DOCTYPE html>
 <html lang="en">
 <head>
@@ -455,8 +480,9 @@ _NOT_BUILT = """<!DOCTYPE html>
 
 
 class _Page(NamedTuple):
-    html: bytes
+    body: bytes
     policy: str
+    content_type: str = HTML_TYPE
 
 
 def _own_code_only(html: str) -> _Page:
@@ -467,7 +493,7 @@ def _own_code_only(html: str) -> _Page:
                         for b in blocks) or "'none'"
 
     return _Page(html.encode("utf-8"), _POLICY + f"script-src {sources('script')}; style-src {sources('style')}; "
-                                                 "connect-src 'self'")
+                                                 "connect-src 'self'; img-src 'self'")
 
 
 def _built_page(route: str, pages_dir: Path):
@@ -481,10 +507,26 @@ def _built_page(route: str, pages_dir: Path):
     for other, (file, _) in _BUILT_PAGES.items():
         html = html.replace(f'href="../{file}"'.encode(), f'href="{other}"'.encode())
     # They hold their data and pictures themselves and use style attributes, which a hash cannot name.
-    return 200, _Page(html, _POLICY + "script-src 'unsafe-inline'; style-src 'unsafe-inline'")
+    return 200, _Page(html, _POLICY + "script-src 'unsafe-inline'; style-src 'unsafe-inline'; img-src data:")
+
+
+def _picture(route: str, scene: dict | None, scenes_dir: Path):
+    """``(status, picture)`` of a scene that was found in the database. Its stored id names the folder."""
+    if scene is None:
+        return _error(404, "not_found", _NO_SCENE)
+    folder = scene["provider_scene_id"]
+    try:
+        if _FOLDER_NAME.fullmatch(folder):
+            return 200, _Page((scenes_dir / folder / _PICTURES[route]).read_bytes(), "default-src 'none'", PNG_TYPE)
+    except (FileNotFoundError, NotADirectoryError):
+        pass
+    return _error(404, "not_found", "There is no picture for this scene in the scenes folder.")
 
 
 # --------------------------------------------------------------------------- application
+
+_NO_SCENE = "No such scene. Synthetic scenes need include_synthetic=true."
+
 
 def _error(status: int, code: str, message: str, parameter: str | None = None):
     body = {"code": code, "message": message}
@@ -503,8 +545,10 @@ def _match(path: str):
     return None, {}
 
 
-def create_app(database_url: str | None = None, pages_dir: str | Path = DEFAULT_PAGES_DIR):
-    """Build the WSGI application. ``pages_dir`` holds the two pages that other commands build.
+def create_app(database_url: str | None = None, pages_dir: str | Path = DEFAULT_PAGES_DIR,
+               scenes_dir: str | Path = DEFAULT_SCENES_DIR):
+    """Build the WSGI application. ``pages_dir`` holds the two pages that other commands build,
+    ``scenes_dir`` one folder of record and pictures per scene.
 
     ``database_url`` defaults to the ``CEI_DATABASE_URL`` environment variable. If neither is
     set, :class:`ApiConfigError` names the variable. The URL is held in a closure and never
@@ -514,7 +558,7 @@ def create_app(database_url: str | None = None, pages_dir: str | Path = DEFAULT_
     if not url:
         raise ApiConfigError(f"no database URL: set the {DATABASE_URL_ENV} environment variable")
     explorer = _own_code_only(EXPLORER_TEMPLATE.read_text(encoding="utf-8"))
-    pages_dir = Path(pages_dir)
+    pages_dir, scenes_dir = Path(pages_dir), Path(scenes_dir)
 
     def with_connection(handler):
         conn = query.connect_readonly(url)
@@ -550,8 +594,12 @@ def create_app(database_url: str | None = None, pages_dir: str | Path = DEFAULT_
             scene = with_connection(lambda conn: query.get_scene(
                 conn, path_args["provider"], path_args["provider_scene_id"], **args))
             if scene is None:
-                return _error(404, "not_found", "No such scene. Synthetic scenes need include_synthetic=true.")
+                return _error(404, "not_found", _NO_SCENE)
             return 200, scene
+        if route in PICTURE_ROUTES:
+            args = _parse_query(environ, PICTURE_PARAMETERS)
+            wanted = args.pop("provider", None), args.pop("provider_scene_id", None)
+            return _picture(route, with_connection(lambda conn: query.get_scene(conn, *wanted, **args)), scenes_dir)
         if route == "/sources":
             args = _parse_query(environ, SOURCE_PARAMETERS)
             return 200, with_connection(lambda conn: query.list_sources(conn, **args))
@@ -599,7 +647,7 @@ def create_app(database_url: str | None = None, pages_dir: str | Path = DEFAULT_
                   file=environ.get("wsgi.errors") or sys.stderr)
             status, body = _error(500, "internal_error", "The request could not be completed.")
         if isinstance(body, _Page):
-            payload, content_type = body.html, HTML_TYPE
+            payload, content_type = body.body, body.content_type
             headers.append(("Content-Security-Policy", body.policy))
         else:
             payload = json.dumps(body, ensure_ascii=False, allow_nan=False, separators=(",", ":")).encode("utf-8")
@@ -630,13 +678,13 @@ def make_api_server(host: str, port: int, app):
 
 
 def serve(host: str = DEFAULT_HOST, port: int = DEFAULT_PORT, database_url: str | None = None,
-          pages_dir: str | Path = DEFAULT_PAGES_DIR) -> None:
+          pages_dir: str | Path = DEFAULT_PAGES_DIR, scenes_dir: str | Path = DEFAULT_SCENES_DIR) -> None:
     """Serve the API with ``wsgiref`` until interrupted. Binds to localhost by default.
 
     ``wsgiref.simple_server`` is meant for local use; it is not a production server and
     nothing here adds authentication.
     """
-    app = create_app(database_url, pages_dir)
+    app = create_app(database_url, pages_dir, scenes_dir)
     with make_api_server(host, port, app) as server:
         print(f"CEI read API on http://{host}:{server.server_port}/ (read-only; Ctrl-C to stop). "
               f"Page to browse it: http://{host}:{server.server_port}/app", flush=True)
@@ -652,12 +700,14 @@ def add_arguments(parser: argparse.ArgumentParser) -> None:
     parser.add_argument("--database-url", help=f"PostgreSQL connection string (default: ${DATABASE_URL_ENV})")
     parser.add_argument("--pages-dir", type=Path, default=DEFAULT_PAGES_DIR,
                         help="folder with the built dashboard/ and plume/ pages (default: %(default)s)")
+    parser.add_argument("--scenes-dir", type=Path, default=DEFAULT_SCENES_DIR,
+                        help="folder with one folder of record and pictures per scene (default: %(default)s)")
 
 
 def run(args: argparse.Namespace) -> int:
     """Command body for ``serve``; returns a process exit code."""
     try:
-        serve(args.host, args.port, getattr(args, "database_url", None), args.pages_dir)
+        serve(args.host, args.port, getattr(args, "database_url", None), args.pages_dir, args.scenes_dir)
     except ApiConfigError as exc:
         print(f"API NOT STARTED: {exc}", file=sys.stderr)
         return 2

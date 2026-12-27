@@ -13,12 +13,13 @@ import re
 import socket
 import sys
 import threading
+from urllib.parse import urlencode
 import urllib.request
 
 import pytest
 
 sys.path.insert(0, str(Path(__file__).parent))
-from _readlayer_fixtures import call, ro_conn, seeded_url, sql_conn  # noqa: E402,F401
+from _readlayer_fixtures import SCENE_A, SCENE_D, call, ro_conn, seeded_url, sql_conn  # noqa: E402,F401
 
 pytest.importorskip("psycopg")
 from estuary_intelligence.pg import api, query  # noqa: E402
@@ -29,6 +30,7 @@ SVG_NAMESPACE = "http://www.w3.org/2000/svg"
 BUILT = {"/app/dashboard": "dashboard", "/app/plume": "plume"}
 COMMANDS = {"/app/dashboard": "python -m estuary_intelligence.ingest dashboard",
             "/app/plume": "python -m estuary_intelligence.plume_view"}
+PICTURES = {"/app/scene-preview": "scene_preview.png", "/app/scene-mask": "quality_mask.png"}
 
 
 @pytest.fixture
@@ -90,7 +92,7 @@ def test_other_methods_and_parameters_are_refused_in_the_module_style(app, path)
 def test_the_policy_allows_only_this_pages_own_code_and_same_origin_requests(app):
     response = call(app, "/app")
     rules = policy(response)
-    assert rules["default-src"] == "'none'" and rules["connect-src"] == "'self'"
+    assert rules["default-src"] == "'none'" and rules["connect-src"] == rules["img-src"] == "'self'"
     assert rules["base-uri"] == rules["form-action"] == rules["frame-ancestors"] == "'none'"
     for tag, directive in (("script", "script-src"), ("style", "style-src")):
         blocks = re.findall(rf"<{tag}[^>]*>(.*?)</{tag}>", response.text, re.DOTALL)
@@ -160,7 +162,118 @@ def test_the_pages_folder_is_an_option_of_the_command(monkeypatch):
     seen = {}
     monkeypatch.setattr(api, "serve", lambda *args: seen.update(args=args))
     assert api.main(["--pages-dir", "elsewhere"]) == 0
+    assert seen["args"][-2] == Path("elsewhere")
+
+
+# ----------------------------------------------------------------- the pictures of a scene
+
+@pytest.fixture
+def scenes_dir(tmp_path):
+    """A records folder with hand-made bytes in place of the two pictures of one SYNTHETIC scene."""
+    folder = tmp_path / "scenes" / SCENE_D
+    folder.mkdir(parents=True)
+    for name in PICTURES.values():
+        (folder / name).write_bytes(b"\x89PNG SYNTHETIC " + name.encode())
+        (tmp_path / name).write_bytes(b"PRIVATE-MARKER")        # one folder up, where ".." would lead
+    return tmp_path / "scenes"
+
+
+@pytest.fixture
+def pictures(seeded_url, scenes_dir):
+    return api.create_app(seeded_url, scenes_dir=scenes_dir)
+
+
+def picture_query(scene_id, provider="sentinel-2-l2a", **more):
+    return urlencode({"provider": provider, "provider_scene_id": scene_id, "include_synthetic": "true", **more})
+
+
+def test_the_picture_routes_are_routed():
+    assert set(api.PICTURE_ROUTES) == set(PICTURES) and set(PICTURES) <= set(api.ROUTES)
+
+
+@pytest.mark.parametrize("path, name", PICTURES.items())
+def test_a_picture_of_a_stored_scene_is_served(pictures, path, name):
+    response = call(pictures, path, picture_query(SCENE_D))
+    assert response.status == 200 and response.body == b"\x89PNG SYNTHETIC " + name.encode()
+    assert response.headers["content-type"] == "image/png"
+    assert int(response.headers["content-length"]) == len(response.body)
+    assert response.headers["cache-control"] == "no-store" and response.headers["x-content-type-options"] == "nosniff"
+    assert policy(response) == {"default-src": "'none'"}
+    head = call(pictures, path, picture_query(SCENE_D), method="HEAD")
+    assert head.status == 200 and head.body == b"" and head.headers == response.headers
+
+
+@pytest.mark.parametrize("path", PICTURES)
+def test_a_scene_without_pictures_says_so(pictures, path):
+    response = call(pictures, path, picture_query(SCENE_A, "planetscope"))
+    assert response.status == 404 and response.json()["error"]["code"] == "not_found"
+    assert "no picture" in response.json()["error"]["message"].lower()
+
+
+@pytest.mark.parametrize("path", PICTURES)
+def test_a_picture_follows_the_synthetic_rule_and_names_a_bad_parameter(pictures, path):
+    hidden = call(pictures, path, urlencode({"provider": "sentinel-2-l2a", "provider_scene_id": SCENE_D}))
+    assert hidden.status == 404 and "include_synthetic" in hidden.json()["error"]["message"]
+    for query_string, parameter in (("provider=sentinel-2-l2a", "provider_scene_id"),
+                                    (f"provider_scene_id={SCENE_D}", "provider"),
+                                    (picture_query(SCENE_D, "landsat"), "provider"),
+                                    (picture_query(SCENE_D, file="x"), "file")):
+        refused = call(pictures, path, query_string)
+        assert refused.status == 400 and refused.json()["error"]["parameter"] == parameter
+
+
+@pytest.mark.parametrize("path", PICTURES)
+@pytest.mark.parametrize("scene_id", ["..", ".", "../scenes/" + SCENE_D, SCENE_D + "/.", "/etc", "NO_SUCH_SCENE"])
+def test_an_id_that_is_not_stored_reaches_no_file(pictures, path, scene_id, monkeypatch):
+    opened = []
+    monkeypatch.setattr(Path, "read_bytes", lambda self: opened.append(self))
+    response = call(pictures, path, picture_query(scene_id))
+    assert response.status == 404 and response.json()["error"]["message"].startswith("No such scene.")
+    assert opened == []
+
+
+@pytest.mark.parametrize("path", PICTURES)
+@pytest.mark.parametrize("stored", ["..", ".", "", ".hidden", "a/b", "../scenes", "a\\b", "/etc", "a\x00b", "a\n", "é"])
+def test_a_stored_id_that_is_not_one_plain_folder_name_reaches_no_file(pictures, path, stored, monkeypatch):
+    opened = []
+    monkeypatch.setattr(query, "get_scene", lambda *args, **kwargs: {"provider_scene_id": stored})
+    monkeypatch.setattr(Path, "read_bytes", lambda self: opened.append(self))
+    response = call(pictures, path, picture_query("ANY"))
+    assert response.status == 404 and "no picture" in response.json()["error"]["message"].lower()
+    assert opened == []
+
+
+@pytest.mark.parametrize("path", PICTURES)
+def test_the_file_is_named_by_the_stored_id_not_by_the_request(pictures, path, monkeypatch):
+    monkeypatch.setattr(query, "get_scene", lambda *args, **kwargs: {"provider_scene_id": SCENE_D})
+    assert call(pictures, path, picture_query("../..")).status == 200
+
+
+@pytest.mark.parametrize("path", PICTURES)
+def test_a_picture_without_a_database_is_the_usual_503(tmp_path, path):
+    response = call(api.create_app(NO_DATABASE, scenes_dir=tmp_path), path, picture_query(SCENE_D))
+    assert response.status == 503 and response.json()["error"]["code"] == "database_unavailable"
+
+
+def test_the_scenes_folder_is_an_option_of_the_command(monkeypatch):
+    parser = argparse.ArgumentParser()
+    api.add_arguments(parser)
+    assert parser.parse_args([]).scenes_dir == Path("results/first_scenes")
+    seen = {}
+    monkeypatch.setattr(api, "serve", lambda *args: seen.update(args=args))
+    assert api.main(["--scenes-dir", "elsewhere"]) == 0
     assert seen["args"][-1] == Path("elsewhere")
+
+
+def test_the_mask_caption_names_the_colours_the_mask_is_drawn_in(app):
+    """The caption says blue, tan, grey and white; the drawing code must still mean the same by them."""
+    drawing = (Path(__file__).parents[2] / "src/estuary_intelligence/first_scene_sentinel.py").read_text(encoding="utf-8")
+    assert 'ListedColormap(["#ffffff", "#b3b3b3", "#c9a66b", "#2b6ca3"])' in drawing
+    assert ('MASK_LEGEND = ("outside AOI", "excluded by quality mask", "clear, not NDWI water", "clear NDWI water")'
+            in drawing)
+    text = call(app, "/app").text
+    for words in ("Blue: clear water", "Tan: clear, not water", "Grey: left out", "White: outside the study area"):
+        assert words in text
 
 
 # ----------------------------------------------------------------- serving a browser

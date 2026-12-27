@@ -137,7 +137,10 @@ class Response:
         self.status = int(status.split(" ", 1)[0])
         self.headers = {key.lower(): value for key, value in headers}
         self.body = body
-        self.text = body.decode("utf-8")
+
+    @property
+    def text(self) -> str:                       # only when asked for: a picture is not text
+        return self.body.decode("utf-8")
 
     def json(self):
         return json.loads(self.text)

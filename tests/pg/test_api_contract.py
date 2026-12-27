@@ -28,6 +28,7 @@ DETAIL_D = f"/scenes/sentinel-2-l2a/{SCENE_D}"
 OBSERVATIONS = urlencode({"station_id": TIDE_A, "variable": "water_level", "start": "2026-07-01T19:00:00Z",
                           "end": "2026-07-01T20:00:00Z", "include_synthetic": "true"})
 SERIES = urlencode({"station_id": TIDE_A, "include_synthetic": "true"})
+PICTURE = urlencode({"provider": "sentinel-2-l2a", "provider_scene_id": SCENE_D, "include_synthetic": "true"})
 # One concrete request per routed path.
 CONCRETE = {
     "/": ("/", ""),
@@ -44,9 +45,11 @@ CONCRETE = {
     "/app": ("/app", ""),
     "/app/dashboard": ("/app/dashboard", ""),
     "/app/plume": ("/app/plume", ""),
+    "/app/scene-preview": ("/app/scene-preview", PICTURE),
+    "/app/scene-mask": ("/app/scene-mask", PICTURE),
 }
-# The HTML pages have their own tests (test_explorer_page.py); every other route answers JSON.
-JSON_ROUTES = sorted(set(CONCRETE) - set(api.PAGE_ROUTES))
+# The pages and pictures have their own tests (test_explorer_page.py); every other route answers JSON.
+JSON_ROUTES = sorted(set(CONCRETE) - set(api.PAGE_ROUTES) - set(api.PICTURE_ROUTES))
 UTC_Z = re.compile(r"^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(\.\d+)?Z$")
 
 
@@ -455,6 +458,7 @@ def test_openapi_lists_exactly_the_routed_paths(app):
     ("/scenes", api.SCENE_PARAMETERS), ("/stations", api.STATION_PARAMETERS), ("/sources", api.SOURCE_PARAMETERS),
     ("/observations", api.OBSERVATION_PARAMETERS), ("/series", api.SERIES_PARAMETERS),
     ("/dungeness-tows", api.TOW_PARAMETERS),
+    ("/app/scene-preview", api.PICTURE_PARAMETERS), ("/app/scene-mask", api.PICTURE_PARAMETERS),
     ("/scenes/{provider}/{provider_scene_id}", api.SCENE_DETAIL_PARAMETERS), ("/variables", ()),
 ])
 def test_openapi_documents_every_accepted_query_parameter(path, table):
