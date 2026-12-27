@@ -107,6 +107,18 @@ def test_page_and_video_wording_says_what_is_measured_and_shows_rejections():
         assert needed in text, needed
 
 
+def test_the_slideshow_steps_through_the_passed_images_only():
+    page = pv.TEMPLATE.read_text(encoding="utf-8")
+    play = page[page.index("function step("):page.index("el('play').addEventListener")]
+    assert "const SHOW = DATA.slideshow;" in page and "SHOW" in play and "DATA.scenes" not in play
+
+
+def test_no_video_is_written_when_no_image_passed(tmp_path):
+    import pytest
+    with pytest.raises(RuntimeError, match="no image passed"):
+        pv.write_video([], tmp_path / "plume.mp4")
+
+
 def test_same_pass_keeps_only_tiles_of_that_acquisition_inshore_first():
     items = [{"id": "S2C_T10TCS_20250414T191846_L2A"}, {"id": "S2C_T10TDS_20250414T191846_L2A"},
              {"id": "S2A_T10TDS_20250414T191846_L2A"}, {"id": "S2C_T10TDS_20250415T191846_L2A"}]
@@ -128,9 +140,12 @@ def test_page_gives_no_water_value_for_a_rejected_scene_and_does_for_a_passed_on
     monkeypatch.setattr(pv, "search_scenes", lambda aoi, start, end, cloud, session=None: [
         {"id": scene_id, "properties": {}} for scene_id in ids if start.strftime("%Y%m%d") in scene_id])
     monkeypatch.setattr(pv, "mosaic", lambda items, grid: _bands())     # the same bands for both scenes
-    page = tmp_path / "index.html"
-    payload = pv.build(tmp_path / "records", page, log=lambda text: None)
+    page, shown = tmp_path / "index.html", []
+    monkeypatch.setattr(pv, "video_frame", lambda base, proxy, acquired, context: acquired[:10])
+    monkeypatch.setattr(pv, "write_video", lambda frames, output: shown.extend(frames))
+    payload = pv.build(tmp_path / "records", page, video=tmp_path / "plume.mp4", log=lambda text: None)
     rejected, passed = payload["scenes"]
+    assert payload["slideshow"] == [1] and shown == ["2025-09-16"]      # neither plays the rejected image
     assert rejected["status"]["image_rejected"] is True and passed["status"]["image_rejected"] is False
     assert rejected["stats"]["red_median_water"] is None and rejected["stats"]["red_p95_water"] is None
     assert abs(passed["stats"]["red_median_water"] - 0.03) < 1e-6
@@ -176,12 +191,8 @@ def test_video_frame_has_both_pictures_and_an_even_size_for_the_encoder():
     base = pv.true_colour(bands)
     proxy, _ = pv.water_colour(bands, base)
     context = {"flow_ft3s": 1.0, "tide_direction": "falling"}
-    status = pv.scene_status(_record())
-    frame = pv.video_frame(base, proxy, "2025-04-14T19:22:02+00:00", context, status)
+    frame = pv.video_frame(base, proxy, "2025-04-14T19:22:02+00:00", context)
     w, h = pv.VIDEO_PANEL
-    rejected = pv.video_frame(base, proxy, "2025-04-14T19:22:02+00:00", context,
-                              pv.scene_status(_record(offshore_haze_measure_within_limit=False)))
-    assert rejected.size == frame.size and rejected.tobytes() != frame.tobytes()     # the rejection is written on it
     assert frame.size == (2 * w, h + pv.VIDEO_CAPTION_H) and frame.size[0] % 8 == 0 and frame.size[1] % 8 == 0
     assert frame.getpixel((w + w // 4, h // 8)) == pv.PROXY_RAMP[1][1] or frame.getpixel((w + 10, h - 10)) != (12, 14, 18)
 
