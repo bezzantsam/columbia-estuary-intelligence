@@ -27,7 +27,9 @@ from dataclasses import asdict
 from datetime import date
 import json
 from pathlib import Path
+import sqlite3
 import sys
+from urllib.parse import quote
 
 from .core import Fetcher, RawArchive, RunReport, Store, redact_text, reread_window, run_source, update_window
 from .sources import REGISTRY, get_source
@@ -90,10 +92,12 @@ def main(argv: list[str] | None = None) -> int:
     if args.command == "check":
         return _check(_ids(args.source))
 
-    store = Store(args.data_dir / "processed" / "cei.sqlite")
+    path = args.data_dir / "processed" / "cei.sqlite"
+    if args.command == "export":
+        return _export(path, args.source, args.output)
+
+    store = Store(path)
     try:
-        if args.command == "export":
-            return _export(store, args.source, args.output)
         if args.command in ("bathymetry-catalog", "fetch-asset", "bathymetry-datum"):
             return _bathymetry(store, args)
         failures = 0
@@ -163,18 +167,25 @@ def _check(source_ids: list[str]) -> int:
     return 1 if bad else 0
 
 
-def _export(store: Store, source_id: str, output: Path) -> int:
-    cur = store.db.execute("SELECT * FROM observations WHERE source_id=? "
-                           "ORDER BY station_id, variable, timestamp_utc", (source_id,))
-    cols = [d[0] for d in cur.description]
-    output.parent.mkdir(parents=True, exist_ok=True)
-    n = 0
-    with output.open("w", newline="", encoding="utf-8") as fh:
-        w = csv.writer(fh)
-        w.writerow(cols)
-        for row in cur:
-            w.writerow(row)
-            n += 1
+def _export(path: Path, source_id: str, output: Path) -> int:
+    """Write one source's rows to CSV. The store is opened read-only: nothing in it can change."""
+    if not path.is_file():
+        raise FileNotFoundError(f"no store at {path}; run a backfill first")
+    db = sqlite3.connect(f"file:{quote(str(path.resolve()))}?mode=ro", uri=True, timeout=300)
+    try:
+        cur = db.execute("SELECT * FROM observations WHERE source_id=? "
+                         "ORDER BY station_id, variable, timestamp_utc", (source_id,))
+        cols = [d[0] for d in cur.description]
+        output.parent.mkdir(parents=True, exist_ok=True)
+        n = 0
+        with output.open("w", newline="", encoding="utf-8") as fh:
+            w = csv.writer(fh)
+            w.writerow(cols)
+            for row in cur:
+                w.writerow(row)
+                n += 1
+    finally:
+        db.close()
     print(f"wrote {n} rows to {output}")
     return 0
 

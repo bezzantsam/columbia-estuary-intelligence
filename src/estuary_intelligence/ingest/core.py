@@ -282,7 +282,8 @@ class Fetcher:
                     break
             if attempt < self.retries:
                 self.sleep(self._retry_delay(attempt, response))
-        raise SourceUnavailable(redact_text(str(last_error))) from last_error
+        # No chained cause: a traceback would print its text, with the key in the address.
+        raise SourceUnavailable(redact_text(str(last_error))) from None
 
     def _payload(self, request: Request, response: Any, status: int) -> RawPayload:
         content = bytes(response.content)
@@ -441,8 +442,8 @@ def _migrate_1_2_to_1_3(db: sqlite3.Connection) -> None:
                    "WHERE asset_id=?", (*datum_columns(record), asset_id))
 
 
-# from_version -> (to_version, SQL script or callable(db)). Views are rebuilt on every open,
-# so a change that only adds or edits a view needs an entry with empty SQL.
+# from_version -> (to_version, SQL script or callable(db)). Every open replaces a view whose
+# text changed, so a change that only adds or edits a view needs an entry with empty SQL.
 MIGRATIONS: dict[str, tuple[str, str | Callable[[sqlite3.Connection], None]]] = {
     "1.0": ("1.1", ""),   # 1.1 adds schema_info and the nwfsc_dungeness_per_tow view
     "1.1": ("1.2", _migrate_1_1_to_1_2),   # 1.2 adds bathymetry_assets.vertical_units, .datum_metadata_json
@@ -466,6 +467,21 @@ class Store:
         self._migrate(legacy)
         self._create_screen_view()
         self._create_trawl_per_tow_view()
+
+    def ensure_view(self, name: str, sql: str) -> None:
+        """Create the view, or replace it if its text changed. Writes nothing if it is up to date.
+
+        ``sql`` is the CREATE VIEW statement; SQLite stores it as written, without the last
+        semicolon. The old view goes and the new one comes in one transaction, so a program that
+        reads the store meanwhile never finds the view missing.
+        """
+        sql = sql.strip().removesuffix(";")
+        have = self.db.execute("SELECT sql FROM sqlite_master WHERE type='view' AND name=?", (name,)).fetchone()
+        if have is None or have[0] != sql:
+            with self.db:
+                self.db.execute("BEGIN IMMEDIATE")
+                self.db.execute(f"DROP VIEW IF EXISTS {name}")
+                self.db.execute(sql)
 
     def _has_table(self, name: str) -> bool:
         return self.db.execute("SELECT 1 FROM sqlite_master WHERE type='table' AND name=?",
@@ -496,11 +512,12 @@ class Store:
             elif sql:
                 self.db.executescript(sql)
             current = target
-        self.db.execute("INSERT OR REPLACE INTO schema_info VALUES ('schema_version', ?)", (current,))
-        self.db.commit()
+        if row is None or row[0] != current:      # opening an up-to-date store writes nothing
+            self.db.execute("INSERT OR REPLACE INTO schema_info VALUES ('schema_version', ?)", (current,))
+            self.db.commit()
 
     def _create_trawl_per_tow_view(self) -> None:
-        """(Re)build ``nwfsc_dungeness_per_tow``: one row per in-box survey tow, with zeros.
+        """Keep ``nwfsc_dungeness_per_tow`` up to date: one row per in-box survey tow, with zeros.
 
         The NWFSC catch table lists only tows that caught Dungeness crab. For CPUE work a tow
         with no catch row is a zero, but only if the catch data for that tow's year were
@@ -509,8 +526,7 @@ class Store:
         (no catch rows at all for that year), and the ``*_filled`` columns are 0 only for
         ``zero_inferred``. Nothing is written to ``observations``; this is a view.
         """
-        self.db.executescript("""
-DROP VIEW IF EXISTS nwfsc_dungeness_per_tow;
+        self.ensure_view("nwfsc_dungeness_per_tow", """
 CREATE VIEW nwfsc_dungeness_per_tow AS
 WITH tows AS (
     SELECT station_id AS trawl_id, MIN(timestamp_utc) AS tow_date, MIN(latitude) AS latitude,
@@ -538,7 +554,7 @@ LEFT JOIN catch_years y ON y.yr = substr(t.tow_date, 1, 4);
 """)
 
     def _create_screen_view(self) -> None:
-        """(Re)build ``observations_screened``: every observation plus ``screen_flag``.
+        """Keep ``observations_screened`` up to date: every observation plus ``screen_flag``.
 
         screen_flag = 'null_value' | 'out_of_plausible_range' | 'no_range_defined' | 'pass'.
         The view only adds a flag; stored values are never altered or removed.
@@ -552,8 +568,8 @@ LEFT JOIN catch_years y ON y.yr = substr(t.tow_date, 1, 4);
             f"WHEN variable = '{v}' THEN CASE WHEN value BETWEEN {lo!r} AND {hi!r} "
             f"THEN 'pass' ELSE 'out_of_plausible_range' END"
             for v, (lo, hi) in sorted(PLAUSIBLE_RANGES.items()))
-        self.db.executescript(
-            "DROP VIEW IF EXISTS observations_screened;"
+        self.ensure_view(
+            "observations_screened",
             "CREATE VIEW observations_screened AS SELECT *, CASE WHEN value IS NULL THEN 'null_value' "
             f"{cases} ELSE 'no_range_defined' END AS screen_flag FROM observations;")
 
@@ -657,6 +673,7 @@ def run_source(source: Source, start: date, end: date, store: Store, fetcher: Fe
             if not planned:
                 report.notes.append(f"{w_start}..{w_end}: nothing to request, none of the files or datasets "
                                     "this source knows falls in this window")
+            stored = 0
             for request in planned:
                 pages = 0
                 current: Request | None = request
@@ -670,12 +687,13 @@ def run_source(source: Source, start: date, end: date, store: Store, fetcher: Fe
                     n = store.upsert_observations(result.observations, run_id)
                     store.upsert_stations(result.stations)
                     store.record_raw(payload, source.source_id, run_id, n, result.note)
-                    report.observations += n
+                    stored += n
                     if result.note:
                         report.notes.append(f"{current.dataset} {current.station_id or ''} "
                                             f"{w_start}..{w_end}: {result.note}".strip())
                     current = result.next_request
             store.commit()
+            report.observations += stored    # counted once kept: a failure undoes its whole chunk
         if not report.observations:      # off season, or a source that stopped delivering: say it either way
             report.notes.append(f"0 observations stored; data requests made: {report.requests}")
         report.status = "succeeded"

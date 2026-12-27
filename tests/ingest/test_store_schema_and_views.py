@@ -1,9 +1,11 @@
 """Store schema versioning and the Dungeness per-tow view (offline)."""
+import contextlib
 import sqlite3
 
 import pytest
 
-from estuary_intelligence.ingest import core
+from estuary_intelligence.ingest import cli, core
+from estuary_intelligence.ingest.bathymetry_catalog import ensure_table
 from estuary_intelligence.ingest.core import Store
 
 from .test_nwfsc_trawl import IN_BOX, _parsed
@@ -94,3 +96,70 @@ def test_every_migration_chain_reaches_current_version():
         assert v not in seen and v in core.MIGRATIONS
         seen.add(v)
         v = core.MIGRATIONS[v][0]
+
+
+def test_opening_a_current_store_writes_nothing(tmp_path):
+    store = _store_with_trawl(tmp_path)
+    ensure_table(store)
+    store.close()
+    before = store.path.read_bytes()        # holds a counter that SQLite raises with every write
+    again = Store(store.path)
+    ensure_table(again)
+    again.close()
+    assert store.path.read_bytes() == before
+
+
+VIEWS = ["bathymetry_navd88_offsets_exact", "nwfsc_dungeness_per_tow", "observations_screened"]
+
+
+def _views(path):
+    with contextlib.closing(sqlite3.connect(f"file:{path}?mode=ro", uri=True, timeout=0)) as db:
+        return dict(db.execute("SELECT name, sql FROM sqlite_master WHERE type='view' ORDER BY name"))
+
+
+def test_a_view_whose_text_changed_is_replaced_without_ever_being_missing(tmp_path, monkeypatch):
+    path = tmp_path / "cei.sqlite"
+    store = Store(path)
+    ensure_table(store)
+    store.close()
+    current = _views(path)
+    assert list(current) == VIEWS
+    db = sqlite3.connect(path)
+    for name in VIEWS:                      # what older code left behind
+        db.executescript(f"DROP VIEW {name}; CREATE VIEW {name} AS SELECT 1 AS old;")
+    db.close()
+
+    seen = []                               # the views another program finds before each statement
+    connect = sqlite3.connect
+
+    def watched(target, **kwargs):
+        db = connect(target, **kwargs)
+        if target == path:
+            db.set_trace_callback(lambda statement: seen.append(list(_views(path))))
+        return db
+
+    monkeypatch.setattr(core.sqlite3, "connect", watched)
+    store = Store(path)
+    ensure_table(store)
+    store.close()
+    assert len(seen) > 10 and all(names == VIEWS for names in seen)
+    assert _views(path) == current
+
+
+def test_export_only_reads_the_store(tmp_path):
+    store = Store(tmp_path / "processed" / "cei.sqlite")
+    store.upsert_observations(_parsed()[2].observations, "run1")
+    store.commit()
+    store.db.executescript("DROP VIEW observations_screened; DROP TABLE schema_info;")   # an open would write
+    store.close()
+    before, out = store.path.read_bytes(), tmp_path / "trawl.csv"
+    assert cli.main(["--data-dir", str(tmp_path), "export", "--source", "nwfsc_trawl", "--output", str(out)]) == 0
+    assert store.path.read_bytes() == before
+    lines = out.read_text(encoding="utf-8").splitlines()
+    assert lines[0].startswith("source_id,dataset,station_id,") and len(lines) == 1 + 9
+
+
+def test_export_without_a_store_says_so_and_makes_none(tmp_path):
+    with pytest.raises(FileNotFoundError, match="run a backfill first"):
+        cli.main(["--data-dir", str(tmp_path), "export", "--source", "ndbc", "--output", str(tmp_path / "x.csv")])
+    assert list(tmp_path.iterdir()) == []

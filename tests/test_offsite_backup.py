@@ -356,6 +356,33 @@ def test_too_little_disk_space_stops_before_packing_and_says_how_much_is_needed(
     assert "release create" not in s.calls()
 
 
+def test_only_files_that_will_be_packed_count_towards_the_disk_space(s):
+    raw = s.root / "data" / "raw"
+    for name in ("bathymetry/survey.zip", "SCENE_1/SCENE_1_sr.tif", "noaa_coops/dataset/2026-12-21/def.json.part"):
+        (raw / name).parent.mkdir(parents=True, exist_ok=True)
+        with (raw / name).open("wb") as fh:
+            fh.truncate(4 * 10 ** 12)          # 4 TB on paper, nothing on disk
+    s.run()
+    assert s.published() == [day(0)]
+
+
+def test_a_raw_file_that_gets_its_final_name_meanwhile_does_not_stop_the_backup(s, monkeypatch):
+    part = s.root / "data" / "raw" / "noaa_coops" / "dataset" / "2026-12-21" / "def.json.part"
+    part.write_text("{}")
+    is_file = Path.is_file
+
+    def then_renamed(path, **kwargs):
+        """What an ingest does between the moment the file is seen and the moment its size is asked."""
+        answer = is_file(path, **kwargs)
+        if path.name == part.name and answer:
+            path.rename(path.with_suffix(""))
+        return answer
+
+    monkeypatch.setattr(Path, "is_file", then_renamed)
+    s.run()
+    assert s.published() == [day(0)] and not part.exists()
+
+
 def test_missing_gh_is_named(s):
     (s.root / "bin" / "gh").unlink()
     assert "gh" in s.fails()

@@ -447,8 +447,10 @@ def _last_runs(runs: list[Run]) -> tuple[Run | None, Run | None]:
     ``update`` reads the newest days first and, once a week, the last 60 days again as a second run. If
     only the second fails, the new data is in. The table does not name it, but its window does: the
     same last day as the usual run that just succeeded (or the next, if midnight UTC came in between),
-    and a first day that is earlier and ``REREAD_DAYS`` back. It stays open until
-    a later run up to that run's own day, or the day before, has read at least as many days back.
+    and a first day that is earlier and ``REREAD_DAYS`` back. It stays open until a later run up to
+    that run's own day, or the day before, has read ``REREAD_DAYS`` back, which is also how the store
+    decides that a re-read was done. The failed run itself can count one day more, if it was planned
+    before midnight UTC and started after it.
     """
     last = reread = None
     for run in runs:
@@ -461,7 +463,7 @@ def _last_runs(runs: list[Run]) -> tuple[Run | None, Run | None]:
             reread = run
         else:
             last = run
-            if (reread and run.status == "succeeded" and run.days_back() >= reread.days_back()
+            if (reread and run.status == "succeeded" and run.days_back() >= REREAD_DAYS
                     and run.last_day >= _shift(run.started[:10], -1)):
                 reread = None
     return last, reread

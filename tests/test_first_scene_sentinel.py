@@ -88,6 +88,18 @@ def test_existing_record_is_not_overwritten_and_unknown_scene_is_refused(tmp_pat
         run(tmp_path, scene_id="SYNTHETIC_S2_MISSING")
 
 
+@pytest.mark.parametrize("scene_id", ["../outside/leaf", "{tmp}/outside/leaf", "..", ".", "", None, "a/b"])
+def test_a_scene_id_that_is_not_a_plain_name_is_refused(tmp_path, offline, monkeypatch, scene_id):
+    """The id comes from the catalog's answer and becomes a folder name."""
+    scene_id = scene_id and scene_id.format(tmp=tmp_path)
+    monkeypatch.setattr(sentinel, "search_scenes", lambda *a, **k: [item(scene_id)])
+    output = tmp_path / "output"
+    output.mkdir()
+    with pytest.raises(first_scene.FirstSceneError, match="not a plain name"):
+        run(output)
+    assert [path.name for path in tmp_path.rglob("*")] == ["output"]
+
+
 def test_tide_change_is_never_interpolated():
     rows = [level("2025-08-22T16:00:00+00:00", 0.5), level("2025-08-22T19:24:00+00:00", 1.75)]
     result = fss.tide_change(rows, "2025-08-22T19:22:01+00:00")

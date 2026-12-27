@@ -38,7 +38,7 @@ It needs Python 3.11+ and PostgreSQL (`brew install postgresql@17`), and `sample
 
 ### Python only
 
-Install Python 3.10+ and dependencies:
+Install Python 3.11+ and dependencies:
 
 ```bash
 python -m pip install -r requirements.txt

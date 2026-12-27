@@ -292,7 +292,7 @@ disk; for eHydro ZIPs the datum is read as above and also written to `.meta.json
   versioning existed is treated as 1.0. A store whose version is newer than the code is refused,
   so older code never writes to it. Bump `SCHEMA_VERSION` with a `MIGRATIONS` entry whenever a
   table changes.
-- Views are rebuilt on every open and never change stored values:
+- Opening a store replaces a view only if its definition changed; views never change stored values:
   - `observations_screened`: every observation plus `screen_flag` (see §2.4).
   - `nwfsc_dungeness_per_tow`: one row per in-box NWFSC survey tow (`trawl_id`, `tow_date`,
     `latitude`, `longitude`, `depth_m`, `performance`) with Dungeness `crab_count`,
