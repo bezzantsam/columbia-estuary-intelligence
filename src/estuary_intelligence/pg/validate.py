@@ -21,11 +21,18 @@ Checks marked *error* fail the command; checks marked *warning* are reported and
   ``unmatched_conditions_with_value`` (error): the two matching rules of section 3.11.
 * ``values_outside_hard_ranges`` (error): the CHECK ranges of the schema, re-tested in SQL
   (fractions in 0..1, wind direction 0..360, non-negative wind and filtered discharge,
-  NDWI in -1..1, reflectance in (0, 1.5], offsets >= 0).
+  NDWI in -1..1, reflectance in (0, 1.5], offsets >= 0, no NaN or Infinity).
 * ``condition_unit_conversion_mismatch`` (error): a discharge stored in m3/s with an
-  original value in ft^3/s must equal ``original * 0.028316846592`` (section 3.11).
+  original value in ft^3/s must equal ``original * 0.028316846592`` (section 3.11); a value
+  in the same unit, or in degrees true for deg_true, must equal the original.
 * ``usability_flag_disagrees_with_checks`` (error): ``usable_by_automated_criteria`` must
-  equal "all recorded checks passed".
+  equal "all recorded checks passed", and must be NULL when no check is recorded.
+* ``fetched_observations_without_raw_file`` (error) and
+  ``copied_observations_without_raw_file`` (**warning**): observations whose ``raw_sha256`` has
+  no row in ``cei.raw_file``. ``ingest`` writes both in one transaction, so there it is a defect.
+  ``copy-sqlite`` brings what the SQLite store has: it stores the rows first, the raw files at the
+  end, and reports a hash the store cannot explain instead of refusing the row. Observations
+  that name no raw file at all (NULL) are not counted.
 * ``orphan_scene_children``, ``orphan_station_references``, ``orphan_run_references``
   (error): child rows whose parent row is missing.
 * ``synthetic_label_mismatch`` (error): a ``SYNTHETIC_``-prefixed id on a row labelled real
@@ -169,7 +176,8 @@ _SQL_CHECKS: tuple[tuple[str, str, str, str], ...] = (
     ("values_outside_hard_ranges", "error", "values outside the schema's CHECK ranges", """
         SELECT x.what FROM (
             SELECT 'scene ' || provider_scene_id || ' fraction' AS what FROM cei.scene
-            WHERE NOT (coalesce(cloud_cover_fraction, 0) BETWEEN 0 AND 1
+            WHERE cloud_cover_source_value IN ('NaN', 'Infinity', '-Infinity')
+               OR NOT (coalesce(cloud_cover_fraction, 0) BETWEEN 0 AND 1
                        AND coalesce(clear_fraction, 0) BETWEEN 0 AND 1
                        AND coalesce(clear_water_fraction, 0) BETWEEN 0 AND 1)
             UNION ALL
@@ -194,6 +202,8 @@ _SQL_CHECKS: tuple[tuple[str, str, str, str], ...] = (
                OR (variable IN ('wind_speed', 'wind_gust', 'discharge_tidally_filtered') AND value < 0)
                OR offset_minutes < 0 OR tolerance_minutes <= 0
                OR value IN ('NaN'::float8, 'Infinity'::float8, '-Infinity'::float8)
+               OR original_value IN ('NaN', 'Infinity', '-Infinity')
+               OR offset_minutes IN ('NaN', 'Infinity') OR tolerance_minutes IN ('NaN', 'Infinity')
             UNION ALL
             SELECT 'scene_tide_change scene_id ' || scene_id || ' ' || station_id FROM cei.scene_tide_change
             WHERE (change_m IS NOT NULL AND abs(change_m - (at_value_m - before_value_m)) > 0.00051)
@@ -201,22 +211,34 @@ _SQL_CHECKS: tuple[tuple[str, str, str, str], ...] = (
                OR (change_m < 0 AND direction IS DISTINCT FROM 'falling')
                OR (change_m = 0 AND direction IS DISTINCT FROM 'steady')
                OR (change_m IS NULL AND direction IS NOT NULL)
+               OR (change_m IS NOT NULL) <> (at_value_m IS NOT NULL AND before_value_m IS NOT NULL)
+               OR lookback_hours <= 0 OR lookback_hours IN ('NaN', 'Infinity')
+               OR tolerance_minutes <= 0 OR tolerance_minutes IN ('NaN', 'Infinity')
+               OR at_value_m IN ('NaN', 'Infinity', '-Infinity') OR before_value_m IN ('NaN', 'Infinity', '-Infinity')
+            UNION ALL
+            SELECT 'variable ' || variable FROM cei.variable
+            WHERE plausible_min IN ('NaN', 'Infinity', '-Infinity') OR plausible_max IN ('NaN', 'Infinity', '-Infinity')
+            UNION ALL
+            SELECT 'dataset_range ' || source_id || ' ' || dataset || ' ' || variable FROM cei.dataset_range
+            WHERE plausible_min IN ('NaN', 'Infinity', '-Infinity') OR plausible_max IN ('NaN', 'Infinity', '-Infinity')
         ) x ORDER BY 1"""),
     ("condition_unit_conversion_mismatch", "error",
      "conditions whose canonical value does not equal the original value converted (ft^3/s x 0.028316846592) "
-     "or copied (same unit)", """
+     "or copied (same unit, or degrees true as deg_true)", """
         SELECT 'scene_id ' || c.scene_id || ' ' || c.variable
         FROM cei.scene_condition c
         WHERE c.value IS NOT NULL AND c.original_value IS NOT NULL AND (
-              (c.original_unit = c.unit AND c.value <> c.original_value)
+              ((c.original_unit = c.unit OR (c.original_unit = 'degrees true' AND c.unit = 'deg_true'))
+               AND c.value <> c.original_value)
            OR (c.original_unit IN ('ft^3/s', 'ft3/s') AND c.unit = 'm3/s'
                AND abs(c.value - c.original_value * 0.028316846592) > 1e-9 * greatest(abs(c.value), 1.0)))
         ORDER BY 1"""),
     ("usability_flag_disagrees_with_checks", "error",
-     "scenes whose usable_by_automated_criteria differs from 'all recorded checks passed'", """
+     "scenes whose usable_by_automated_criteria differs from 'all recorded checks passed', or has no check", """
         SELECT s.provider || '/' || s.provider_scene_id
         FROM cei.scene s
-        JOIN (SELECT scene_id, bool_and(passed) AS all_passed FROM cei.scene_check GROUP BY scene_id) k USING (scene_id)
+        LEFT JOIN (SELECT scene_id, bool_and(passed) AS all_passed FROM cei.scene_check GROUP BY scene_id) k
+             USING (scene_id)
         WHERE s.usable_by_automated_criteria IS DISTINCT FROM k.all_passed ORDER BY 1"""),
     ("orphan_scene_children", "error", "feature, check, condition or tide-change rows whose scene is missing", """
         SELECT x.what FROM (
@@ -295,6 +317,33 @@ _SQL_CHECKS: tuple[tuple[str, str, str, str], ...] = (
         WHERE c.value IS NOT NULL AND v.plausible_min IS NOT NULL
           AND NOT (c.value BETWEEN v.plausible_min AND v.plausible_max) ORDER BY 1"""),
 )
+
+
+# One pass over the observations for both results. A copy is known by its mode; one made before migration
+# 0006 has mode backfill and no request, and a killed one of those no raw file (pg/store.py _OLD_COPIES).
+_MISSING_RAW_FILES = """
+    WITH missing AS (
+        SELECT o.run_id, o.source_id, count(*) AS n FROM cei.observation o
+        WHERE o.raw_sha256 IS NOT NULL
+          AND NOT EXISTS (SELECT 1 FROM cei.raw_file f WHERE f.sha256 = o.raw_sha256)
+        GROUP BY o.run_id, o.source_id)
+    SELECT m.n, m.n || ' of run ' || m.run_id || ' (' || m.source_id || ')',
+           coalesce(r.mode = 'sqlite_copy' OR (r.mode = 'backfill' AND r.requests = 0 AND (r.finished_at_utc IS NOT NULL
+                    OR NOT EXISTS (SELECT 1 FROM cei.raw_file f WHERE f.run_id = r.run_id))), false) AS copied
+    FROM missing m LEFT JOIN cei.ingest_run r USING (run_id) ORDER BY m.n DESC, m.run_id"""
+
+
+def _raw_file_checks(conn) -> list[CheckResult]:
+    rows = conn.execute(_MISSING_RAW_FILES).fetchall()
+    results = []
+    for name, severity, copied, whose in (
+            ("fetched_observations_without_raw_file", "error", False, "fetched observations"),
+            ("copied_observations_without_raw_file", "warning", True, "observations copied from SQLite")):
+        mine = [row for row in rows if row[2] is copied]
+        results.append(CheckResult(name, severity, sum(row[0] for row in mine),
+                                   f"{whose} whose raw_sha256 has no row in cei.raw_file",
+                                   [row[1] for row in mine[:MAX_EXAMPLES]]))
+    return results
 
 
 def _sql_check(conn, name: str, severity: str, description: str, sql: str) -> CheckResult:
@@ -542,7 +591,7 @@ def run_checks(conn, records_dir: Path | str | None = None) -> list[CheckResult]
 
     Only SELECTs are issued. Pass ``records_dir`` to add the database-versus-JSON checks.
     """
-    results = [_sql_check(conn, *spec) for spec in _SQL_CHECKS]
+    results = [_sql_check(conn, *spec) for spec in _SQL_CHECKS] + _raw_file_checks(conn)
     if records_dir is not None:
         results += _record_checks(conn, Path(records_dir))
     return results

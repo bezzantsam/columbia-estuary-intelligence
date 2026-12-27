@@ -17,7 +17,7 @@ import pytest
 
 sys.path.insert(0, str(Path(__file__).parent))
 from _readlayer_fixtures import (ACQUISITION_ORDER, SCENE_A, SCENE_B, SCENE_D,  # noqa: E402
-                                 call, ro_conn, seeded_url, table_counts)  # noqa: F401
+                                 call, ro_conn, scratch_url, seeded_url, table_counts)  # noqa: F401
 
 pytest.importorskip("psycopg")
 from estuary_intelligence.pg import api, query  # noqa: E402
@@ -40,6 +40,7 @@ CONCRETE = {
     "/series": ("/series", SERIES),
     "/observations": ("/observations", OBSERVATIONS),
     "/dungeness-tows": ("/dungeness-tows", "include_synthetic=true"),
+    "/runs": ("/runs", "include_synthetic=true"),
 }
 UTC_Z = re.compile(r"^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(\.\d+)?Z$")
 
@@ -217,6 +218,62 @@ def test_stations_variables_and_observations(app):
         assert "2026-07-01T19:00:00Z" <= item["timestamp_utc"] < "2026-07-01T20:00:00Z"
 
 
+def test_an_observation_can_be_followed_to_its_run_and_its_raw_file(app, seeded_url):          # US-09
+    import psycopg
+
+    items = call(app, "/observations", OBSERVATIONS).json()["items"]
+    runs = {r["run_id"]: r for r in get(app, "/runs", include_synthetic="true").json()["items"]}
+    with psycopg.connect(seeded_url) as conn:
+        for item in items:
+            run_id, sha, ingested = conn.execute(
+                "SELECT run_id, raw_sha256, ingested_at_utc FROM cei.observation WHERE station_id = %s"
+                " AND variable = 'water_level' AND timestamp_utc = %s", (TIDE_A, item["timestamp_utc"])).fetchone()
+            assert (item["run_id"], item["raw_sha256"]) == (run_id, sha) and sha
+            assert datetime.fromisoformat(item["ingested_at_utc"].replace("Z", "+00:00")) == ingested
+            assert runs[item["run_id"]]["source_id"] == item["source_id"]
+    documented = api.openapi_document()["components"]["schemas"]
+    assert set(items[0]) == set(documented["Observation"]["properties"])
+
+
+def test_runs_come_newest_first_with_filters_and_pages(scratch_url):
+    import psycopg
+
+    with psycopg.connect(scratch_url) as conn:
+        conn.execute("DELETE FROM cei.scene")
+        conn.execute("DELETE FROM cei.observation")
+        conn.execute("DELETE FROM cei.raw_file")
+        conn.execute("DELETE FROM cei.ingest_run")
+        for name, source, hour, status, error, origin in (
+                ("a", "noaa_coops", 1, "succeeded", None, "real"), ("b", "noaa_coops", 3, "failed", "SYNTHETIC error", "real"),
+                ("c", "usgs_waterdata", 2, "running", None, "real"), ("d", "usgs_waterdata", 2, "succeeded", None, "real"),
+                ("SYNTHETIC_e", "noaa_coops", 4, "succeeded", None, "synthetic")):
+            conn.execute(
+                "INSERT INTO cei.ingest_run (run_id, source_id, mode, window_start, window_end, started_at_utc,"
+                " finished_at_utc, status, requests, observations, error, schema_version, data_origin) VALUES"
+                " (%s, %s, 'update', '2026-07-01', '2026-07-02', %s, %s, %s, 3, 40, %s, '1.3', %s)",
+                (name, source, f"2026-07-03T0{hour}:00:00Z", None if status == "running" else f"2026-07-03T0{hour}:30:00Z",
+                 status, error, origin))
+    app = api.create_app(scratch_url)
+
+    def ids(**params):
+        return [r["run_id"] for r in get(app, "/runs", **params).json()["items"]]
+
+    assert ids() == ["b", "c", "d", "a"]                             # equal start times: by run_id
+    assert ids(include_synthetic="true") == ["SYNTHETIC_e", "b", "c", "d", "a"]
+    assert ids(source_id="noaa_coops") == ["b", "a"] and ids(status="succeeded") == ["d", "a"]
+    assert ids(source_id="noaa_coops", status="failed") == ["b"] and ids(source_id="nobody") == []
+    page = get(app, "/runs", limit=2, offset=1).json()
+    assert [r["run_id"] for r in page.pop("items")] == ["c", "d"] and page == {"total": 4, "limit": 2, "offset": 1}
+    failed = get(app, "/runs", status="failed").json()["items"][0]
+    assert failed == {"run_id": "b", "source_id": "noaa_coops", "mode": "update", "status": "failed",
+                      "window_start": "2026-07-01", "window_end": "2026-07-02",
+                      "started_at_utc": "2026-07-03T03:00:00Z", "finished_at_utc": "2026-07-03T03:30:00Z",
+                      "requests": 3, "observations": 40, "error": "SYNTHETIC error", "schema_version": "1.3",
+                      "data_origin": "real"}
+    assert get(app, "/runs", status="running").json()["items"][0]["finished_at_utc"] is None
+    assert set(failed) == set(api.openapi_document()["components"]["schemas"]["Run"]["properties"])
+
+
 # ----------------------------------------------------------------- read-only (AC-16)
 
 @pytest.mark.parametrize("method", ["POST", "PUT", "PATCH", "DELETE", "OPTIONS"])
@@ -254,6 +311,10 @@ BAD_REQUESTS = [
     ("/scenes", "tide_direction=ebb", "tide_direction"),
     ("/scenes", "tide_station_id=X", "tide_station_id"),
     ("/scenes", "manual_review_status=maybe", "manual_review_status"),
+    ("/runs", "status=done", "status"),
+    ("/runs", "limit=201", "limit"),
+    ("/runs", "source_id=", "source_id"),
+    ("/runs", "mode=update", "mode"),
     ("/scenes", "sort=acquired_utc", "sort"),
     ("/scenes", "provider=planetscope&provider=sentinel-2-l2a", "provider"),
     ("/scenes", "provider=", "provider"),
@@ -447,7 +508,7 @@ def test_openapi_lists_exactly_the_routed_paths(app):
 @pytest.mark.parametrize("path, table", [
     ("/scenes", api.SCENE_PARAMETERS), ("/stations", api.STATION_PARAMETERS),
     ("/observations", api.OBSERVATION_PARAMETERS), ("/series", api.SERIES_PARAMETERS),
-    ("/dungeness-tows", api.TOW_PARAMETERS),
+    ("/dungeness-tows", api.TOW_PARAMETERS), ("/runs", api.RUN_PARAMETERS),
     ("/scenes/{provider}/{provider_scene_id}", api.SCENE_DETAIL_PARAMETERS), ("/variables", ()),
 ])
 def test_openapi_documents_every_accepted_query_parameter(path, table):
@@ -498,6 +559,15 @@ def test_unexpected_error_is_a_generic_500(app, seeded_url, monkeypatch):
     for leaked in (seeded_url, "SELECT", "cei.scene", "secret"):
         assert leaked not in response.text and leaked not in response.errors
     assert "RuntimeError" in response.errors                 # the log names the error class only
+
+
+def test_a_value_json_cannot_hold_is_a_generic_500(app, monkeypatch):
+    """The answer is encoded after the handler returned: that has to be inside the last line of defence."""
+    monkeypatch.setattr(query, "list_variables", lambda conn: {"total": 1, "items": [{"plausible_max": float("nan")}]})
+    response = call(app, "/variables")
+    assert response.status == 500 and response.headers["content-type"] == JSON_TYPE
+    assert response.json() == {"error": {"code": "internal_error", "message": "The request could not be completed."}}
+    assert "ValueError" in response.errors
 
 
 def test_database_error_is_a_generic_500(seeded_url):
