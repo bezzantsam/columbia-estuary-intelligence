@@ -29,8 +29,8 @@ erDiagram
         text run_id PK
     }
     variable {
-        text variable PK
-        text canonical_unit
+        text variable PK, UK
+        text canonical_unit UK
     }
     station {
         text source_id PK, FK
@@ -39,8 +39,8 @@ erDiagram
     }
     scene {
         bigint scene_id PK
-        text provider
-        text provider_scene_id
+        text provider UK
+        text provider_scene_id UK
         timestamptz acquired_utc
         text season FK
         text data_origin
