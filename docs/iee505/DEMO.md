@@ -31,7 +31,7 @@ requests behind this view. Click "Open the JSON" on one of them. **Say:** "The p
 comes from the read-only API, and it shows which requests it made."
 
 - *Which other ways in are there?* Any program can use the same routes. API_REFERENCE.md section 3, or `/openapi.json`.
-- *Can a visitor change data?* No: no writing route, and a read-only connection. ARCHITECTURE.md section 5, D7.
+- *Can a visitor change data?* No: no writing route, and a read-only connection. ARCHITECTURE.md section 5, D3.
 - *Whose data is it?* Public agencies and Copernicus. `docs/SOURCE_INVENTORY.md`, `docs/ACCESS_AND_ETHICS.md`.
 
 ## 3. The question the system was built for (3 minutes)
@@ -85,10 +85,11 @@ psql -x "$(scripts/pg_local.sh url)" -c "SELECT request_url, request_params, ret
 
 ## 6. The database refuses a bad value (1 minute)
 
-**Do:** try to store a cloud cover of 150 %, then stop the system.
+**Do:** try to store a cloud cover of 150 % for one scene, then stop the system. The command takes back whatever it does.
 
 ```bash
-psql "$(scripts/pg_local.sh url)" -c "UPDATE cei.scene SET cloud_cover_source_value = 150, cloud_cover_fraction = 1.5"
+psql "$(scripts/pg_local.sh url)" -c "BEGIN; UPDATE cei.scene SET cloud_cover_source_value = 150, cloud_cover_fraction = 1.5
+  WHERE provider_scene_id = 'S2B_T10TDS_20260124T191811_L2A'; ROLLBACK;"
 scripts/cei stop
 ```
 
@@ -109,7 +110,7 @@ database, so it holds for every program, also for one with a mistake in it."
 
 Numbers of 2026-12-27. They grow with each daily update: say "about", and read the exact one from the screen. After an
 update a start took about a minute (68 seconds that day), so run `scripts/cei start` once shortly before. Steps 3 and 4 stay as above.
-The command of step 6 was tried on the full data on 2026-12-27 and refused in the same way.
+The bad value of step 6 was refused on the full data too, on 2026-12-27.
 
 | Step | What differs |
 |---|---|

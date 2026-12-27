@@ -237,7 +237,7 @@ def test_stations_variables_and_observations(app):
         assert "2026-07-01T19:00:00Z" <= item["timestamp_utc"] < "2026-07-01T20:00:00Z"
 
 
-def test_an_observation_can_be_followed_to_its_run_and_its_raw_file(app, seeded_url):          # US-09
+def test_an_observation_can_be_followed_to_its_run_and_its_raw_file(app, seeded_url):          # FR-30, FR-32
     import psycopg
 
     items = call(app, "/observations", OBSERVATIONS).json()["items"]
@@ -365,7 +365,7 @@ def test_invalid_parameter_is_400_naming_the_parameter(app, path, query_string, 
 
 # Out-of-range input: well-formed values that no column, page or calendar can hold. Each must be a
 # 400 naming the parameter; before the fix several of these reached the database or overflowed
-# in date arithmetic and came back as 500 (working-papers/VERIFICATION.md S-3).
+# in date arithmetic and came back as 500 (docs/history/VERIFICATION.md S-3).
 _OBS = "station_id=X&variable=water_level"
 OUT_OF_RANGE = [
     ("/scenes", "end=9999-12-31", "end"),                                   # the following day does not exist

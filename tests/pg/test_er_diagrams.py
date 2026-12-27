@@ -33,6 +33,16 @@ def _entities(source: str) -> dict[str, list[str]]:
     return found
 
 
+def _marked(source: str, mark: str) -> dict[str, set[str]]:
+    """``{table: {column, ...}}`` of the columns that carry ``mark`` (PK, FK or UK)."""
+    found = {}
+    for name, body in re.findall(r"^    (\w+)(?:\[[^\]]*\])? \{\n(.*?)^    \}", source, re.MULTILINE | re.DOTALL):
+        columns = {line.split()[1] for line in body.splitlines() if re.search(rf"\b{mark}\b", line.split('"')[0])}
+        if columns:
+            found[name] = columns
+    return found
+
+
 def test_the_committed_diagram_sources_are_what_the_schema_gives(script, pg_conn):
     drawn = script.diagrams(pg_conn)
     assert set(drawn) == {"er_observations", "er_scenes", "er_observation_series", "er_diagram"}
@@ -68,6 +78,26 @@ def test_every_foreign_key_is_a_line_in_the_full_diagram(script, pg_conn):
         "SELECT p.relname, c.relname FROM pg_constraint k JOIN pg_class p ON p.oid = k.confrelid"
         " JOIN pg_class c ON c.oid = k.conrelid WHERE k.connamespace = 'cei'::regnamespace AND k.contype = 'f'")}
     assert lines == real
+
+
+def test_every_unique_key_that_is_not_the_primary_key_is_marked(script, pg_conn):
+    """UK marks the columns of such a key. A printed diagram marks a key only if it shows all of its columns."""
+    keys = [(table, set(columns)) for table, columns in pg_conn.execute(
+        "SELECT c.relname, ARRAY(SELECT attname::text FROM pg_attribute WHERE attrelid = c.oid AND attnum = ANY(x.indkey::int2[]))"
+        " FROM pg_index x JOIN pg_class c ON c.oid = x.indrelid"
+        " WHERE c.relnamespace = 'cei'::regnamespace AND x.indisunique AND NOT x.indisprimary")]
+    assert ("scene", {"provider", "provider_scene_id"}) in keys
+    drawn = script.diagrams(pg_conn)
+    for name in ("er_diagram", "er_observations", "er_scenes"):
+        shown = {table: set(columns) for table, columns in _entities(drawn[name]).items()}
+        expected = {}
+        for table, columns in keys:
+            if columns <= shown.get(table, set()):
+                expected.setdefault(table, set()).update(columns)
+        assert _marked(drawn[name], "UK") == expected, name
+    # The design that was not built: its number replaces a key of five parts, which has to stay unique.
+    assert _marked(drawn["er_observation_series"], "UK") == {
+        "series": {"source_id", "dataset", "station_id", "variable", "aggregation"}}
 
 
 @pytest.mark.parametrize("name", ["er_observations", "er_scenes", "er_observation_series", "er_diagram"])

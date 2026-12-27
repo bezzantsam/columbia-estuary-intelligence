@@ -39,11 +39,11 @@ erDiagram
     }
     series["series (not built)"] {
         bigint series_id PK
-        text source_id FK
-        text dataset
-        text station_id FK
-        text variable FK
-        text aggregation
+        text source_id FK, UK
+        text dataset UK
+        text station_id FK, UK
+        text variable FK, UK
+        text aggregation UK
         text time_basis
         text vertical_datum
         float8 depth_m

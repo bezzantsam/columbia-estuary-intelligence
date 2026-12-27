@@ -42,7 +42,7 @@ erDiagram
         text reason
     }
     ingest_run {
-        text run_id PK
+        text run_id PK, UK
         text source_id FK
         text mode
         date window_start
@@ -54,7 +54,7 @@ erDiagram
         int observations
         text error
         text schema_version
-        text data_origin
+        text data_origin UK
     }
     observation {
         text source_id PK, FK
@@ -97,8 +97,8 @@ erDiagram
     }
     scene {
         bigint scene_id PK
-        text provider
-        text provider_scene_id
+        text provider UK
+        text provider_scene_id UK
         timestamptz acquired_utc
         date acquired_local_date
         text season FK
@@ -220,7 +220,7 @@ erDiagram
     }
     season {
         text season PK
-        smallint sort_order
+        smallint sort_order UK
         smallint_list months
         text description
     }
@@ -250,8 +250,8 @@ erDiagram
         timestamptz updated_at_utc
     }
     variable {
-        text variable PK
-        text canonical_unit
+        text variable PK, UK
+        text canonical_unit UK
         float8 plausible_min
         float8 plausible_max
     }
