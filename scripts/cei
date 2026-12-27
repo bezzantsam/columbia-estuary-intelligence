@@ -225,7 +225,7 @@ start_api() {
 }
 
 do_start() {
-    local tool wanted="${CEI_PG_PORT:-}" note warned warnings="" page
+    local tool wanted="${CEI_PG_PORT:-}" warned warnings page newline=$'\n'
     for tool in initdb pg_ctl psql createdb; do
         command -v "$tool" >/dev/null ||
             fail "PostgreSQL is missing ($tool not found). On a Mac: brew install postgresql@17 && brew link postgresql@17, $AGAIN"
@@ -253,8 +253,6 @@ do_start() {
         "$PY" -m estuary_intelligence.pg load-scenes results/first_scenes
     if [ -f "$STORE" ]; then
         copy_store
-        note="$(sed -n 's/^NOTE: //p' "$LOG")"
-        [ -z "$note" ] || warnings="$note"
         if [ ! -f "$DASHBOARD" ] || [ "$STORE" -nt "$DASHBOARD" ]; then
             step "Building the dashboard page" "$RETRY" "$PY" -m estuary_intelligence.ingest dashboard
         fi
@@ -263,8 +261,9 @@ do_start() {
     fi
     step "Checking the stored data" "docs/iee505/API_REFERENCE.md section 5 explains each check. $RETRY" \
         "$PY" -m estuary_intelligence.pg validate
+    warnings="$(sed -n 's/^NOTE: //p' "$LOG")"      # from the scene records and the copy
     warned="$(sed -n 's/^WARN  *\([^ ]*\).*/\1/p' "$LOG" | tr '\n' ' ')"
-    [ -z "$warned" ] || warnings="${warnings:+$warnings }data checks with a warning: ${warned% } (see $LOG)"
+    [ -z "$warned" ] || warnings="${warnings:+$warnings$newline}data checks with a warning: ${warned% } (see $LOG)"
     start_api
 
     page="http://127.0.0.1:$API_PORT/"
@@ -273,7 +272,8 @@ do_start() {
     echo "Columbia Estuary Intelligence is running."
     echo "  Address         $page"
     show_counts || give_up "the database does not answer" "$RETRY" .pgdata/server.log
-    echo "  Warnings        ${warnings:-none}"
+    warnings="${warnings:-none}"
+    echo "  Warnings        ${warnings//$newline/$newline                  }"
     echo "To stop it: scripts/cei stop (the data stays)."
     case "$page" in
         */app)
