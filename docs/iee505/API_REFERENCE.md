@@ -8,7 +8,7 @@ parameter with its type and allowed values is in `GET /openapi.json`**; this fil
 | | |
 |---|---|
 | Code | `src/estuary_intelligence/pg/api.py` (WSGI app), `src/estuary_intelligence/pg/explorer_template.html` (the page at `/app`), `src/estuary_intelligence/pg/query.py` (query module), `src/estuary_intelligence/pg/validate.py` (validation command) |
-| Version | `1.2.0` (`api.API_VERSION`, returned by `/health`). Since 1.0.0 routes and fields were added; nothing was removed or renamed |
+| Version | `1.3.0` (`api.API_VERSION`, returned by `/health`). Since 1.0.0 routes and fields were added; nothing was removed or renamed |
 | Tests | `tests/pg/test_api_contract.py`, `tests/pg/test_query.py`, `tests/pg/test_depth_and_series.py`, `tests/pg/test_dungeness_tows.py`, `tests/pg/test_explorer_page.py`, `tests/pg/test_validate.py` |
 | Machine-readable contract | `GET /openapi.json` (OpenAPI 3.0.3, built by `api.openapi_document()`; a test asserts it lists exactly the routed paths and every accepted parameter) |
 | Dependencies | Python standard library (`wsgiref`) and `psycopg`; no web framework |
@@ -69,7 +69,7 @@ Then open `http://127.0.0.1:8765/app` in a browser (§3.11).
 
 ### Limits
 
-- A page holds 50 scenes or runs, 200 stations or tows, or 1,000 observations, unless `limit` says otherwise. The most is
+- A page holds 50 scenes, runs or raw files, 200 stations or tows, or 1,000 observations, unless `limit` says otherwise. The most is
   200, and 5,000 for observations. `offset` goes up to 1,000,000,000. `/sources`, `/variables` and `/series` have no pages.
 - A window of observations is at most 366 days. Dates run from year 1 to `9999-12-30`.
 - A number in a filter lies between -1e15 and 1e15, a cloud fraction between 0 and 1, longitude and latitude within
@@ -85,7 +85,7 @@ limit. The constants are at the top of `src/estuary_intelligence/pg/query.py`.
 No parameters. Reports whether the database answers and how many migrations are applied.
 
 ```json
-{"status":"ok","api_version":"1.2.0","read_only":true,"database":{"reachable":true,"migrations_applied":11,"latest_migration":"0011_observation_series_index.sql"}}
+{"status":"ok","api_version":"1.3.0","read_only":true,"database":{"reachable":true,"migrations_applied":11,"latest_migration":"0011_observation_series_index.sql"}}
 ```
 
 ### 3.2 `GET /scenes`
@@ -201,7 +201,7 @@ basis is a date label stored at 00:00:00Z.
 
 Each row says where it comes from: `run_id` is the run that stored it (`/runs`, below), `ingested_at_utc` when
 this version of the value was ingested (a copy keeps the time of the original fetch), and `raw_sha256` the SHA-256 of
-the archived provider response it was read from (`null` when none was named).
+the archived provider response it was read from (`/raw-files`, below; `null` when none was named).
 
 `GET /observations?station_id=SYNTHETIC_SEED_TIDE_A&variable=water_level&start=2026-07-01T19:12:00Z&end=2026-07-01T19:30:00Z&include_synthetic=true`
 (SYNTHETIC seed; the first of three items):
@@ -221,12 +221,36 @@ the archived provider response it was read from (`null` when none was named).
 The ingest runs (`cei.ingest_run`, `DATA_MODEL.md` §3.3): what was fetched, copied or loaded, when, and how it
 ended.
 
-**Filters:** `source_id` and `status` (`running`, `succeeded` or `failed`).
+**Filters:** `run_id`, `source_id` and `status` (`running`, `succeeded` or `failed`).
 
 Newest first: ordered by `started_at_utc` descending, then `run_id`. `window_start` and `window_end` are
 inclusive dates. `requests` and `observations` are counts; for `mode: "scene_load"` they are record files read
 and scenes written. A run of `mode: "sqlite_copy"` copied rows from the SQLite store: the run that fetched
 them from the provider is recorded there, not here. `error` had its secrets removed before it was stored.
+
+#### `GET /raw-files`
+
+The archived provider responses (`cei.raw_file`, `DATA_MODEL.md` §3.5): which address was asked with which parameters,
+when, and what came back. With `/runs` this answers Q11: which run wrote a row, and which raw file did it come from.
+
+**Required:** `sha256`, the `raw_sha256` of an observation, or `run_id`; with both, a file must match both.
+
+Newest first: ordered by `retrieved_at_utc` descending. The same content received again is one more row with the same
+`sha256`; an observation was read from the last one at or before its `ingested_at_utc`. `observations` counts the rows read
+from the response. The value of a key or password in `request_url` and `request_params` is `REDACTED`, in the table and
+again here. `archive_path` is not returned, because it can name folders of the computer. The API does not serve the file.
+
+`GET /raw-files?sha256=4ce02d9ce47e302ed29399d141a41b227e1b6361fec1b07edb2fe083918e24cf&include_synthetic=true` (SYNTHETIC seed):
+
+```json
+{"total": 1, "limit": 50, "offset": 0, "items": [
+    {"sha256": "4ce02d9ce47e302ed29399d141a41b227e1b6361fec1b07edb2fe083918e24cf", "source_id": "SYNTHETIC_SEED_tide_met",
+     "dataset": "synthetic_seed", "station_id": null, "request_url": "synthetic://seed/SYNTHETIC_SEED_tide_met",
+     "request_params": {"synthetic": true}, "http_status": 200, "retrieved_at_utc": "2026-07-04T00:00:00Z", "bytes": 0,
+     "observations": 1641, "note": "SYNTHETIC seed: no HTTP request was made and no file was archived",
+     "run_id": "SYNTHETIC_SEED_RUN_tide_met", "data_origin": "synthetic"}
+]}
+```
 
 ### 3.7 `GET /` and `GET /openapi.json`
 
@@ -323,7 +347,7 @@ HTML pages (`text/html; charset=utf-8`) for a browser. None takes a parameter.
 - `/app` has four views, each with its own address: `/app#overview`, `/app#scenes`, `/app#observations`
   and `/app#crab`. It gets everything from the JSON routes of this section and shows, in each view, the
   requests it made with a link to the JSON. Synthetic rows appear only when "Include synthetic rows" is
-  ticked, and then carry a label.
+  ticked, and then carry a label. Its header links to the other two pages only when their file is there.
 - Every page has a `Content-Security-Policy`: `/app` may only call this API, and the two built pages may call nothing.
 - The pages need no database to load. Without one, `/app` says that the database is not reachable.
 
@@ -373,7 +397,7 @@ Prints one line per check (`PASS`/`FAIL`/`WARN`, the check name, `offending=<row
 | `orphan_scene_children`, `orphan_station_references`, `orphan_run_references` | error | child rows whose parent row is missing |
 | `synthetic_label_mismatch` | error | synthetic rows without a `SYNTHETIC_` id, or a `SYNTHETIC_` id labelled real |
 | `observation_values_outside_plausible_range`, `condition_values_outside_plausible_range` | **warning** | values outside the plausible bounds: for observations `screen_flag`, so a dataset's own bounds count; for conditions `cei.variable` |
-| `record_files_vs_scenes` | error (with `--records-dir`) | record files without a scene row, scene rows naming a record with no file found, duplicate or unreadable records, `record_sha256` ≠ SHA-256 of the file |
+| `record_files_vs_scenes` | error (with `--records-dir`) | record files without a scene row, scene rows naming a record with no file found (there, or where the row says it is), duplicate or unreadable records, `record_sha256` ≠ SHA-256 of the file |
 | `record_scene_fields`, `record_feature_values`, `record_condition_values` | error (with `--records-dir`) | stored values that differ from the record JSON |
 
 The two plausible-range checks warn and do not fail **by design**: such values are flagged, never rejected or changed

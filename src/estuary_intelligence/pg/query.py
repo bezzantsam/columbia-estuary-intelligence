@@ -45,8 +45,10 @@ from __future__ import annotations
 
 from datetime import date, datetime, timedelta, timezone
 import math
+import re
 
 from . import DATABASE_URL_ENV
+from .store import redact_request_params, redact_text
 
 MAX_LIMIT = 200                  # scenes and stations per page
 DEFAULT_LIMIT = 50
@@ -766,20 +768,21 @@ def list_dungeness_tows(conn, *, year: int | None = None, min_lon: float | None 
             "items": [{**r, "tow_date": r["tow_date"].astimezone(timezone.utc).date().isoformat()} for r in rows]}
 
 
-def list_runs(conn, *, source_id: str | None = None, status: str | None = None, include_synthetic: bool = False,
-              limit: int = DEFAULT_LIMIT, offset: int = 0) -> dict:
+def list_runs(conn, *, run_id: str | None = None, source_id: str | None = None, status: str | None = None,
+              include_synthetic: bool = False, limit: int = DEFAULT_LIMIT, offset: int = 0) -> dict:
     """Ingest runs, newest start first (FR-32). ``run_id`` is the one every observation names.
 
     A run of mode ``sqlite_copy`` copied rows from the SQLite store; the run that fetched them from the
     provider is recorded there, not here. ``error`` was redacted before it was stored.
     """
     limit, offset = _page(limit, offset, maximum=MAX_LIMIT)
+    run = _text("run_id", run_id)
     source = _text("source_id", source_id)
     state = _choice("status", status, RUN_STATUSES)
     include_synthetic = bool(_flag("include_synthetic", include_synthetic))
-    clause = (" WHERE (%s OR data_origin = 'real') AND (%s::text IS NULL OR source_id = %s)"
-              " AND (%s::text IS NULL OR status = %s)")
-    params = [include_synthetic, source, source, state, state]
+    clause = (" WHERE (%s OR data_origin = 'real') AND (%s::text IS NULL OR run_id = %s)"
+              " AND (%s::text IS NULL OR source_id = %s) AND (%s::text IS NULL OR status = %s)")
+    params = [include_synthetic, run, run, source, source, state, state]
     total = _rows(conn, "SELECT count(*) AS n FROM cei.ingest_run" + clause, params)[0]["n"]
     rows = _rows(conn, "SELECT run_id, source_id, mode, status, window_start, window_end, started_at_utc, "
                        "finished_at_utc, requests, observations, error, schema_version, data_origin "
@@ -788,6 +791,33 @@ def list_runs(conn, *, source_id: str | None = None, status: str | None = None, 
     return {"total": total, "limit": limit, "offset": offset, "items": [
         {**r, "window_start": r["window_start"].isoformat(), "window_end": r["window_end"].isoformat(),
          "started_at_utc": _iso(r["started_at_utc"]), "finished_at_utc": _iso(r["finished_at_utc"])} for r in rows]}
+
+
+def list_raw_files(conn, *, sha256: str | None = None, run_id: str | None = None, include_synthetic: bool = False,
+                   limit: int = DEFAULT_LIMIT, offset: int = 0) -> dict:
+    """Archived provider responses, newest first (FR-30): those with the ``sha256`` an observation names, those of a run, or both.
+
+    The same body received twice is two rows. A row is synthetic when its run is. Keys are taken out of an address and
+    its parameters before they are stored; the same rule runs again here, for a row that came in another way.
+    ``archive_path`` is left out: it can be an absolute path, which names folders of the computer that fetched the file.
+    """
+    limit, offset = _page(limit, offset, maximum=MAX_LIMIT)
+    sha, run = _text("sha256", sha256), _text("run_id", run_id)
+    if sha is None and run is None:
+        raise QueryParameterError("sha256", "is required, or run_id")
+    if sha is not None and not re.fullmatch(r"[0-9a-f]{64}", sha):
+        raise QueryParameterError("sha256", "expected 64 characters, 0-9 and a-f")
+    include_synthetic = bool(_flag("include_synthetic", include_synthetic))
+    clause = (" FROM cei.raw_file f JOIN cei.ingest_run r USING (run_id) WHERE (%s OR r.data_origin = 'real')"
+              " AND (%s::text IS NULL OR f.sha256 = %s) AND (%s::text IS NULL OR run_id = %s)")
+    params = [include_synthetic, sha, sha, run, run]
+    total = _rows(conn, "SELECT count(*) AS n" + clause, params)[0]["n"]
+    rows = _rows(conn, "SELECT f.sha256, f.source_id, f.dataset, f.station_id, f.request_url, f.request_params, f.http_status, "
+                       "f.retrieved_at_utc, f.bytes, f.observations, f.note, run_id, r.data_origin" + clause
+                       + " ORDER BY f.retrieved_at_utc DESC, f.raw_file_id DESC LIMIT %s OFFSET %s", [*params, limit, offset])
+    return {"total": total, "limit": limit, "offset": offset, "items": [
+        {**r, "request_url": redact_text(r["request_url"]), "request_params": redact_request_params(r["request_params"]),
+         "retrieved_at_utc": _iso(r["retrieved_at_utc"])} for r in rows]}
 
 
 def migration_status(conn) -> dict:

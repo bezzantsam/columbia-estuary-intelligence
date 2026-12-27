@@ -33,6 +33,8 @@ case "$*" in
   "scripts/store_release.py restore"*) step=restore; mkdir -p data/processed; echo sample > data/processed/cei.sqlite ;;
   "-m estuary_intelligence.pg load-scenes results/first_scenes") step=load-scenes ;;
   "-m estuary_intelligence.pg copy-sqlite --sqlite data/processed/cei.sqlite") step=copy-sqlite ;;
+  "-m estuary_intelligence.pg validate --records-dir results/first_scenes") step=validate ;;
+  "-m estuary_intelligence.pg validate"*) step="without the record files: $*" ;;
   "-m estuary_intelligence.pg "*) step=$3 ;;
   "-m estuary_intelligence.ingest dashboard") step=dashboard; mkdir -p outputs/dashboard
      echo page > outputs/dashboard/index.html ;;

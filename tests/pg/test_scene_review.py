@@ -10,10 +10,13 @@ import fcntl
 import hashlib
 import json
 import os
+import pty
 import resource
+import select
 import shlex
 import subprocess
 import sys
+import termios
 import threading
 import time
 
@@ -181,9 +184,10 @@ def test_the_page_tells_the_four_states_of_a_review_apart(pg_url, pg_store, reco
         address, python, dash_m, module, *arguments = shlex.split(command)
         assert (address, python, dash_m, module) == (
             "CEI_DATABASE_URL=$(scripts/pg_local.sh url)", ".venv/bin/python", "-m", "estuary_intelligence.pg")
-        assert cli.main([*arguments, "--database-url", pg_url]) == 2                   # copied without a note: refused
+        assert "--note" not in arguments                                               # the program asks for it
+        assert cli.main([*arguments, "--database-url", pg_url]) == 2                   # and refuses without a terminal
         assert not reviews_file.exists() and _stored(pg_store.db)[0] == "pending"
-    assert cli.main([*arguments[:-1], NOTE, "--database-url", pg_url]) == 0
+    assert cli.main([*arguments, "--note", NOTE, "--database-url", pg_url]) == 0
     time_shown = f"{_stored(pg_store.db)[2]:%Y-%m-%d %H:%M} UTC"
     reviewed = shown()
     assert reviewed["list"] == "Rejected" and "rejected it" in reviewed["detail"]
@@ -196,6 +200,77 @@ def test_the_page_tells_the_four_states_of_a_review_apart(pg_url, pg_store, reco
     assert _review(pg_url, PROVIDER, WIND_MATCHED, "--status", "pending") == 0
     taken_back = shown()
     assert taken_back["list"] == "Due again" and "a person set it to pending" in taken_back["detail"]
+    _review(pg_url, PROVIDER, WIND_MATCHED, "--status", "pending", "--note", NOTE)
+    _change(record, "TEST: once more")
+    load_scene_records(record, pg_store)
+    both = shown()
+    assert both["list"] == "Due again" and "The earlier review" not in both["detail"]
+    assert "a person set it to pending" in both["detail"] and "record changed after that" in both["detail"]
+    assert both["detail"].endswith(f"Their note: {NOTE}")
+
+
+# ----------------------------------------------------------------- the note that the command asks for
+
+def _in_a_terminal(tmp_path, url, answer: bytes, *arguments) -> tuple[int, str]:
+    """Run ``pg review`` in a terminal of its own and type ``answer`` when it asks. Returns exit code and screen.
+
+    Ctrl-C is pressed again after a silence, as a person would: Python can miss one in the moment it starts to wait.
+    """
+    keyboard, terminal = pty.openpty()
+    try:
+        process = subprocess.Popen(
+            [sys.executable, "-m", "estuary_intelligence.pg", "review", PROVIDER, WIND_MATCHED, *arguments,
+             "--reviews-file", str(tmp_path / "reviews.jsonl"), "--database-url", url],
+            stdin=terminal, stdout=terminal, stderr=terminal, cwd=REPO_ROOT, start_new_session=True,
+            preexec_fn=lambda: fcntl.ioctl(0, termios.TIOCSCTTY, 0),                                # so that Ctrl-C reaches it
+            env={**os.environ, "PYTHONPATH": str(REPO_ROOT / "src"), "TERM": "dumb"})
+        os.close(terminal)
+        screen, asked, silences = b"", False, 0
+        while True:
+            if not select.select([keyboard], [], [], 5)[0]:
+                silences += 1
+                if silences < 6:
+                    if asked and answer == b"\x03":
+                        os.write(keyboard, answer)
+                    continue
+                process.kill()
+                raise AssertionError(f"the command waits: {screen!r}")
+            try:
+                part = os.read(keyboard, 4096)
+            except OSError:                                         # how Linux says that the other end is closed
+                part = b""
+            if not part:
+                break
+            screen += part
+            if not asked and b"What did you see?" in screen:
+                asked = True
+                os.write(keyboard, answer)
+        return process.wait(timeout=30), screen.decode("utf-8", "replace")
+    finally:
+        os.close(keyboard)
+
+
+def test_a_typed_note_is_stored_as_it_was_typed(tmp_path, pg_url, pg_store, record):
+    """In the command itself the shell changed these characters, or ran them."""
+    typed = """TEST: 5 % haze, it's "clear" $5 $(date) `date` \\ 3 °C; done!"""
+    code, screen = _in_a_terminal(tmp_path, pg_url, typed.encode() + b"\n", "--status", "accepted")
+    assert code == 0, screen
+    assert _stored(pg_store.db)[:2] == ("accepted", typed)
+    assert _lines(tmp_path / "reviews.jsonl")[0]["note"] == typed
+
+
+@pytest.mark.parametrize("answer", [b"\n", b"  \n", b"\x04", b"\x03"], ids=["enter", "spaces", "ctrl-d", "ctrl-c"])
+def test_an_empty_answer_records_nothing(tmp_path, pg_url, pg_store, record, answer):
+    before = _stored(pg_store.db)
+    code, screen = _in_a_terminal(tmp_path, pg_url, answer, "--status", "rejected")
+    assert code == 2 and "nothing is recorded" in screen and "Traceback" not in screen
+    assert _stored(pg_store.db) == before and not (tmp_path / "reviews.jsonl").exists()
+
+
+def test_only_a_missing_note_that_is_needed_is_asked_for(tmp_path, pg_url, pg_store, record):
+    for arguments, status in ((("--status", "accepted", "--note", NOTE), 0), (("--status", "pending"), 0), (("--status", "maybe"), 2)):
+        code, screen = _in_a_terminal(tmp_path, pg_url, b"", *arguments)
+        assert code == status and "What did you see?" not in screen, screen
 
 
 # ----------------------------------------------------------------- which record is reviewed

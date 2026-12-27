@@ -51,6 +51,7 @@ _USERINFO = re.compile(r"^([a-z][a-z0-9+.\-]*://)([^/@\s]*)@", re.IGNORECASE)
 _SECRET_PAIR = re.compile(
     r"(?i)\b([a-z0-9_\-]*(?:api[_\-]?key|apikey|token|secret|password|passwd|signature|key))"
     r"(=)(?!REDACTED\b)([^&\s'\",;)]+)")
+_SECRET_NAME = re.compile(r"(?i)(key|token|secret|password|passwd|signature)$")
 
 
 def _redact_one_url(match: re.Match) -> str:
@@ -64,6 +65,13 @@ def _redact_one_url(match: re.Match) -> str:
     except ValueError:
         pass
     return url + tail
+
+
+def redact_request_params(params: dict | None) -> dict | None:
+    """Parameters of a request with the value of every one whose name ends like a credential replaced."""
+    if not params:
+        return params
+    return {k: ("REDACTED" if _SECRET_NAME.search(str(k)) else v) for k, v in redact_params(params).items()}
 
 
 def redact_text(text: Any) -> str | None:
@@ -311,12 +319,12 @@ class PgStore:
         from psycopg.types.json import Jsonb
 
         r = payload.request
-        params = redact_params(r.params) if r.params else None
+        params = redact_request_params(r.params) or None
         self.db.execute(
             "INSERT INTO cei.raw_file (sha256, source_id, dataset, station_id, request_url,"
             " request_params, http_status, retrieved_at_utc, archive_path, bytes, run_id,"
             " observations, note) VALUES (%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s)",
-            (payload.sha256, source_id, r.dataset, r.station_id, redact_url(r.url),
+            (payload.sha256, source_id, r.dataset, r.station_id, redact_text(redact_url(r.url)),
              Jsonb(params) if params is not None else None, payload.status,
              aware_utc(payload.retrieved_at_utc, "retrieved_at_utc"), payload.archive_path,
              len(payload.content), run_id, n_obs, redact_text(note)))

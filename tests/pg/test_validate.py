@@ -414,9 +414,27 @@ def test_record_file_and_scene_counts_must_agree(record_case, tmp_path):
     empty.mkdir()
     results = record_results(conn, empty)
     assert results["record_files_vs_scenes"].offending == 2            # nothing found, and one scene without its file
+    assert f"{RECORD_SCENE} has a scene row loaded from a record but no file was found" in results["record_files_vs_scenes"].examples
     # An unreadable record file is an offending row, not a crash.
     path.write_text("{ not json", encoding="utf-8")
     assert record_results(conn, directory)["record_files_vs_scenes"].failed
+
+
+def test_a_scene_from_another_folder_is_compared_with_the_file_it_names(record_case, tmp_path, monkeypatch):
+    """README section 8 loads one from outputs/. scripts/cei start checks results/first_scenes and must still start."""
+    conn, directory, record, path = record_case
+    monkeypatch.setattr(validate, "REPO_ROOT", tmp_path)
+    conn.execute("UPDATE cei.scene SET record_path = %s WHERE provider_scene_id = %s",
+                 (path.relative_to(tmp_path).as_posix(), RECORD_SCENE))
+    other = tmp_path / "other" / "S" / validate.RECORD_FILE_NAME             # the folder that is asked for has its own scene
+    other.parent.mkdir(parents=True)
+    other.write_text(json.dumps(dict(record, selection={"rule": "SYNTHETIC", "scene": dict(
+        record["selection"]["scene"], id="SYNTHETIC_TEST_S2_NOT_LOADED")})), encoding="utf-8")
+    results = record_results(conn, tmp_path / "other")
+    assert results["record_files_vs_scenes"].examples == ["SYNTHETIC_TEST_S2_NOT_LOADED has a record file but no scene row"]
+    assert "2 record file(s) read, 1 scene row(s) loaded from a record" in results["record_files_vs_scenes"].description
+    conn.execute(f"UPDATE cei.scene_feature SET water_pixel_count = 499999 WHERE scene_id = {SCENE_R}")
+    assert record_results(conn, tmp_path / "other")["record_feature_values"].failed        # it is compared, not skipped
 
 
 def test_numeric_tolerance_and_unit_conversion_helpers():

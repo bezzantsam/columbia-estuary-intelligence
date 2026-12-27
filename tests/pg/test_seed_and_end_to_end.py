@@ -461,6 +461,17 @@ def test_api_lists_the_real_scenes_by_default_and_more_with_include_synthetic(lo
     assert len(synthetic) == 4 and all(item["provider_scene_id"].startswith(SEED_PREFIX) for item in synthetic)
 
 
+def test_the_filters_of_the_demonstration_give_its_numbers_on_the_real_records(loaded):
+    """docs/iee505/DEMO.md step 3. When a scene is added, these numbers and that table change together."""
+    from estuary_intelligence.pg.api import create_app
+
+    app, chosen, totals = create_app(loaded.url), [], []
+    for filter_ in ("", "tide_direction=falling", "discharge_tidally_filtered_min=5000", "usable=true"):
+        chosen.append(filter_)                                                         # one more each time
+        totals.append(call(app, "/scenes", "&".join(filter(None, chosen))).json()["total"])
+    assert totals == [30, 9, 5, 2]
+
+
 def test_api_scenes_carry_review_status_caveat_attribution_and_units(loaded):
     """FR-25 / FR-29 on the real records: nothing is presented as reviewed or as more than a proxy."""
     from estuary_intelligence.pg.api import create_app
