@@ -43,7 +43,9 @@ first `start` then copies everything into PostgreSQL, which took 15 minutes on t
 with `scripts/install_daily_update.sh`. Only one computer should run it with the backup step.
 
 The two built pages are not in git: `.venv/bin/python -m estuary_intelligence.plume_view` makes `/app/plume` (about 9 minutes, it
-downloads the pictures), `.venv/bin/python -m estuary_intelligence.ingest dashboard` makes `/app/dashboard`.
+downloads the pictures), `.venv/bin/python -m estuary_intelligence.ingest dashboard` makes `/app/dashboard`. After a review
+`/app/plume` does not need a new build, because it asks the API for the reviews. A page that says "Human review: Not done" is from an older
+build and needs one.
 
 ## Taking it live on the internet
 

@@ -26,6 +26,9 @@ until that folder is updated:
    ```bash
    PYTHONPATH=src .venv/bin/python -m estuary_intelligence.plume_view --video outputs/plume/plume.mp4
    ```
+
+   After a review the page does not need this: `/app/plume` asks the API for the reviews. The video does,
+   if a rejected image is to disappear from it.
 4. For the database, the API and its page: `scripts/cei start`. It updates the database structure, loads the
    scenes and the new readings, and starts the API again if the code changed. It installs Python packages
    only the first time, so when `requirements.txt` or `pyproject.toml` changed, run this before it:

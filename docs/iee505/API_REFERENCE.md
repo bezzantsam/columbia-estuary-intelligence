@@ -291,8 +291,10 @@ HTML pages for a browser, without parameters.
 - `/app` has four views with an address each: `/app#overview`, `/app#scenes`, `/app#observations` and `/app#crab`. It gets
   everything from the JSON routes of this section and shows the requests it made. A chosen row under Observations shows its run
   and raw file. Synthetic rows appear only when "Include synthetic rows" is ticked, with a label. Its header links to the other two pages only when their file is there.
-- Every page has a `Content-Security-Policy`: `/app` may only call this API, and the two built pages may call nothing.
-- The pages load without a database; `/app` then says that it is not reachable.
+- `/app/plume` holds its pictures itself and asks `/scenes` which images a person reviewed, each time it is opened. An image that
+  a person rejected is not in its slideshow.
+- Every page has a `Content-Security-Policy`: `/app` and `/app/plume` may only call this API, and `/app/dashboard` may call nothing.
+- The pages load without a database; `/app` then says that it is not reachable, and `/app/plume` that the reviews are not known.
 
 ### 3.12 `GET /app/scene-preview` and `GET /app/scene-mask`
 
