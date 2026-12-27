@@ -222,6 +222,62 @@ Record paths use `r` for the parsed `first_scene_record.json`.
 
 The rules for a person's review are in `docs/iee505/DATA_MODEL.md` §3.8.
 
+#### A person's review: the rules, as of 2026-12-27
+
+Three columns hold a person's review:
+
+| Column | Type | Null? | Unit | Constraint | Meaning | Maps from |
+|---|---|---|---|---|---|---|
+| `manual_review_status` | text | no | | `pending` \| `accepted` \| `rejected`; default `pending` | human review state | `pg review`; until a person reviewed the scene, the text before the first `:` of `r.usability.manual_review` (the code only ever writes `pending: …`) |
+| `manual_review_note` | text | yes | | | what the person wrote | `pg review`; until then `r.usability.manual_review` verbatim |
+| `manual_reviewed_at_utc` | timestamptz | yes | UTC | | when a person last set the status; NULL = nobody has (migration 0010). Who it was is not stored | `pg review` |
+
+**A review belongs to the record it was made of.** `load-scenes` follows one rule (`_REVIEW_RULE` in
+`pg/scenes.py`), in the same statement that writes the scene:
+
+| The scene | What a load does with the three review columns |
+|---|---|
+| was never reviewed | takes status and note from the record |
+| was reviewed, and the record has the same SHA-256 | keeps all three |
+| was `accepted` or `rejected`, or `pending` with a person's note, and the record has another SHA-256 | sets `pending`; the note becomes `pending: the record changed after this review: <status>, <time>, of record sha256 <old hash>: <the person's note>`; the time stays |
+| was set to `pending` without a note, or is waiting for a new review | keeps all three, whatever the record |
+
+So an old review never counts for content the person did not see, and its words stay. Any change of the
+file counts, also one that does not touch the image or the numbers: the loader cannot tell which changes
+matter to a person. `load-scenes` names the scenes in that state in a line that starts with `NOTE:`, and
+`scripts/cei start` shows that line as a warning. A status set by hand in SQL, without a time, is kept by
+the same rule and marked `time not recorded` when the record changes; a review in the file below replaces it.
+
+`review` refuses when the record file on disk is not the one that is loaded, or when a changed record is
+loaded while it waits: the person looks at the files, so the stored record has to be the same. It cannot know
+which preview was looked at, so it prints the start of the record's hash and the time it was loaded.
+
+Decisions are made with `pg review`, not in the record file: a decision written into
+`usability.manual_review` by hand is taken once, and later edits of it are ignored.
+
+**Where a review is kept.** Everything else in this database can be made again from the SQLite store and the
+record files. A review cannot, so `review` also appends it to `results/scene_reviews.jsonl`, one JSON object a
+line: `provider`, `provider_scene_id`, `record_sha256`, `status`, `note`, `reviewed_at_utc`. The first review
+creates the file. **Commit it to keep the reviews. The repository is public, and so are the notes from then
+on**: no names and no email addresses in them. `load-scenes` brings the newest line of each scene (by time, not
+by place) into the database and applies the rule above to it, so a new database ends in the same state as the
+old one. The file and the database cannot differ without a word:
+
+| What happens | Result |
+|---|---|
+| the file cannot be written, or only in part | `review` leaves the file and the database as they were and says so. It writes under a lock, so two people can review at once |
+| the file is written, but the database does not confirm | `review` says so; the next `load-scenes` takes the review from the file |
+| the file has a review that is newer than the database's, or that was edited | `load-scenes` takes it and names the scene in a `NOTE:` line |
+| the database has a review that is newer than the file's, or that the file lacks | the database keeps it; `load-scenes` names the scene in a `NOTE:` line. Run `review` again to write it |
+| the file has a review of a scene that is not in the database | `load-scenes` names it in a `NOTE:` line: its record is not loaded, or the id is wrong |
+| the newest line of a scene has a date in the future | `review` refuses to add an older one, which the next load would ignore. Correct the date in the file, or the clock |
+| a line of the file cannot be read, for example after a merge conflict | `load-scenes` and `review` stop and name the line: it could be the newest decision |
+| the record gets the content back that was reviewed | the review counts again |
+
+The file belongs to the checkout, not to a database: a review made on a second database of the same checkout
+counts in the first one too. `review` prints the database it wrote to, and `--reviews-file` on `review` and
+`load-scenes` names another file for a trial.
+
 ### 3.9 `scene_check` — automated usability checks
 
 | Column | Type | Null? | Constraint | Meaning | Maps from |

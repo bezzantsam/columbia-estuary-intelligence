@@ -115,8 +115,9 @@ Points of design (`DATA_MODEL.md` §5):
 - **Natural key.** An observation is identified by source, dataset, station, variable, aggregation
   and timestamp. Writing the same key again replaces the row, which is what makes a reload
   idempotent.
-- **One table is less normalized on purpose.** `observation` is in the first normal form only. The design in third
-  normal form, and the five reasons for not using it, are in `DATA_MODEL.md` §5.11.
+- **One table is less normalized on purpose.** `observation` is in the first normal form only. A more normalized
+  design, what it would still lack for the third normal form, and the five reasons for not using it, are in
+  `DATA_MODEL.md` §5.11.
 - **Units cannot drift.** `(variable, unit)` is a foreign key to the variable table, so a stored
   value must be in its canonical unit. Where the source used another unit (scene records hold
   discharge in ft³/s), the original value and unit are stored too, and a CHECK constraint ties

@@ -1,6 +1,6 @@
 # Data model — Columbia Estuary Intelligence (PostgreSQL)
 
-Schema `cei`: 15 tables, 4 views and 4 functions, defined by the SQL files in `db/migrations/` and nothing else. Each
+Schema `cei`: 15 tables, 4 views and 4 functions (one of them in two forms), defined by the SQL files in `db/migrations/` and nothing else. Each
 file has comments that say what its columns mean. This page says how the parts fit together, which choices were made
 and why.
 
@@ -35,7 +35,7 @@ they join the two halves.
 
 ![ER diagram of the scenes](er_scenes.svg)
 
-Both show every key and the main columns. The largest gaps are in `scene` (11 of 48 columns), `scene_feature`
+Both show the primary and foreign keys between the tables drawn, and the main columns. The largest gaps are in `scene` (11 of 48 columns), `scene_feature`
 (6 of 24), `scene_condition` (10 of 19) and `scene_tide_change` (7 of 14). Every column of `observation` is in the
 diagram of section 5.11. Every table with every column is in [er_diagram.svg](er_diagram.svg), which is a reference and
 too large for a page.
@@ -87,6 +87,21 @@ One row per provider pipeline, for example `noaa_coops`: the 16 of the code regi
 One row per variable name with the only unit its values may have. 57 of the 88 also have a plausible range. The rows
 were generated from `src/estuary_intelligence/ingest/units.py`, and a test compares the two. A range only *flags* a
 reading; it never refuses one, because an odd reading can be real.
+
+On 2026-12-27 the full store held 3,825 flagged readings among 7,352,486, about 1 in 2,000. All are from the sensors of
+CMOP SATURN (`cmop_saturn`):
+
+| Variable | Flagged | Of these below zero |
+|---|---:|---:|
+| `salinity` | 1,488 | 5 |
+| `dissolved_oxygen` | 969 | 969 |
+| `dissolved_oxygen_saturation` | 969 | 969 |
+| `water_temperature` | 399 | 398 |
+
+**Oxygen below zero?** Water cannot hold less than no oxygen, so such a number cannot be right. It is what the
+provider sends; the parser converts the unit and changes nothing else. The range of both oxygen variables starts
+at 0, so `observations_screened` marks the reading `out_of_plausible_range`, and it stays in the table with that mark. Why
+the sensors report such numbers was not examined.
 
 #### `dataset_range` — bounds for one dataset
 
@@ -147,59 +162,17 @@ updates the row and keeps `scene_id`. What differs between the two kinds of reco
 `load_run_id`, `record_path` and `record_sha256` lead back to the file the row came from. The loader accepts only the
 record versions it has a mapping for (`RECORD_SCHEMA_VERSIONS` in `pg/scenes.py`).
 
-Three columns hold a person's review:
+**A person's review** is three columns: `manual_review_status` (`pending`, `accepted` or `rejected`),
+`manual_review_note` and `manual_reviewed_at_utc`, which is NULL until a person has reviewed the scene. Who it was is
+not stored.
 
-| Column | Type | Null? | Unit | Constraint | Meaning | Maps from |
-|---|---|---|---|---|---|---|
-| `manual_review_status` | text | no | | `pending` \| `accepted` \| `rejected`; default `pending` | human review state | `pg review`; until a person reviewed the scene, the text before the first `:` of `r.usability.manual_review` (the code only ever writes `pending: …`) |
-| `manual_review_note` | text | yes | | | what the person wrote | `pg review`; until then `r.usability.manual_review` verbatim |
-| `manual_reviewed_at_utc` | timestamptz | yes | UTC | | when a person last set the status; NULL = nobody has (migration 0010). Who it was is not stored | `pg review` |
+**A review lapses when the record changes.** It belongs to the record it was made of. Loading a record with another
+SHA-256 sets the scene back to `pending` and keeps the earlier review in the note; loading the same record keeps the
+review.
 
-**A review belongs to the record it was made of.** `load-scenes` follows one rule (`_REVIEW_RULE` in
-`pg/scenes.py`), in the same statement that writes the scene:
-
-| The scene | What a load does with the three review columns |
-|---|---|
-| was never reviewed | takes status and note from the record |
-| was reviewed, and the record has the same SHA-256 | keeps all three |
-| was `accepted` or `rejected`, or `pending` with a person's note, and the record has another SHA-256 | sets `pending`; the note becomes `pending: the record changed after this review: <status>, <time>, of record sha256 <old hash>: <the person's note>`; the time stays |
-| was set to `pending` without a note, or is waiting for a new review | keeps all three, whatever the record |
-
-So an old review never counts for content the person did not see, and its words stay. Any change of the
-file counts, also one that does not touch the image or the numbers: the loader cannot tell which changes
-matter to a person. `load-scenes` names the scenes in that state in a line that starts with `NOTE:`, and
-`scripts/cei start` shows that line as a warning. A status set by hand in SQL, without a time, is kept by
-the same rule and marked `time not recorded` when the record changes; a review in the file below replaces it.
-
-`review` refuses when the record file on disk is not the one that is loaded, or when a changed record is
-loaded while it waits: the person looks at the files, so the stored record has to be the same. It cannot know
-which preview was looked at, so it prints the start of the record's hash and the time it was loaded.
-
-Decisions are made with `pg review`, not in the record file: a decision written into
-`usability.manual_review` by hand is taken once, and later edits of it are ignored.
-
-**Where a review is kept.** Everything else in this database can be made again from the SQLite store and the
-record files. A review cannot, so `review` also appends it to `results/scene_reviews.jsonl`, one JSON object a
-line: `provider`, `provider_scene_id`, `record_sha256`, `status`, `note`, `reviewed_at_utc`. The first review
-creates the file. **Commit it to keep the reviews. The repository is public, and so are the notes from then
-on**: no names and no email addresses in them. `load-scenes` brings the newest line of each scene (by time, not
-by place) into the database and applies the rule above to it, so a new database ends in the same state as the
-old one. The file and the database cannot differ without a word:
-
-| What happens | Result |
-|---|---|
-| the file cannot be written, or only in part | `review` leaves the file and the database as they were and says so. It writes under a lock, so two people can review at once |
-| the file is written, but the database does not confirm | `review` says so; the next `load-scenes` takes the review from the file |
-| the file has a review that is newer than the database's, or that was edited | `load-scenes` takes it and names the scene in a `NOTE:` line |
-| the database has a review that is newer than the file's, or that the file lacks | the database keeps it; `load-scenes` names the scene in a `NOTE:` line. Run `review` again to write it |
-| the file has a review of a scene that is not in the database | `load-scenes` names it in a `NOTE:` line: its record is not loaded, or the id is wrong |
-| the newest line of a scene has a date in the future | `review` refuses to add an older one, which the next load would ignore. Correct the date in the file, or the clock |
-| a line of the file cannot be read, for example after a merge conflict | `load-scenes` and `review` stop and name the line: it could be the newest decision |
-| the record gets the content back that was reviewed | the review counts again |
-
-The file belongs to the checkout, not to a database: a review made on a second database of the same checkout
-counts in the first one too. `review` prints the database it wrote to, and `--reviews-file` on `review` and
-`load-scenes` names another file for a trial.
+`review` also appends each decision to `results/scene_reviews.jsonl`, because it cannot be made again from other files,
+and `load-scenes` reads it from there. What happens when the file and the database differ, case by case, is in
+`working-papers/COLUMN_DICTIONARY.md` §3.8, as of 2026-12-27; the code is `_REVIEW_RULE` in `pg/scenes.py`.
 
 ### 3.9 `scene_check` — automated usability checks
 
@@ -244,6 +217,14 @@ Rules enforced by CHECK constraints:
   and gust may not.
 - A conversion can be checked in the row: `value` = `original_value` × 0.028316846592 for ft³/s to m³/s. `degrees true`
   in a record and `deg_true` here are two names of one unit.
+
+**Why there is no foreign key to `observation`.** The matched value is a copy from the scene's own record file. A scene
+can be loaded before any station reading, and the record keeps what was known when the scene was processed, even if the
+provider corrects the reading later. Wind is also another product (section 4.4). The view
+`v_scene_nearest_observation` puts the copy beside the reading stored today.
+
+**A match in time is not a match in place.** The discharge is measured at Port Westward, about 56 km upstream of the area
+of the scenes (`results/first_scenes/README.md`). Each row names its station, and the system offers no interpretation.
 
 ### 3.12 `scene_tide_change` — observed water-level change before the overpass
 
@@ -418,12 +399,13 @@ The test for each table: does every column outside the key depend on the whole k
 | `raw_file` | second | `source_id` also follows from `run_id`, and `bytes` from `sha256` |
 | `scene`, `scene_feature` | second | some columns can be computed from others in the row |
 | `scene_condition`, `scene_tide_change` | **first only** | `unit` or `record_key` depends on part of the key |
-| `observation` | **first only** | seven columns depend on part of the key or on the run (below) |
+| `observation` | **first only** | seven columns depend on part of the key or on the run (below); `value` can be computed |
 
 **The choice for observations.** The first five parts of the key name a *series*. Left: the table as it was built, with
-the columns that repeat on every reading of a series. Right: the third normal form, which was **not** built.
+the columns that repeat on every reading of a series. Right: a more normalized design, which was **not** built: one row
+for each series and one for each reading.
 
-![The observation table as built beside its third normal form](er_observation_3nf.svg)
+![The observation table as built beside a more normalized design](er_observation_series.svg)
 
 | Column | Depends on | Exceptions in the store | If one row were changed alone |
 |---|---|---|---|
@@ -433,7 +415,19 @@ the columns that repeat on every reading of a series. Right: the third normal fo
 | `depth_m` | `source_id`, `dataset`, `station_id` | 0 of 1,835 pairs of dataset and station | **not caught** |
 | `vertical_datum`, `time_basis` | the series | 0 of 5,405 series | **not caught** |
 
-The exceptions were counted over all 7,344,345 rows of the owner's SQLite store on 2026-12-26.
+The exceptions were counted over all 7,344,345 rows of the owner's SQLite store on 2026-12-26. They show that the
+dependencies hold in this data. They do not prove that a provider will never move a sensor or change a unit under the
+same name.
+
+**The design on the right is not in the third normal form either.** What is still missing:
+
+- `depth_m` depends on source, dataset and station only, which is part of the key of a series. It would need a table of
+  its own.
+- `vertical_datum` and `time_basis` may depend on less than the whole series too: in the public sample both follow from
+  source and dataset alone.
+- `value` can be computed from `original_value` and `original_unit`, and in the public sample `original_unit` never
+  changes within a series. In the third normal form `value`
+  would be computed in a view, and the original unit would move to `series`.
 
 **Why the wide table was chosen, in five lines:**
 
@@ -465,7 +459,7 @@ database already holds such a value; it does not guess the right number.
 | `schema_info` | `schema_migrations` | one row per applied file with its SHA-256 |
 | views `observations_screened`, `nwfsc_dungeness_per_tow` | views of the same names | same rows; the ranges come from tables |
 | — | `source`, `variable`, `dataset_range`, `sqlite_copy` | new; the vocabulary was only in Python |
-| — | the six scene tables and `season` | new; scenes were JSON files only |
+| — | the five scene tables and `season` | new; scenes were JSON files only |
 | `bathymetry_assets` | not ported | outside the scope |
 
 SQLite stays the existing store and the fallback. Nothing here changes it.

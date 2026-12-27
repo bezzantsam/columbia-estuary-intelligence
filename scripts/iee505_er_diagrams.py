@@ -147,22 +147,23 @@ def _diagram(tables: dict, schema, layout: str = "elk", direction: str = "TB") -
     return "\n".join(out) + "\n"
 
 
-# ``observation`` repeats these on every reading although they do not depend on its time. The words say
-# where the third normal form would keep them once (DATA_MODEL.md section 5.11).
+# ``observation`` repeats these on every reading although they do not depend on its time. The words say what
+# fixes them (DATA_MODEL.md section 5.11).
 SERIES_KEY = ["source_id", "dataset", "station_id", "variable", "aggregation"]
 REPEATED = {"time_basis": "fixed by the series", "vertical_datum": "fixed by the series",
-            "depth_m": "fixed by the series", "unit": "fixed by variable", "latitude": "fixed by station",
+            "depth_m": "fixed by dataset, station", "unit": "fixed by variable", "latitude": "fixed by station",
             "longitude": "fixed by station", "data_origin": "fixed by ingest_run"}
+IN_SERIES = ["time_basis", "vertical_datum", "depth_m"]
 
 
-def _third_normal_form(schema) -> str:
-    """The table as built, and beside it the two tables that would replace it."""
+def _observation_by_series(schema) -> str:
+    """The table as built, and beside it the two tables of a more normalized design."""
     columns, primary, foreign, _ = schema
     kinds = dict(columns["observation"])
     built = _entity("observation", ALL, columns, primary, foreign)[1:]
     built = [f'{row} "{REPEATED[row.split()[1]]}"' if len(row.split()) > 1 and row.split()[1] in REPEATED else row
              for row in built]
-    in_series = SERIES_KEY + [name for name, place in REPEATED.items() if place == "fixed by the series"]
+    in_series = SERIES_KEY + IN_SERIES
     gone = set(in_series) | set(REPEATED) | {"timestamp_utc"}
     return "\n".join([
         *_head("elk", "LR"), '    observation }o..|| series : "would split into"', '    series ||--o{ reading : "has"',
@@ -180,7 +181,7 @@ def diagrams(conn) -> dict[str, str]:
     """``{file name without suffix: Mermaid source}`` for the database behind ``conn``."""
     schema = _schema(conn)
     return {"er_observations": _diagram(OBSERVATIONS, schema, "dagre", "LR"), "er_scenes": _diagram(SCENES, schema),
-            "er_observation_3nf": _third_normal_form(schema),
+            "er_observation_series": _observation_by_series(schema),
             "er_diagram": _diagram({table: ALL for table in schema[0]}, schema)}
 
 

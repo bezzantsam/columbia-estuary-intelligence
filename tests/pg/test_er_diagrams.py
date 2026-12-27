@@ -35,7 +35,7 @@ def _entities(source: str) -> dict[str, list[str]]:
 
 def test_the_committed_diagram_sources_are_what_the_schema_gives(script, pg_conn):
     drawn = script.diagrams(pg_conn)
-    assert set(drawn) == {"er_observations", "er_scenes", "er_observation_3nf", "er_diagram"}
+    assert set(drawn) == {"er_observations", "er_scenes", "er_observation_series", "er_diagram"}
     for name, source in drawn.items():
         assert (DOCS / f"{name}.mmd").read_text(encoding="utf-8") == source, \
             f"{name}.mmd is not the schema: run scripts/iee505_er_diagrams.py and render it again"
@@ -70,7 +70,7 @@ def test_every_foreign_key_is_a_line_in_the_full_diagram(script, pg_conn):
     assert lines == real
 
 
-@pytest.mark.parametrize("name", ["er_observations", "er_scenes", "er_observation_3nf", "er_diagram"])
+@pytest.mark.parametrize("name", ["er_observations", "er_scenes", "er_observation_series", "er_diagram"])
 def test_the_rendered_picture_was_made_from_the_committed_source(name):
     """No renderer runs here, so this compares the words: each table and column of the source is in the SVG."""
     source = (DOCS / f"{name}.mmd").read_text(encoding="utf-8")
