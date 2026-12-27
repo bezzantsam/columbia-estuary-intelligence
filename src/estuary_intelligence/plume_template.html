@@ -58,6 +58,9 @@
   .play { width: 100%; margin-bottom: 8px; border: 1px solid var(--accent); background: #16222a; color: var(--ink);
           border-radius: 8px; padding: 9px 12px; font: inherit; font-weight: 600; cursor: pointer; }
   .scenes small { color: var(--ink-2); font-variant-numeric: tabular-nums; }
+  #failed { color: var(--ink-2); }
+  #failed summary { padding: 4px 2px; cursor: pointer; }
+  #failed .scenes { margin-top: 6px; }
   .scenes small.bad { color: #f2a59d; font-weight: 600; }
   .card { background: var(--panel); border: 1px solid var(--line); border-radius: 10px; padding: 12px 14px; }
   .card h2 { font-size: 12px; text-transform: uppercase; letter-spacing: 0.07em; color: var(--ink-2); font-weight: 600; margin: 0 0 8px; }
@@ -98,8 +101,9 @@
       <div class="rejected" id="rejected" role="status" hidden></div>
     </div>
     <aside>
-      <button type="button" id="play" class="play" aria-pressed="false">▶ Play passes in order</button>
+      <button type="button" id="play" class="play" aria-pressed="false"></button>
       <div class="scenes" id="scenes" role="group" aria-label="Satellite pass"></div>
+      <details id="failed"><summary></summary><div class="scenes" role="group" aria-label="Rejected images"></div></details>
       <div class="card">
         <h2>At the moment of the image</h2>
         <div id="facts"></div>
@@ -124,9 +128,9 @@ const fmt = (iso, opts) => new Intl.DateTimeFormat('en-US', { timeZone: PT, ...o
 const el = id => document.getElementById(id);
 const imageOk = DATA.scenes.filter(s => !s.status.image_rejected).length;
 const pending = DATA.scenes.filter(s => s.status.review_pending).length;
-/* open on the latest pass whose image was not rejected */
-const latest = DATA.scenes.map(s => !s.status.image_rejected).lastIndexOf(true);
-const STATE = { scene: latest >= 0 ? latest : DATA.scenes.length - 1, mode: 'split', pos: 50 };
+/* the passes whose image was not rejected: the slideshow and the arrow keys go through these, and the page opens on the latest */
+const SHOW = DATA.slideshow;
+const STATE = { scene: SHOW.at(-1) ?? DATA.scenes.length - 1, mode: 'split', pos: 50 };
 
 el('sub').textContent =
   `${DATA.scenes.length} Sentinel-2 passes, ${num(DATA.width_km)} km across at ${DATA.resolution_m} m per pixel. ` +
@@ -168,9 +172,11 @@ const sceneBtns = DATA.scenes.map((s, i) => {
     : $('small', {}, [c.tide_direction ? `${c.tide_direction} tide` : null,
       c.flow_m3s !== null ? `${num(c.flow_m3s)} m³/s` : null].filter(Boolean).join(' · ')));
   b.addEventListener('click', () => { stopPlay(); STATE.scene = i; render(); });
-  el('scenes').append(b);
+  (s.status.image_rejected ? el('failed').querySelector('.scenes') : el('scenes')).append(b);
   return b;
 });
+el('failed').hidden = SHOW.length === DATA.scenes.length;
+el('failed').querySelector('summary').textContent = `${DATA.scenes.length - SHOW.length} rejected images, not in the slideshow`;
 
 function fact(label, value, sub) {
   const row = $('div', { class: 'fact' });
@@ -185,8 +191,8 @@ function render() {
   const s = DATA.scenes[STATE.scene], c = s.context;
   sceneBtns.forEach((b, i) => b.setAttribute('aria-pressed', String(i === STATE.scene)));
   const list = el('scenes'), cur = sceneBtns[STATE.scene];
-  if (cur.offsetTop < list.scrollTop || cur.offsetTop + cur.offsetHeight > list.scrollTop + list.clientHeight)
-    list.scrollTop = cur.offsetTop - list.clientHeight / 2;
+  if (list.contains(cur)) { if (cur.offsetTop < list.scrollTop || cur.offsetTop + cur.offsetHeight > list.scrollTop + list.clientHeight)
+    list.scrollTop = cur.offsetTop - list.clientHeight / 2; } else el('failed').open = true;
   document.querySelectorAll('#mode button').forEach(b => b.setAttribute('aria-pressed', String(b.dataset.mode === STATE.mode)));
   const when = fmt(s.acquired_utc, { month: 'long', day: 'numeric', year: 'numeric' });
   el('imgBase').src = s.water_colour; el('imgBase').alt = `Water-colour layer, ${when}`;
@@ -258,20 +264,29 @@ el('divider').addEventListener('keydown', ev => {
 });
 el('mode').addEventListener('click', ev => { const b = ev.target.closest('button'); if (b) { STATE.mode = b.dataset.mode; render(); } });
 document.addEventListener('keydown', ev => {
-  if (ev.key === 'ArrowDown' || ev.key === 'ArrowRight') { STATE.scene = Math.min(DATA.scenes.length - 1, STATE.scene + 1); render(); }
-  if (ev.key === 'ArrowUp' || ev.key === 'ArrowLeft') { STATE.scene = Math.max(0, STATE.scene - 1); render(); }
+  if (ev.key === 'ArrowDown' || ev.key === 'ArrowRight') step(1);
+  if (ev.key === 'ArrowUp' || ev.key === 'ArrowLeft') step(-1);
 });
+/* one passed image on or back; from a rejected one, to the next or the last passed image by date */
+function step(by, wrap = false) {
+  if (!SHOW.length) return;
+  const at = SHOW.indexOf(STATE.scene), before = SHOW.filter(i => i < STATE.scene).length;    // where a rejected one would stand
+  const to = at >= 0 ? at + by : by > 0 ? before : before - 1;
+  STATE.scene = SHOW[wrap ? to % SHOW.length : Math.max(0, Math.min(SHOW.length - 1, to))];
+  render();
+}
 /* play the passes in date order; they are separate pictures, so each one is held and then cut to the next */
 let timer = null;
 function stopPlay() { if (timer) clearInterval(timer); timer = null;
-  el('play').textContent = '▶ Play passes in order'; el('play').setAttribute('aria-pressed', 'false'); }
+  el('play').textContent = `▶ Play the ${SHOW.length} passed images in order`; el('play').setAttribute('aria-pressed', 'false'); }
 function startPlay() {
-  if (STATE.scene >= DATA.scenes.length - 1) STATE.scene = 0; else STATE.scene += 1;
-  render();
-  timer = setInterval(() => { STATE.scene = (STATE.scene + 1) % DATA.scenes.length; render(); }, 1500);
+  step(1, true);
+  timer = setInterval(() => step(1, true), 1500);
   el('play').textContent = '❚❚ Pause'; el('play').setAttribute('aria-pressed', 'true');
 }
 el('play').addEventListener('click', () => timer ? stopPlay() : startPlay());
+el('play').hidden = !SHOW.length;
+stopPlay();
 const q = new URLSearchParams(location.search);
 if (q.has('scene')) STATE.scene = Math.max(0, Math.min(DATA.scenes.length - 1, +q.get('scene')));
 if (q.has('mode')) STATE.mode = q.get('mode');

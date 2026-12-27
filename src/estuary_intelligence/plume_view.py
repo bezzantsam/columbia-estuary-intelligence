@@ -3,9 +3,10 @@
     python -m estuary_intelligence.plume_view            # outputs/plume/index.html
     python -m estuary_intelligence.plume_view --video outputs/plume/plume.mp4
 
-The video shows the same passes in date order, true colour beside water colour,
-each held still for a moment. The passes are days to months apart, so it is a
-sequence of separate pictures: nothing is blended or drawn in between them.
+The page's slideshow and the video show the passes whose image was not rejected,
+in date order, true colour beside water colour, each held still for a moment.
+The passes are days to months apart, so it is a sequence of separate pictures:
+nothing is blended or drawn in between them.
 Writing it needs the ``video`` extra (``pip install -e '.[video]'``).
 
 For each scene already recorded under ``results/first_scenes`` this reads the
@@ -21,10 +22,10 @@ Two pictures per scene, on one 30 m grid:
   Water that is bright at 1.6 um (above ``sentinel.HAZE_SWIR16_LIMIT``) is
   haze, thin cloud, sun glint or foam and is drawn flat grey instead.
 
-A scene whose image failed an automated check is marked as rejected, and none
-of its water is put on the colour scale. A scene that only lacks a station
-reading keeps its image and names the missing reading. No scene has been
-reviewed by a person until its record says so.
+A scene whose image failed an automated check is marked as rejected and folded
+away on the page; none of its water is put on the colour scale. A scene that
+only lacks a station reading keeps its image and names the missing reading. No
+scene has been reviewed by a person until its record says so.
 
 Red reflectance is an optical proxy. Suspended sediment raises it, and so do
 haze, glint, foam and a shallow bottom. It is not calibrated turbidity or
@@ -193,7 +194,7 @@ def caption_text(acquired_utc: str, context: dict) -> tuple[str, str]:
     return when, "  ·  ".join(parts)
 
 
-def video_frame(base: np.ndarray, proxy: np.ndarray, acquired_utc: str, context: dict, status: dict):
+def video_frame(base: np.ndarray, proxy: np.ndarray, acquired_utc: str, context: dict):
     """One still: true colour left, water colour right, caption strip underneath."""
     from PIL import Image, ImageDraw, ImageFont
     w, h = VIDEO_PANEL
@@ -202,9 +203,7 @@ def video_frame(base: np.ndarray, proxy: np.ndarray, acquired_utc: str, context:
         frame.paste(Image.fromarray(img).resize((w, h), Image.LANCZOS), (k * w, 0))
     draw = ImageDraw.Draw(frame)
     big, mid, small = (ImageFont.load_default(size=n) for n in (40, 24, 18))
-    right = "Rejected by automated checks: not on the colour scale" if status["image_rejected"] else \
-            "Water colour (red reflectance)"
-    for k, label in enumerate(("True colour", right)):
+    for k, label in enumerate(("True colour", "Water colour (red reflectance)")):
         box = draw.textbbox((0, 0), label, font=small)
         draw.rectangle((k * w + 12, 12, k * w + 28 + box[2], 44), fill=(12, 14, 18))
         draw.text((k * w + 20, 17), label, font=small, fill=(232, 236, 240))
@@ -221,6 +220,8 @@ def video_frame(base: np.ndarray, proxy: np.ndarray, acquired_utc: str, context:
 
 def write_video(frames: list, output: Path) -> None:
     """Encode the stills as H.264 MP4, each held VIDEO_HOLD_S seconds, hard cuts between."""
+    if not frames:
+        raise RuntimeError("no image passed the automated checks, so there is no video to write")
     try:
         import imageio_ffmpeg
     except ImportError as exc:   # the page itself does not need it
@@ -315,8 +316,8 @@ def build(results_dir: Path, output: Path, *, video: Path | None = None, session
         base = true_colour(bands)
         status = scene_status(scene["record"])
         proxy, stats = water_colour(bands, base, rejected=status["image_rejected"])
-        if video is not None:
-            frames.append(video_frame(base, proxy, scene["acquired_utc"], scene_context(scene["record"]), status))
+        if video is not None and not status["image_rejected"]:
+            frames.append(video_frame(base, proxy, scene["acquired_utc"], scene_context(scene["record"])))
         scenes.append({
             "scene_id": scene["scene_id"], "acquired_utc": scene["acquired_utc"],
             "tiles": [i["id"] for i in items],
@@ -333,6 +334,7 @@ def build(results_dir: Path, output: Path, *, video: Path | None = None, session
         "haze_colour": "#%02x%02x%02x" % HAZE_COLOUR,
         "proxy_range": PROXY_RANGE, "proxy_ramp": [[s, "#%02x%02x%02x" % c] for s, c in PROXY_RAMP],
         "places": place_fractions(grid), "scenes": scenes,
+        "slideshow": [i for i, s in enumerate(scenes) if not s["status"]["image_rejected"]],
         "attribution": "Contains modified Copernicus Sentinel data 2025–2026. Station data: NOAA CO-OPS and USGS.",
     }
     template = TEMPLATE.read_text(encoding="utf-8")
