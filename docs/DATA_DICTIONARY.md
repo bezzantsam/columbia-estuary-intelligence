@@ -245,7 +245,7 @@ box are kept as fixtures because the grammar must not read them: Coos Bay (`CB_0
 Low Water (MLLW) 1983-2001." → `unparsed`). A Willamette survey ("at Willamette River Mile 9.7")
 is also left `offset_unparsed`: the grammar accepts Columbia river miles only.
 
-Derived view `bathymetry_navd88_offsets_exact` (rebuilt by `ensure_table`; stores nothing): one
+Derived view `bathymetry_navd88_offsets_exact` (kept up to date by `ensure_table`; stores nothing): one
 row per stated river mile of each survey whose `datum_parse_status` is `exact` and whose unit is
 feet — `asset_id`, `channel_area`, `survey_date`, `datum_name`, `river_mile`, `offset_stated`,
 `offset_unit`, `direction`, `reference_text`, and `datum_height_above_navd88_ft` (the stated
@@ -292,7 +292,7 @@ disk; for eHydro ZIPs the datum is read as above and also written to `.meta.json
   versioning existed is treated as 1.0. A store whose version is newer than the code is refused,
   so older code never writes to it. Bump `SCHEMA_VERSION` with a `MIGRATIONS` entry whenever a
   table changes.
-- Views are rebuilt on every open and never change stored values:
+- Opening a store replaces a view only if its definition changed; views never change stored values:
   - `observations_screened`: every observation plus `screen_flag` (see §2.4).
   - `nwfsc_dungeness_per_tow`: one row per in-box NWFSC survey tow (`trawl_id`, `tow_date`,
     `latitude`, `longitude`, `depth_m`, `performance`) with Dungeness `crab_count`,

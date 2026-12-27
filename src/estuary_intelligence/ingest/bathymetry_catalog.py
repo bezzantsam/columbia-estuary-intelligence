@@ -148,10 +148,7 @@ def ensure_table(store: Store) -> None:
     store.db.executescript(_DDL)
     add_missing_columns(store.db, "bathymetry_assets", BATHYMETRY_COLUMNS_1_2)  # table made before 1.2
     add_missing_columns(store.db, "bathymetry_assets", BATHYMETRY_COLUMNS_1_3)  # table made before 1.3
-    have = store.db.execute("SELECT sql FROM sqlite_master WHERE type='view' "
-                            "AND name='bathymetry_navd88_offsets_exact'").fetchone()
-    if have is None or have[0] != _OFFSET_VIEW:      # rebuilt only when missing or its definition changed
-        store.db.executescript("DROP VIEW IF EXISTS bathymetry_navd88_offsets_exact;\n" + _OFFSET_VIEW + ";")
+    store.ensure_view("bathymetry_navd88_offsets_exact", _OFFSET_VIEW)
 
 
 def upsert_assets(store: Store, assets: list[BathymetryAsset]) -> int:

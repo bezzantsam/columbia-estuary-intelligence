@@ -14,6 +14,7 @@ from __future__ import annotations
 
 import csv
 import os
+import re
 import shutil
 import tempfile
 from datetime import date, datetime, timedelta, timezone
@@ -166,6 +167,10 @@ def run_sentinel_scene(*, aoi: dict, start: date, end: date, max_cloud: float, l
         item = choose_item(items, aoi, scene_id)
     except ValueError as exc:
         raise FirstSceneError(f"No scene could be selected: {exc}.") from None
+    # The id becomes a folder name, and the catalog's answer is not ours: same rule as for Planet ids.
+    found = item.get("id")
+    if not isinstance(found, str) or not re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9_-]{0,127}", found):
+        raise FirstSceneError(f"The catalog's scene id {found!r} is not a plain name; nothing was written.")
     acquired_utc = acquisition_timestamp_utc(item.get("properties", {}).get("datetime"))
 
     scene_out = Path(output_dir) / item["id"]

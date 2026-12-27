@@ -145,7 +145,8 @@ def back_up(store: Path, raw_dir: Path, now: bool, allow_shrink: bool) -> None:
     if not store.is_file():
         raise BackupError(f"no store at {store}")
     store_bytes = store.stat().st_size
-    raw_bytes = sum(p.stat().st_size for p in raw_dir.rglob("*") if p.is_file())
+    raw_files, *_ = sr.select_raw(raw_dir, include_restricted=True)      # the files pack_raw will take
+    raw_bytes = sum(p.stat().st_size for p in raw_files)
     with tempfile.TemporaryDirectory(prefix="cei-offsite-backup-") as tmp:
         # The plain copies of the store and of the raw files are never there at the same time.
         # The compressed ones are; they came to 8% of the originals on 2026-12-25, a quarter is allowed for.
