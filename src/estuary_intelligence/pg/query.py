@@ -531,20 +531,26 @@ def _scene_payload(s: dict, feature: dict | None, conditions: list[dict], tides:
 
 # --------------------------------------------------------------------------- sources, stations, variables, observations
 
-# Every series there is, or every one of %(station)s. Reading all rows to find a few thousand series takes
-# seconds, so this jumps through the index of migration 0011: from one series straight to the next larger one.
-_SERIES = """
-    WITH RECURSIVE series AS (
-        (SELECT station_id, source_id, dataset, variable, aggregation FROM cei.observation
-         WHERE %(station)s::text IS NULL OR station_id = %(station)s
-         ORDER BY station_id, source_id, dataset, variable, aggregation LIMIT 1)
-        UNION ALL
-        SELECT later.* FROM series s CROSS JOIN LATERAL (
-            SELECT o.station_id, o.source_id, o.dataset, o.variable, o.aggregation FROM cei.observation o
-            WHERE (%(station)s::text IS NULL OR o.station_id = %(station)s)
-              AND (o.station_id, o.source_id, o.dataset, o.variable, o.aggregation)
-                  > (s.station_id, s.source_id, s.dataset, s.variable, s.aggregation)
-            ORDER BY o.station_id, o.source_id, o.dataset, o.variable, o.aggregation LIMIT 1) later)"""
+def _series(order: tuple[str, ...], where: str) -> str:
+    """SQL that opens with ``series``: each source, dataset, station, variable and aggregation stored, once.
+
+    Reading every row to find a few thousand series takes seconds. This jumps from one series straight to
+    the next larger one, which is quick when an index starts with the columns in ``order``.
+    """
+    columns, last = ", ".join(f"o.{c}" for c in order), ", ".join(f"s.{c}" for c in order)
+    return f"""
+        WITH RECURSIVE series AS (
+            (SELECT {columns} FROM cei.observation o WHERE {where} ORDER BY {columns} LIMIT 1)
+            UNION ALL
+            SELECT later.* FROM series s CROSS JOIN LATERAL (
+                SELECT {columns} FROM cei.observation o WHERE {where} AND ({columns}) > ({last})
+                ORDER BY {columns} LIMIT 1) later)"""
+
+
+# In the order of the primary key, so that a database without migration 0011 is slower and not stuck.
+_ALL_SERIES = _series(("source_id", "dataset", "station_id", "variable", "aggregation"), "true")
+_STATION_SERIES = _series(("station_id", "source_id", "dataset", "variable", "aggregation"),        # index of 0011
+                          "o.station_id = %(station)s")
 # The rows `o` of series `s` that the caller may see.
 _OF_SERIES = """(o.station_id, o.source_id, o.dataset, o.variable, o.aggregation)
                 = (s.station_id, s.source_id, s.dataset, s.variable, s.aggregation)
@@ -560,7 +566,7 @@ def list_sources(conn, *, include_synthetic: bool = False) -> dict:
     """
     include_synthetic = bool(_flag("include_synthetic", include_synthetic))
     # The rows are counted in the index alone; the newest reading of a source is the newest of its series' last ones.
-    rows = _rows(conn, _SERIES + rf"""
+    rows = _rows(conn, _ALL_SERIES + rf"""
         SELECT src.source_id, src.title, src.data_origin, coalesce(st.n, 0) AS stations,
                coalesce(counted.n, 0) AS observations, newest.newest
         FROM cei.source src
@@ -575,7 +581,7 @@ def list_sources(conn, *, include_synthetic: bool = False) -> dict:
                        ORDER BY o.timestamp_utc DESC LIMIT 1) last
                    WHERE s.variable NOT LIKE '%%\_predicted' GROUP BY s.source_id) newest USING (source_id)
         WHERE %(synthetic)s OR src.data_origin = 'real'
-        ORDER BY src.source_id""", {"synthetic": include_synthetic, "station": None})
+        ORDER BY src.source_id""", {"synthetic": include_synthetic})
     return {"total": len(rows), "items": [
         {"source_id": r["source_id"], "title": r["title"], "stations": r["stations"],
          "observations": r["observations"], "newest_reading_utc": _iso(r["newest"]),
@@ -633,7 +639,7 @@ def list_series(conn, *, station_id: str, variable: str | None = None, include_s
         _canonical_unit(conn, name)
     # `g` reads the rows of a series in the order of the index, so nothing is sorted. In practice a dataset has one
     # depth and `g` is the answer; only where depths are mixed are the rows read again and split by depth.
-    rows = _rows(conn, _SERIES + f"""
+    rows = _rows(conn, _STATION_SERIES + f"""
         SELECT s.variable, s.source_id, s.dataset, s.aggregation, g.time_basis, d.depth_m, v.canonical_unit AS unit,
                g.data_origin, d.n, d.first_at, d.last_at
         FROM series s JOIN cei.variable v USING (variable)
