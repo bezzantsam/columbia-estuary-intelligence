@@ -181,8 +181,8 @@ Rules enforced by CHECK constraints:
   and gust may not.
 - `value` = `original_value` × 0.028316846592 for ft³/s to m³/s. `degrees true` in a record and `deg_true` here are two
   names of one unit. The other pairs with a rule are ft to m and cm/s to m/s, which the loader could convert and no record
-  has. Any other pair is refused, and so is an original value without its unit. A new unit needs its factor in
-  `ingest/units.py` and in a migration.
+  has. Any other pair is refused, and so is an original value without its unit or a unit without its value. A new unit
+  needs its factor in `ingest/units.py` and in a migration.
 
 **Why there is no foreign key to `observation`.** The matched value is a copy from the scene's own record file. A scene
 can be loaded before any station reading, and the record keeps what was known when the scene was processed, even if the
@@ -468,8 +468,9 @@ The runner applies the files in the order of their names, each in one transactio
 refuses to go on if an applied file has changed or is missing. The commands are in `README.md` section 5.
 
 **A migration that adds rules can stop at old rows.** Migration 0012 checks every stored row first. If one breaks a rule it
-stops, names the row and changes nothing. With 7.35 million generated observations it took 14 and 18 seconds on one Mac (2 runs,
-2026-12-27). Nobody could write observations for the last 9 to 12 of them, or read them for the last 3.5.
+stops, names the row and changes nothing. On a full copy of the real data it took 7.9 seconds on one Mac (2026-12-27).
+Until it ends nobody else can read or write observations, runs, raw files or scenes: a request of the page or a copy waits
+for it. It takes these locks at once or not at all, so it cannot end in a deadlock with them.
 
 ## 9. Synthetic seed
 

@@ -3,12 +3,32 @@
 -- (a) A scene is accepted or rejected only with a note and a time.
 -- (b) An observation and a raw file name a run of their own source.
 -- (c) A position has both coordinates or none; a failed run says why.
--- (d) A scene condition is converted only between units that have a rule.
+-- (d) A scene condition is converted only between units that have a rule, and has an original value and its
+--     unit, or neither.
 -- (e) v_scene_conditions shows when a person reviewed the scene.
 -- Applied files 0001-0011 are not edited. No stored row is changed.
 --
--- Nothing here needs superuser. The key of (b) is checked against every observation first, while others can
--- still read; after that nobody can read the table until the migration ends.
+-- Nothing here needs superuser. Nobody else can read or write these tables until the migration ends.
+
+-- ---------------------------------------------------------------------------
+-- All locks first. A copy, a load, an ingest and a request of the page take these tables in different orders,
+-- so no fixed order avoids a deadlock with all of them. This waits for one table while it holds none of the
+-- others, and takes the others only if they are free; if not, it lets go and tries again. The name of the view
+-- stands for all tables of the scenes.
+-- ---------------------------------------------------------------------------
+DO $$
+BEGIN
+    LOOP
+        BEGIN
+            LOCK TABLE cei.observation IN ACCESS EXCLUSIVE MODE;
+            LOCK TABLE cei.raw_file, cei.ingest_run, cei.v_scene_conditions IN ACCESS EXCLUSIVE MODE NOWAIT;
+            EXIT;
+        EXCEPTION WHEN lock_not_available THEN      -- the lock on observation is gone here
+            PERFORM pg_sleep(0.1);
+        END;
+    END LOOP;
+END
+$$;
 
 -- ---------------------------------------------------------------------------
 -- A stored row that breaks a rule stops the migration here, by name. It is not corrected: what is right
@@ -43,9 +63,10 @@ BEGIN
         FROM cei.ingest_run WHERE status = 'failed' AND coalesce(error, '') !~ '\S'
         UNION ALL
         SELECT format('scene_condition %s %s: %s %s became %s %s, for which there is no rule', s.provider_scene_id,
-                      c.variable, c.original_value, coalesce(c.original_unit, '(no unit)'), c.value, c.unit)
+                      c.variable, coalesce(c.original_value::text, '(no original value)'),
+                      coalesce(c.original_unit, '(no unit)'), coalesce(c.value::text, '(no value)'), c.unit)
         FROM cei.scene_condition c JOIN cei.scene s USING (scene_id)
-        WHERE value IS NOT NULL AND original_value IS NOT NULL AND NOT coalesce(
+        WHERE NOT (original_value IS NULL AND original_unit IS NULL) AND NOT coalesce(
             original_unit = unit AND value = original_value
             OR original_unit = 'degrees true' AND unit = 'deg_true' AND value = original_value
             OR original_unit IN ('ft^3/s', 'ft3/s') AND unit = 'm3/s'
@@ -103,7 +124,7 @@ ALTER TABLE cei.scene
 -- ---------------------------------------------------------------------------
 ALTER TABLE cei.scene_condition
     DROP CONSTRAINT scene_condition_conversion,
-    ADD CONSTRAINT scene_condition_conversion CHECK (value IS NULL OR original_value IS NULL OR coalesce(
+    ADD CONSTRAINT scene_condition_conversion CHECK ((original_value IS NULL AND original_unit IS NULL) OR coalesce(
         original_unit = unit AND value = original_value
         OR original_unit = 'degrees true' AND unit = 'deg_true' AND value = original_value
         OR original_unit IN ('ft^3/s', 'ft3/s') AND unit = 'm3/s'

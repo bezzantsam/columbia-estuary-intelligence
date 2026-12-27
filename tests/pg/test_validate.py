@@ -74,7 +74,7 @@ BREAKAGES = [
      [f"DELETE FROM cei.scene_condition WHERE scene_id = {SCENE_ID_A}"], 4),
     ("matched_conditions_null_or_beyond_tolerance",
      ["ALTER TABLE cei.scene_condition DROP CONSTRAINT scene_condition_matched_has_value",
-      f"UPDATE cei.scene_condition SET value = NULL, original_value = NULL "
+      f"UPDATE cei.scene_condition SET value = NULL, original_value = NULL, original_unit = NULL "
       f"WHERE scene_id = {SCENE_ID_A} AND variable = 'water_level'"], 1),
     ("matched_conditions_null_or_beyond_tolerance",
      ["ALTER TABLE cei.scene_condition DROP CONSTRAINT scene_condition_matched_has_value",
@@ -110,6 +110,9 @@ BREAKAGES = [
      ["ALTER TABLE cei.scene_condition DROP CONSTRAINT scene_condition_conversion",
       f"UPDATE cei.scene_condition SET original_unit = 'knots' "
       f"WHERE scene_id = {SCENE_ID_A} AND variable = 'wind_speed'"], 1),
+    ("condition_unit_conversion_mismatch",      # a unit of nothing
+     ["ALTER TABLE cei.scene_condition DROP CONSTRAINT scene_condition_conversion",
+      f"UPDATE cei.scene_condition SET original_value = NULL WHERE scene_id = {SCENE_ID_A} AND variable = 'wind_speed'"], 1),
     ("values_outside_hard_ranges",
      ["ALTER TABLE cei.scene_condition DROP CONSTRAINT scene_condition_tolerance_finite",
       f"UPDATE cei.scene_condition SET tolerance_minutes = 'NaN' WHERE scene_id = {SCENE_ID_A} "
@@ -222,7 +225,7 @@ def test_command_exits_non_zero_and_names_the_failed_check(scratch_url, capsys):
 
     with psycopg.connect(scratch_url) as conn:      # a matched condition set to NULL, committed
         conn.execute("ALTER TABLE cei.scene_condition DROP CONSTRAINT scene_condition_matched_has_value")
-        conn.execute(f"UPDATE cei.scene_condition SET value = NULL, original_value = NULL "
+        conn.execute(f"UPDATE cei.scene_condition SET value = NULL, original_value = NULL, original_unit = NULL "
                      f"WHERE scene_id = {SCENE_ID_A} AND variable = 'water_level'")
     assert validate.main(["--database-url", scratch_url]) == 1
     out = capsys.readouterr().out
