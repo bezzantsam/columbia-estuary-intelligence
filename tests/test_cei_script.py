@@ -11,6 +11,7 @@ import shutil
 import signal
 import socket
 import subprocess
+import sys
 import time
 
 import pytest
@@ -19,6 +20,7 @@ from estuary_intelligence.pg.api import DEFAULT_PORT
 
 BASH = "/bin/bash" if Path("/bin/bash").exists() else shutil.which("bash")     # on a Mac this is bash 3.2
 SCRIPT = Path(__file__).resolve().parents[1] / "scripts" / "cei"
+PG_LOCAL = SCRIPT.with_name("pg_local.sh")
 TOOLS = ("cat", "cksum", "cp", "dirname", "find", "grep", "mkdir", "mktemp", "nohup", "ps", "rm", "sed", "sleep", "sort",
          "tail", "tr", "xargs")
 FAKE_PYTHON = """#!/bin/sh
@@ -38,15 +40,17 @@ case "$*" in
 esac
 echo "$step" >> calls.txt
 echo "$CEI_DATABASE_URL" > url.txt
+echo "${PYTHONPATH:-}" > pythonpath.txt
 cat "$step.err" >&2 2>/dev/null
 cat "$step.out" 2>/dev/null
 test ! -f "$step.exit" || exit "$(cat "$step.exit")"
-if [ "$step" = serve ]; then : > answers; while :; do sleep 0.2; done; fi
+if [ "$step" = serve ]; then test -f mute || : > answers; while :; do sleep 0.2; done; fi
 exit 0
 """
 FAKE_PG_LOCAL = """#!/bin/sh
 case "$1" in
-  status) test -f .pgdata/postmaster.pid || exit 3 ;;
+  status) test ! -f status.exit || { echo "pg_local: 'pg_ctl' not found on PATH" >&2; exit "$(cat status.exit)"; }
+     test -f .pgdata/postmaster.pid || exit 3 ;;
   url) echo "postgresql://cei@127.0.0.1:${CEI_PG_PORT:-55432}/cei" ;;
   *) echo "pg $1" >> calls.txt
      test ! -f "pg.exit" || { echo "pg_local: server did not start; see server.log" >&2; exit 1; }
@@ -56,7 +60,7 @@ case "$1" in
 esac
 """
 FAKE_PSQL = """#!/bin/sh
-cat psql.out
+cat psql.out        # a missing file is a query that fails
 """
 # Health is ok from the moment the API runs until the test removes "answers". A download gets some text.
 FAKE_CURL = """#!/bin/sh
@@ -206,15 +210,22 @@ def test_start_stops_at_the_first_failure_with_one_plain_line(repo, step):
     (repo.path / f"{step}.exit").write_text("1")
     (repo.path / f"{step}.err").write_text('Traceback (most recent call last):\n  File "x"\nOSError: disk is full\n')
     line = one_line(repo.cei("start"))
-    assert "OSError: disk is full" in line and "outputs/run/start.log" in line
+    assert "OSError: disk is full" in line and "Correct that" not in line
+    assert "scripts/cei start again. If it fails again, show outputs/run/start.log to whoever helps you" in line
     everything = SETUP + LOAD + FROM_STORE + SERVE
     assert repo.steps() == everything[:everything.index(step) + 1]
     assert not repo.pid_file.exists()
 
 
+def test_a_python_environment_that_cannot_be_repaired_is_to_be_renamed(repo):
+    (repo.path / "venv.exit").write_text("1")
+    assert f'mv "{repo.path}/.venv" "{repo.path}/.venv-old"' in one_line(repo.cei("start"))
+
+
 def test_a_database_that_does_not_start_stops_everything(repo):
     (repo.path / "pg.exit").write_text("1")
-    assert "server did not start" in one_line(repo.cei("start"))
+    line = one_line(repo.cei("start"))
+    assert "server did not start" in line and "Restart the computer" in line
     assert repo.steps() == SETUP + ["pg start"]
 
 
@@ -234,8 +245,19 @@ def test_an_environment_without_the_database_driver_gets_it_and_is_not_made_agai
 @pytest.mark.parametrize("word", ["start", "sample"])
 def test_a_python_that_is_too_old_is_said(repo, word):
     program(repo.path, "bin/python3", "#!/bin/sh\nexit 1\n")
-    assert "Python 3.10 or newer" in one_line(repo.cei(word))
+    assert "Python 3.11 or newer" in one_line(repo.cei(word))
     assert repo.steps() == []
+
+
+@pytest.mark.parametrize("version, accepted", [((3, 10, 14), False), ((3, 11, 0), True)])
+def test_the_oldest_python_is_3_11(repo, version, accepted):
+    """The question is answered by a real Python that is told to be of this version."""
+    real = f"""exec '{sys.executable}' -c 'import sys; sys.version_info = {version}; exec(sys.argv[1])' "$2" ;;"""
+    first = '"-c import sys"*) '
+    assert first + "exit 0 ;;" in FAKE_PYTHON
+    program(repo.path, "bin/python3", FAKE_PYTHON.replace(first + "exit 0 ;;", first + real))
+    assert (repo.cei("start").returncode == 0) is accepted
+    assert (repo.steps()[:1] == ["venv"]) is accepted
 
 
 def test_missing_postgresql_is_said_before_anything_is_installed(repo):
@@ -304,7 +326,30 @@ def test_a_server_that_ends_at_once_is_reported_with_its_own_words(repo):
     (repo.path / "serve.exit").write_text("1")
     (repo.path / "serve.err").write_text("API NOT STARTED: could not bind 127.0.0.1:1 (OSError)\n")
     line = one_line(repo.cei("start"))
-    assert "API NOT STARTED: could not bind" in line and "outputs/run/api.log" in line
+    assert "API NOT STARTED: could not bind" in line and "show outputs/run/api.log to whoever helps you" in line
+
+
+def test_a_server_that_never_answers_is_a_failure(repo):
+    text = SCRIPT.read_text()
+    assert text.count("SECONDS + 60") == 1
+    program(repo.path, "scripts/cei", text.replace("SECONDS + 60", "SECONDS + 1"))      # the same, without the wait
+    (repo.path / "mute").touch()
+    line = one_line(repo.cei("start"))
+    assert "no answer after 60 seconds" in line and "outputs/run/api.log" in line
+
+
+def test_the_code_of_this_folder_is_used_wherever_the_package_was_installed_from(repo):
+    assert repo.cei("start", PYTHONPATH="/somewhere/else").returncode == 0
+    assert (repo.path / "pythonpath.txt").read_text() == "src\n"
+
+
+def test_counts_that_cannot_be_read_are_no_success(repo):
+    repo.cei("start")
+    (repo.path / "psql.out").unlink()
+    done = repo.cei("start")
+    assert "the database does not answer" in one_line(done) and "show .pgdata/server.log" in done.stderr
+    done = repo.cei("status")
+    assert "not everything runs" in one_line(done) and "cannot be read" in done.stdout
 
 
 # ------------------------------------------------------------------ other people's ports and processes
@@ -379,10 +424,30 @@ def test_stop_ends_the_server_and_the_database_and_keeps_the_data(repo):
     assert repo.steps() == []
 
 
+@pytest.mark.parametrize("command", ["stop", "status", "start"])
+def test_only_exit_3_of_pg_local_means_that_the_database_does_not_run(repo, command):
+    repo.cei("start")
+    repo.steps()
+    (repo.path / "status.exit").write_text("127")               # for example: pg_ctl is not on this terminal's PATH
+    done = repo.cei(command)
+    line = one_line(done)
+    assert "'pg_ctl' not found" in line and f"scripts/cei {command} again" in line
+    assert "not running" not in done.stdout + done.stderr
+    assert repo.steps() == []
+
+
+def test_a_database_that_does_not_stop_is_no_success(repo):
+    repo.cei("start")
+    (repo.path / "pg.exit").write_text("1")
+    line = one_line(repo.cei("stop"))
+    assert "Database: stopping" in line and "scripts/cei stop again" in line and "outputs/run/stop.log" in line
+
+
 def test_status_is_zero_only_when_healthy_and_changes_nothing(repo):
     before = sorted(p.name for p in repo.path.iterdir()) + ["elsewhere"]
     done = repo.cei("status")
-    assert done.returncode == 1 and "scripts/cei start" in done.stderr
+    line = one_line(done)
+    assert "scripts/cei start" in line and "wait for it" in line      # a first start copies for minutes
     assert sorted(p.name for p in repo.path.iterdir()) == sorted(before)
     repo.cei("start")
     repo.steps()
@@ -392,10 +457,13 @@ def test_status_is_zero_only_when_healthy_and_changes_nothing(repo):
         assert fact in done.stdout
     (repo.path / "answers").unlink()
     assert repo.cei("status").returncode == 1
-    (repo.path / "answers").touch()
+    assert repo.steps() == []
+
+
+def test_status_sees_that_the_server_is_gone(repo):
+    repo.cei("start")
     os.kill(repo.api_pid(), signal.SIGKILL)
     assert repo.cei("status").returncode == 1
-    assert repo.steps() == []
 
 
 @pytest.mark.parametrize("hours, text", [("0", "less than an hour ago"), ("5", "5 hours ago"), ("72", "3 days ago")])
@@ -408,6 +476,42 @@ def test_no_reading_yet_is_said_and_is_no_error(repo):
     (repo.path / "psql.out").write_text("30|0||\n")
     done = repo.cei("start")
     assert done.returncode == 0 and "none yet" in done.stdout
+
+
+# ------------------------------------------------------------------ pg_local.sh: is it really our database?
+
+@pytest.mark.parametrize("command, folder, running", [
+    ("/usr/bin/postgres -D {pgdata} -p 55432 -h 127.0.0.1", "{pgdata}", True),
+    ("/usr/bin/postgres -D {link} -p 55432 -h 127.0.0.1", "{link}", True),       # started by another name of the folder
+    ("sleep 90", "{pgdata}", False),
+    ("less notes about postgres", "{pgdata}", False),
+    ("/usr/bin/postgres -D {pgdata}-other -p 55432", "{pgdata}", False),
+    ("/usr/bin/postgres -D {other} -p 55432", "{other}", False),                 # .pgdata was copied with its pid file
+    ("", "{pgdata}", False),
+], ids=["ours", "ours-by-a-link", "sleep", "less", "longer-name", "copied-folder", "gone"])
+def test_a_left_over_pid_file_does_not_make_another_program_our_database(tmp_path, command, folder, running):
+    """Everything here is made up: the number, ps and pg_ctl. No process is looked at or signalled."""
+    repo = tmp_path / "repo"
+    names = {"pgdata": repo.resolve() / ".pgdata", "link": tmp_path / "link" / ".pgdata", "other": tmp_path / "other"}
+    program(repo, "scripts/pg_local.sh", PG_LOCAL.read_text())
+    for made in (names["pgdata"], names["other"]):
+        made.mkdir()
+    (tmp_path / "link").symlink_to(repo)
+    (names["pgdata"] / "PG_VERSION").write_text("17\n")
+    (names["pgdata"] / "postmaster.pid").write_text(f"4321\n{folder.format(**names)}\n1766800000\n55432\n")
+    (tmp_path / "command").write_text(command.format(**names) + "\n")
+    program(tmp_path, "bin/ps", f"#!/bin/sh\ncat '{tmp_path}/command'\n")
+    program(tmp_path, "bin/pg_ctl", f"#!/bin/sh\necho \"$*\" >> '{tmp_path}/pg_ctl.txt'\n")
+    for tool in ("cat", "dirname", "basename"):
+        (tmp_path / "bin" / tool).symlink_to(shutil.which(tool))
+
+    def pg_local(word):
+        return subprocess.run([BASH, str(repo / "scripts" / "pg_local.sh"), word], capture_output=True, text=True,
+                              timeout=30, env={"PATH": str(tmp_path / "bin")})
+    assert pg_local("status").returncode == (0 if running else 3)
+    assert pg_local("stop").returncode == 0
+    asked = (tmp_path / "pg_ctl.txt").read_text() if (tmp_path / "pg_ctl.txt").exists() else ""
+    assert (" stop" in asked) is running
 
 
 # ------------------------------------------------------------------ the page

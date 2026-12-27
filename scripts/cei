@@ -21,6 +21,7 @@ LOG="$RUN/$COMMAND.log"
 PID_FILE="$RUN/api.pid"         # four lines: process id, its start time, its port, checksum of code and address
 SAMPLE_URL=https://github.com/bezzantsam/columbia-estuary-intelligence/releases/download/data-store
 AGAIN="then run scripts/cei start again."
+RETRY="Run scripts/cei start again."
 
 fail() {
     echo "cei: $*" >&2
@@ -29,11 +30,15 @@ fail() {
 
 last_words() {      # the last line of a log, without control characters
     local words
-    words="$(tail -n 1 "$1" | tr -cd '[:print:]')"
+    words="$(tail -n 1 "$1" 2>/dev/null | tr -cd '[:print:]')"
     case "$words" in
         ""|"== "*) echo "it gave no reason" ;;
         *) echo "$words" ;;
     esac
+}
+
+give_up() {         # give_up "what happened" "what to do" log
+    fail "$1 ($(last_words "$3")). $2 If it fails again, show $3 to whoever helps you with this project."
 }
 
 begin() {           # announce a step on the screen and in the log
@@ -45,7 +50,7 @@ step() {            # step "what" "what to do if it fails" command ...
     local what="$1" next="$2"
     shift 2
     begin "$what"
-    "$@" >>"$LOG" 2>&1 || fail "$what: failed ($(last_words "$LOG")). $next Details: $LOG"
+    "$@" >>"$LOG" 2>&1 || give_up "$what: failed" "$next" "$LOG"
 }
 
 new_log() {
@@ -60,14 +65,18 @@ port_in_use() {
 # ---------------------------------------------------------------- what runs already
 
 find_database() {   # sets DB_UP, CEI_PG_PORT and CEI_DATABASE_URL
-    DB_UP=no
-    if scripts/pg_local.sh status >/dev/null 2>&1; then
-        DB_UP=yes
-        # Whatever CEI_PG_PORT says, this is where our own cluster listens. Another port could be
-        # the database of another copy of this project.
-        CEI_PG_PORT="$(sed -n 4p .pgdata/postmaster.pid)"
-        export CEI_PG_PORT
-    fi
+    local said code=0
+    said="$(scripts/pg_local.sh status 2>&1)" || code=$?
+    case "$code" in
+        0)  DB_UP=yes
+            # Whatever CEI_PG_PORT says, this is where our own cluster listens. Another port could be
+            # the database of another copy of this project.
+            CEI_PG_PORT="$(sed -n 4p .pgdata/postmaster.pid)"
+            export CEI_PG_PORT ;;
+        3)  DB_UP=no ;;
+        *)  fail "cannot tell whether the database runs (${said##*$'\n'}). If a PostgreSQL program is not found, run" \
+                "brew link postgresql@17 or use the terminal of the first start; then run scripts/cei $COMMAND again." ;;
+    esac
     CEI_DATABASE_URL="$(scripts/pg_local.sh url)"
     export CEI_DATABASE_URL
 }
@@ -121,13 +130,13 @@ show_counts() {     # scenes, observations and the newest reading: a measurement
 
 find_python() {     # the first Python that is new enough
     local name
-    for name in python3 python3.14 python3.13 python3.12 python3.11 python3.10; do
-        if command -v "$name" >/dev/null && "$name" -c 'import sys; sys.exit(sys.version_info < (3, 10))' >/dev/null 2>&1; then
+    for name in python3 python3.14 python3.13 python3.12 python3.11; do
+        if command -v "$name" >/dev/null && "$name" -c 'import sys; sys.exit(sys.version_info < (3, 11))' >/dev/null 2>&1; then
             echo "$name"
             return
         fi
     done
-    fail "Python 3.10 or newer is missing. Install it from https://www.python.org/downloads/ and run this again."
+    fail "Python 3.11 or newer is missing. Install it from https://www.python.org/downloads/ and run this again."
 }
 
 prepare_python() {
@@ -135,7 +144,8 @@ prepare_python() {
     "$PY" -c 'import psycopg, estuary_intelligence' >/dev/null 2>&1 && return
     if ! "$PY" -m pip --version >/dev/null 2>&1; then
         python="$(find_python)"
-        step "Creating the Python environment (.venv)" "Correct that, $AGAIN" "$python" -m venv .venv
+        step "Creating the Python environment (.venv)" "Set it aside with: mv \"$PWD/.venv\" \"$PWD/.venv-old\", $AGAIN" \
+            "$python" -m venv .venv
     fi
     step "Installing the Python packages (first time only, about a minute)" "Check the internet connection, $AGAIN" \
         "$PY" -m pip install --disable-pip-version-check -e ".[pg,pdf]" -r requirements.txt
@@ -160,7 +170,7 @@ copy_store() {
     begin "$what"
     echo "  (a full store of 7.3 million rows takes about 10 minutes the first time, and seconds after that)"
     "$PY" -m estuary_intelligence.pg copy-sqlite --sqlite "$STORE" 2>&1 >>"$LOG" | show_progress ||
-        fail "$what: failed ($(last_words "$LOG")). What was copied stays; run scripts/cei start to go on. Details: $LOG"
+        give_up "$what: failed" "What was copied stays. $RETRY" "$LOG"
 }
 
 code_and_address() {    # changes when the API has to be started again
@@ -207,9 +217,9 @@ start_api() {
     until healthy "$API_PORT"; do
         if ! find_api; then
             rm -f "$PID_FILE"
-            fail "the API ended right after its start ($(last_words "$RUN/api.log")). Correct that, $AGAIN Details: $RUN/api.log"
+            give_up "the API ended right after its start" "$RETRY" "$RUN/api.log"
         fi
-        [ "$SECONDS" -lt "$deadline" ] || fail "the API gives no answer after 60 seconds. Read $RUN/api.log, $AGAIN"
+        [ "$SECONDS" -lt "$deadline" ] || give_up "the API gives no answer after 60 seconds" "$RETRY" "$RUN/api.log"
         sleep 0.5
     done
 }
@@ -237,21 +247,21 @@ do_start() {
 
     prepare_python
     export PYTHONPATH=src       # the code of this folder, wherever .venv was made for
-    step "Starting the database" "Read .pgdata/server.log, $AGAIN" scripts/pg_local.sh start
-    step "Bringing the database structure up to date" "Correct that, $AGAIN" "$PY" -m estuary_intelligence.pg migrate
-    step "Loading the satellite scene records" "Restore results/first_scenes, $AGAIN" \
+    step "Starting the database" "Restart the computer, $AGAIN" scripts/pg_local.sh start
+    step "Bringing the database structure up to date" "$RETRY" "$PY" -m estuary_intelligence.pg migrate
+    step "Loading the satellite scene records" "$RETRY" \
         "$PY" -m estuary_intelligence.pg load-scenes results/first_scenes
     if [ -f "$STORE" ]; then
         copy_store
         note="$(sed -n 's/^NOTE: //p' "$LOG")"
         [ -z "$note" ] || warnings="$note"
         if [ ! -f "$DASHBOARD" ] || [ "$STORE" -nt "$DASHBOARD" ]; then
-            step "Building the dashboard page" "Correct that, $AGAIN" "$PY" -m estuary_intelligence.ingest dashboard
+            step "Building the dashboard page" "$RETRY" "$PY" -m estuary_intelligence.ingest dashboard
         fi
     else
         echo "No store of station readings here, so only the scenes are loaded; scripts/cei sample downloads a small public one."
     fi
-    step "Checking the stored data" "docs/iee505/API_REFERENCE.md section 5 explains each check. Correct that, $AGAIN" \
+    step "Checking the stored data" "docs/iee505/API_REFERENCE.md section 5 explains each check. $RETRY" \
         "$PY" -m estuary_intelligence.pg validate
     warned="$(sed -n 's/^WARN  *\([^ ]*\).*/\1/p' "$LOG" | tr '\n' ' ')"
     [ -z "$warned" ] || warnings="${warnings:+$warnings }data checks with a warning: ${warned% } (see $LOG)"
@@ -262,7 +272,7 @@ do_start() {
     echo
     echo "Columbia Estuary Intelligence is running."
     echo "  Address         $page"
-    show_counts || fail "the database does not answer. Read .pgdata/server.log, $AGAIN"
+    show_counts || give_up "the database does not answer" "$RETRY" .pgdata/server.log
     echo "  Warnings        ${warnings:-none}"
     echo "To stop it: scripts/cei stop (the data stays)."
     case "$page" in
@@ -302,7 +312,7 @@ do_status() {
     else echo "  API             runs at http://127.0.0.1:$API_PORT_NOW/ but is not healthy"; well=no
     fi
     if [ "$DB_UP" = yes ] && ! show_counts; then echo "  Stored data     cannot be read"; well=no; fi
-    [ "$well" = yes ] || fail "not everything runs. To start it: scripts/cei start"
+    [ "$well" = yes ] || fail "not everything runs. If a start is still at work in another window, wait for it; if not: scripts/cei start"
 }
 
 do_sample() {
