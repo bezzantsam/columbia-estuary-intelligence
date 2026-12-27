@@ -9,7 +9,8 @@
 #
 # The cluster lives in <repo>/.pgdata (git-ignored), listens on 127.0.0.1 only and uses
 # trust authentication with user "cei": there is no password and nothing secret here.
-# Do not put real credentials in it and do not expose the port. Port of a new start: CEI_PG_PORT (default 55432).
+# Do not put real credentials in it and do not expose the port. Port of a new start: CEI_PG_PORT (default 55432);
+# a running server keeps its port, also through reset.
 # Needs initdb, pg_ctl, psql and createdb on PATH (tested with Homebrew PostgreSQL 17).
 set -euo pipefail
 
