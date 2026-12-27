@@ -63,7 +63,7 @@ Priority: **M** = must (in scope for the term project), **S** = should (build if
 | FR-05 | Each scene shall store its acquisition time as a UTC timestamp, platform, catalog cloud cover as a 0–1 fraction with the provider's original value and unit kept beside it, record mode (live or synthetic), the automated usability result with the names of failed checks, and the manual review status. | M |
 | FR-06 | Each scene's features shall be stored in a table separate from scene metadata, linked by foreign key, and shall include the quality-mask pixel counts needed to interpret them. | M |
 | FR-07 | Each scene condition (water level, three-hour water-level change and direction per tide station, wind, tidally filtered discharge, instantaneous discharge) shall store the station, observation timestamp, value, unit, offset from the overpass in minutes, match tolerance and a matched/unmatched flag. | M |
-| FR-08 | Each scene shall have a season derived from its acquisition timestamp by a single rule that is written in the data dictionary. | M |
+| FR-08 | Each scene shall have a season derived from its acquisition timestamp by a single rule that is written in `DATA_MODEL.md` section 5.5. | M |
 | FR-09 | The schema shall reject invalid rows through constraints: foreign keys between all related tables, NOT NULL on identifying columns, and CHECK constraints on bounded or enumerated values (percentages, fractions, tide direction, record mode, review status, run status). | M |
 | FR-10 | Schema changes shall be delivered as ordered SQL migration files, and the database shall record which migrations have been applied so each is applied exactly once. | M |
 
@@ -257,7 +257,7 @@ Each criterion is decided by an automated test unless marked *manual*.
 | R5 | PostgreSQL and SQLite stores drift apart in key or upsert behaviour | Medium | Medium | FR-02 and FR-12 tie both to one key and one rule; AC-03 |
 | R6 | Scene record layout changes and the loader stores wrong or partial data | Low | High | A2; FR-15 whole-record rejection, which includes an unknown `schema_version`; FR-28 value comparison; FR-33 record version stored. A field renamed without a new version number is not caught (A2) |
 | R7 | Missing station data (for example no wind for a day) is silently filled | Low | High | FR-16; AC-09; FR-27 checks unmatched rows hold NULL |
-| R8 | Station distance weakens the meaning of a "matched" condition (the discharge gauge is about 56 km upstream of the AOI, `results/first_scenes/README.md`) | Certain | Medium | FR-07 stores the station with every condition; documented in the data dictionary; no interpretation offered |
+| R8 | Station distance weakens the meaning of a "matched" condition (the discharge gauge is about 56 km upstream of the AOI, `results/first_scenes/README.md`) | Certain | Medium | FR-07 stores the station with every condition; documented in `DATA_MODEL.md` section 3.11; no interpretation offered |
 | R9 | Only Sentinel-2 records exist, so the PlanetScope path of the model is exercised by synthetic data only | Certain | Medium | Stated in scope and in the README; FR-04 keeps the model provider-neutral; AC-04 tests the provider list |
 | R10 | Tests cannot run on a machine without PostgreSQL | Medium | Medium | NFR-09 skip with a stated reason; NFR-10 SQLite fallback; README run script |
 | R11 | Course expectations differ from what was built (for example a required hosted demo or a report format) | Unknown | Medium | Open questions below; deliverables kept modular |

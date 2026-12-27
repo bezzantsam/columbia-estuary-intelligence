@@ -37,11 +37,9 @@ versioned migrations, idempotent ingestion with lineage, a documented read API, 
 traceability from requirements to tests.
 
 Background (*owner's statement*): the project grew out of an ASU–Planet Incubator idea and an
-earlier IEE 520 salmon-forecast project. That earlier project's write-up reports that its Chinook Ridge
-model had about 9% lower error than a seasonal baseline across 11 held-out seasons. That is a
-retrospective result for a separate project, chosen after inspecting those same years, and it is
-**not** a result of this estuary system. The instructor confirmed on 2026-12-21 that the term
-project is the student's choice and that this application fits (*owner's statement*).
+earlier IEE 520 salmon-forecast project. No result of that project is a result of this estuary
+system. The instructor confirmed on 2026-12-21 that the term project is the student's choice and
+that this application fits (*owner's statement*).
 
 `[citation needed — owner]` Course concepts this project applies (requirements engineering,
 entity-relationship modelling, normalization, API design) should be cited to the course text or
@@ -171,7 +169,8 @@ pictures of a scene, and names the requests it made.
 The work reused the existing fetcher, parsers, unit conversions and scene record files; none was
 rebuilt. For this system, changes to existing code were limited to removing credential parameters from error text, in
 the fetcher and SQLite store (`src/estuary_intelligence/ingest/core.py`), the ingest command
-(`ingest/cli.py`) and the scene-time station reader (`insitu.py`). Setup and run commands, with
+(`ingest/cli.py`) and the scene-time station reader (`insitu.py`). Later fixes to the parsers belong to the research
+project around this one. Setup and run commands, with
 captured output, are in `README.md`; a demonstration of ten minutes is in `DEMO.md`.
 
 ## 6. Verification and validation

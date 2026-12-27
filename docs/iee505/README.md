@@ -297,4 +297,5 @@ suite. The scene tables, their constraints, the API and the page need PostgreSQL
 | Start script, local database script | `scripts/cei`, `scripts/pg_local.sh` |
 | Tests | `tests/pg/`, `tests/ingest/`, `tests/test_cei_script.py` |
 | Diagrams | `docs/iee505/er_*.mmd` (made by `scripts/iee505_er_diagrams.py`), `docs/iee505/architecture.mmd` |
+| Data dictionary: every column, as of 2026-12-27 | [working-papers/COLUMN_DICTIONARY.md](working-papers/COLUMN_DICTIONARY.md) |
 | Older notes, kept as a record and not updated | [working-papers/](working-papers/): access to the providers, first checks, independent verification, handoff |

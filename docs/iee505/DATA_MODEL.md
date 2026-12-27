@@ -401,9 +401,9 @@ The test for each table: does every column outside the key depend on the whole k
 | `scene_condition`, `scene_tide_change` | **first only** | `unit` or `record_key` depends on part of the key |
 | `observation` | **first only** | seven columns depend on part of the key or on the run (below); `value` can be computed |
 
-**The choice for observations.** The first five parts of the key name a *series*. Left: the table as it was built, with
-the columns that repeat on every reading of a series. Right: a more normalized design, which was **not** built: one row
-for each series and one for each reading.
+**The choice for observations.** The key without the time names a *series*: source, dataset, station, variable and
+aggregation. Left: the table as it was built, with the columns that repeat on every reading of a series. Right: a more
+normalized design, which was **not** built: one row for each series and one for each reading.
 
 ![The observation table as built beside a more normalized design](er_observation_series.svg)
 
@@ -426,8 +426,8 @@ same name.
 - `vertical_datum` and `time_basis` may depend on less than the whole series too: in the public sample both follow from
   source and dataset alone.
 - `value` can be computed from `original_value` and `original_unit`, and in the public sample `original_unit` never
-  changes within a series. In the third normal form `value`
-  would be computed in a view, and the original unit would move to `series`.
+  changes within a series. In the third normal form `value` would be computed in a view, and the original
+  unit would move to `series`.
 
 **Why the wide table was chosen, in five lines:**
 
