@@ -225,7 +225,7 @@ Each criterion is decided by an automated test unless marked *manual*.
 - Fisheries analytics: no catch rate, trend, abundance, fish location or catch prediction. The survey tows of FR-35 are stored and listed as recorded; they are not linked to scenes, and nothing is concluded from them.
 - Hosted deployment (Supabase project, public API endpoint, DNS), authentication and multi-user access control. The API runs locally.
 - Write operations through the API.
-- New scene processing, new provider pipelines, or changes to the tested parsers.
+- New scene processing, new provider pipelines, and changes to the parsers. That work belongs to the research project around this one and went on beside it.
 - The review of the scene previews itself. The system can record a review (FR-38); a person has to do it, and nobody has yet.
 - Commercial use of any kind (`docs/ACCESS_AND_ETHICS.md` item 7).
 

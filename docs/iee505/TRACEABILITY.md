@@ -15,8 +15,8 @@ How to read it:
 
 What the tests run on, so no row is read as more than it is:
 
-- The database tests run on PostgreSQL 17.12 on the development machine. Nothing has been run on a
-  hosted Supabase project; no other PostgreSQL version was available.
+- The database tests run on PostgreSQL 17.12 on the development machine and on PostgreSQL 17 on GitHub
+  (`.github/workflows/ci.yml`). Nothing has been run on a hosted Supabase project or another version.
 - Observation ingest is tested offline with recorded NOAA CO-OPS and USGS responses
   (`tests/ingest/fixtures`). Live ingest into PostgreSQL was run by hand once, on 2026-12-26 (gap 1).
 - The scene records in `results/first_scenes/` are real Sentinel-2 L2A records. Their features are
