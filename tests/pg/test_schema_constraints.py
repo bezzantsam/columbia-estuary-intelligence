@@ -654,6 +654,9 @@ REJECTED_ROWS = [
      "scene_condition_scene_id_fkey"),
     ("condition_tolerance_zero", "scene_condition", _condition, {"tolerance_minutes": 0.0, "offset_minutes": 0.0},
      "scene_condition_tolerance_minutes_check"),
+    ("condition_direction_changed_by_the_conversion", "scene_condition", _condition,
+     {"variable": "wind_direction", "unit": "deg_true", "value": 200.0, "original_value": 20.0,
+      "original_unit": "degrees true"}, "scene_condition_conversion"),
     # --- scene_tide_change ---
     ("tide_direction_against_the_sign", "scene_tide_change", _tide_change, {"direction": "rising"},
      "scene_tide_change_direction_matches"),
@@ -867,6 +870,108 @@ def test_scene_condition_inserted_before_its_station_commits_and_a_missing_one_f
     assert _count(pg_conn, "scene_condition") == 1
 
 
+# --------------------------------------------------------------------------- finite numbers (migration 0010)
+
+NOT_FINITE = (float("nan"), float("inf"), float("-inf"))
+
+
+def test_no_number_column_of_any_table_takes_nan_or_infinity(seeded_pg_url):
+    """PostgreSQL counts NaN and Infinity as > 0, and NaN as <= NaN; JSON has no word for either.
+
+    The columns come from the catalog, so one added later is covered too. Each is tried on every kind
+    of row the seed has, and on the kinds it lacks: a tide change with one reading only, a cloud cover
+    without its fraction, and an original value without its unit.
+    """
+    import psycopg
+
+    accepted = set()
+    with psycopg.connect(seeded_pg_url) as conn:
+        conn.execute("INSERT INTO cei.scene_tide_change (scene_id, source_id, station_id, record_key, lookback_hours,"
+                     " tolerance_minutes) SELECT s.scene_id, 'SYNTHETIC_SEED_tide_met', st, 'synthetic_test', 3, 10"
+                     " FROM cei.scene s, unnest(ARRAY['SYNTHETIC_SEED_TIDE_A', 'SYNTHETIC_SEED_TIDE_B']) st"
+                     " ON CONFLICT DO NOTHING")
+        columns = conn.execute(
+            "SELECT c.table_name, c.column_name FROM information_schema.columns c JOIN information_schema.tables t "
+            "USING (table_schema, table_name) WHERE c.table_schema = 'cei' AND t.table_type = 'BASE TABLE' "
+            "AND c.data_type IN ('double precision', 'real', 'numeric') ORDER BY 1, 2").fetchall()
+        assert ("scene_condition", "tolerance_minutes") in columns and ("observation", "value") in columns
+        with_it = {"at_value_m": "at_timestamp_utc = '2026-07-01T00:00:00Z'",
+                   "before_value_m": "before_timestamp_utc = '2026-07-01T00:00:00Z'",
+                   "cloud_cover_source_value": "cloud_cover_fraction = NULL", "original_value": "original_unit = NULL"}
+        for table, column in columns:
+            rows = conn.execute(f"SELECT ctid::text FROM cei.{table} ORDER BY ctid LIMIT 25").fetchall()
+            assert rows, f"the seed has no {table} row to try"
+            extra = f", {with_it[column]}" if column in with_it else ""
+            for value in NOT_FINITE:
+                for (row,) in rows:
+                    try:
+                        with conn.transaction():
+                            conn.execute(f"UPDATE cei.{table} SET {column} = %s{extra} WHERE ctid = %s::tid", (value, row))
+                            accepted.add(f"{table}.{column} takes {value}")
+                            raise psycopg.Rollback
+                    except psycopg.errors.CheckViolation:
+                        pass
+        conn.rollback()
+    assert not accepted, "\n".join(sorted(accepted))
+
+
+def test_migration_0010_applies_to_the_real_records_and_the_seed_and_names_rows_that_break_it(
+        database_factory, migrations_copy):
+    """The upgrade path: 0001-0009 with the 30 real scene records and the seed, then 0010 alone."""
+    import psycopg
+    from estuary_intelligence.pg.migrate import DEFAULT_SEED, MigrationError, connect, migrate, run_sql_file
+    from estuary_intelligence.pg.scenes import load_scene_records
+    from estuary_intelligence.pg.store import PgStore
+
+    name_0010 = MIGRATION_FILES[9]
+    assert name_0010.startswith("0010_")
+    held_back = (migrations_copy / name_0010).read_text(encoding="utf-8")
+    (migrations_copy / name_0010).write_text(          # today's loader needs the new column to write a scene
+        "ALTER TABLE cei.scene ADD COLUMN manual_reviewed_at_utc timestamptz;\n", encoding="utf-8")
+    for later in MIGRATION_FILES[10:]:
+        (migrations_copy / later).unlink()
+    url = database_factory()
+    migrate(url, migrations_copy, out=lambda text: None)
+    with PgStore(url) as store:
+        report = load_scene_records(REPO_ROOT / "results" / "first_scenes", store)
+    assert report.ok and len(report.loaded) == 30
+    conn = connect(url)
+    run_sql_file(conn, DEFAULT_SEED)
+    conn.close()
+    with psycopg.connect(url) as conn:                 # back to what 0009 left
+        conn.execute("ALTER TABLE cei.scene DROP COLUMN manual_reviewed_at_utc")
+        conn.execute("DELETE FROM cei.schema_migrations WHERE filename = %s", (name_0010,))
+        stored = "SELECT to_jsonb(c) FROM cei.scene_condition c ORDER BY scene_id, variable"
+        before = conn.execute(stored).fetchall()
+        one = "scene_id = (SELECT scene_id FROM cei.scene WHERE provider_scene_id = 'SYNTHETIC_SEED_S2_20260703_D')"
+        conn.execute(f"CREATE TABLE public.kept AS SELECT * FROM cei.scene_condition WHERE {one}")
+        conn.execute(f"UPDATE cei.scene_condition SET tolerance_minutes = 'Infinity' WHERE {one} AND variable = 'water_level'")
+        conn.execute(f"UPDATE cei.scene_condition SET original_value = value + 1, original_unit = 'degrees true'"
+                     f" WHERE {one} AND variable = 'wind_direction' AND matched")
+        conn.execute("UPDATE cei.scene_tide_change SET lookback_hours = 'NaN'"
+                     " WHERE source_id = 'SYNTHETIC_SEED_tide_met' AND station_id = 'SYNTHETIC_SEED_TIDE_A'")
+        broken = conn.execute(f"SELECT count(*) FROM cei.scene_condition WHERE {one} AND (tolerance_minutes = 'Infinity'"
+                              " OR original_unit = 'degrees true')").fetchone()[0]
+        broken += conn.execute("SELECT count(*) FROM cei.scene_tide_change WHERE lookback_hours = 'NaN'").fetchone()[0]
+    (migrations_copy / name_0010).write_text(held_back, encoding="utf-8")
+    with pytest.raises(MigrationError) as refused:
+        migrate(url, migrations_copy, out=lambda text: None)
+    message = str(refused.value)
+    assert broken >= 3 and f"{broken} stored value(s)" in message and "SYNTHETIC_SEED_S2_20260703_D" in message
+    for part in ("water_level", "tolerance_minutes", "Infinity", "wind_direction", "degrees true",
+                 "SYNTHETIC_SEED_TIDE_A", "lookback_hours", "NaN"):
+        assert part in message, message
+    with psycopg.connect(url) as conn:                 # nothing of the refused migration stayed behind
+        assert conn.execute("SELECT count(*) FROM cei.schema_migrations").fetchone()[0] == 9
+        conn.execute("UPDATE cei.scene_condition c SET tolerance_minutes = k.tolerance_minutes, original_value ="
+                     " k.original_value, original_unit = k.original_unit FROM public.kept k"
+                     " WHERE (c.scene_id, c.variable) = (k.scene_id, k.variable)")
+        conn.execute("UPDATE cei.scene_tide_change SET lookback_hours = 3 WHERE lookback_hours = 'NaN'")
+    assert migrate(url, migrations_copy, out=lambda text: None) == [name_0010]
+    with psycopg.connect(url) as conn:
+        assert conn.execute(stored).fetchall() == before
+
+
 # --------------------------------------------------------------------------- nearest_observation
 
 def _nearest(conn, at: datetime, minutes: float, *, variable="water_level", station=STATION, source=None):
@@ -928,6 +1033,38 @@ def test_nearest_observation_filters_by_variable_station_and_source_and_never_in
     for minutes in range(-15, 16):
         rows = _nearest(series, T0 + timedelta(minutes=minutes), 30)
         assert len(rows) == 1 and rows[0][1] in stored       # always a stored reading, never a blend
+
+
+def test_a_synthetic_reading_is_never_matched_to_a_real_scene(pg_url, pg_store):
+    """A SYNTHETIC reading put at the station and instant of a real scene, where no real one is stored."""
+    from estuary_intelligence.pg.scenes import load_scene_records
+
+    records = REPO_ROOT / "results" / "first_scenes"
+    assert load_scene_records(records / "S2B_T10TDS_20261021T191431_L2A" / "first_scene_record.json", pg_store).ok
+    conn = pg_store.db
+    source, station, at = conn.execute(
+        "SELECT c.source_id, c.station_id, s.acquired_utc FROM cei.scene s JOIN cei.scene_condition c USING (scene_id)"
+        " WHERE c.variable = 'water_level'").fetchone()
+    _insert(conn, "source", _source())
+    _insert(conn, "ingest_run", _run(source_id=source))
+    _insert(conn, "observation", _observation(source_id=source, station_id=station, timestamp_utc=at, value=1.23))
+    conn.commit()
+    live = conn.execute("SELECT live_matched, live_value, live_data_origin FROM cei.v_scene_nearest_observation"
+                        " WHERE variable = 'water_level'").fetchall()
+    assert live == [(False, None, None)]
+    assert _nearest(conn, at, 30, station=station) == []            # the function on its own: real unless asked
+    asked = conn.execute("SELECT value, data_origin FROM cei.nearest_observation('water_level', %s, %s,"
+                         " interval '30 minutes', NULL, 'synthetic')", (station, at)).fetchall()
+    assert asked == [(1.23, "synthetic")]
+
+
+def test_a_synthetic_scene_still_matches_the_synthetic_readings_of_the_seed(seeded_pg_url):
+    import psycopg
+
+    with psycopg.connect(seeded_pg_url) as conn:
+        found = conn.execute("SELECT live_data_origin, count(*) FROM cei.v_scene_nearest_observation"
+                             " WHERE data_origin = 'synthetic' AND recorded_matched GROUP BY 1").fetchall()
+    assert [origin for origin, _ in found] == ["synthetic"]
 
 
 def test_nearest_observation_offset_is_rounded_to_two_decimals_but_tolerance_is_not(series):

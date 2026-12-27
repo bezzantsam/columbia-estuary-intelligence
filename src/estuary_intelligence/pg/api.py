@@ -360,8 +360,8 @@ def openapi_document() -> dict:
                 "depth_m": {**depth, "description": "Bottom depth of the tow in metres; null when unknown."},
                 "performance": {"type": "string", "nullable": True, "description": "The survey's own rating of the tow."},
                 "catch_status": {"type": "string", "enum": list(query.CATCH_STATUSES), "description":
-                                 "caught: a catch is recorded. zero_inferred: none is, and catches of that year are "
-                                 "stored. unknown: no catch of that year is stored; unknown is not zero."},
+                                 "caught: a catch is recorded. zero_inferred: none is, and the catches of that day "
+                                 "were fetched. unknown: they are not known to be stored; unknown is not zero."},
                 **{name: {"type": "number", "nullable": True, "description": "As recorded; null when no catch is."}
                    for name in ("crab_count", "crab_weight_kg", "crab_cpue_kg_per_ha")},
                 **{name: {"type": "number", "nullable": True, "description":

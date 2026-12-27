@@ -69,9 +69,10 @@ TIDE_DIRECTIONS = ("rising", "falling", "steady")
 
 TOW_NOTE = ("Average the *_filled columns over the tows where they are not null. The columns without _filled "
             "are null for every tow that caught no crab, so their average leaves the empty tows out and is too "
-            "high. catch_status zero_inferred: no catch was recorded and the catches of that year are stored, so "
-            "the filled values are 0. catch_status unknown: no catch of that year is stored, so the filled values "
-            "are null; unknown is not zero. performance is the survey's own rating; no tow is left out for it.")
+            "high. catch_status zero_inferred: no catch was recorded although the catches of that day were fetched, "
+            "so the filled values are 0, each only if its own variable was fetched. catch_status unknown: the "
+            "catches of that day are not known to be stored, so the filled values are null; unknown is not zero. "
+            "performance is the survey's own rating; no tow is left out for it.")
 CATCH_STATUSES = ("caught", "zero_inferred", "unknown")
 
 FEATURE_NOTE = ("Unvalidated reflectance proxies, returned as stored. No physical quantity has been "

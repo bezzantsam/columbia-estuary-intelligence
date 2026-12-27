@@ -52,7 +52,7 @@ def _load_pg(url, rows, origin="real"):
         run_id = store.start_run(SOURCE, "backfill", date(2019, 1, 1), date(2022, 12, 31))
         store.upsert_observations(rows, run_id)
         store.commit()
-        store.finish_run(run_id, "succeeded", 0, len(rows))
+        store.finish_run(run_id, "succeeded", 2, len(rows))        # a fetch: one haul and one catch request
 
 
 @pytest.fixture
@@ -143,6 +143,91 @@ def test_the_view_reads_the_observations_three_times_not_once_per_tow(both, sele
             yield from scans(child)
 
     assert list(scans(plan[0]["Plan"])) == [1, 1, 1]
+
+
+# ----------------------------------------------------------------- what was never copied is not a zero
+
+FILLED = ("crab_count_filled", "crab_weight_kg_filled", "crab_cpue_kg_per_ha_filled")
+
+
+@pytest.fixture
+def lite_2022(tmp_path):
+    """A SQLite store with one finished run holding the captured 2022 hauls and catches."""
+    _, hauls, catches = _parsed()
+    path = tmp_path / "cei.sqlite"
+    lite = Store(path)
+    run_id = lite.start_run(SOURCE, "backfill", date(2022, 1, 1), date(2022, 12, 31))
+    lite.upsert_stations(hauls.stations)
+    lite.upsert_observations([*hauls.observations, *catches.observations], run_id)
+    lite.finish_run(run_id, "succeeded", 2, len(hauls.observations) + len(catches.observations))
+    lite.close()
+    return path
+
+
+def _copy(path, url, *arguments) -> None:
+    from estuary_intelligence.pg import cli
+
+    assert cli.main(["copy-sqlite", "--sqlite", str(path), "--source", SOURCE, "--database-url", url, *arguments]) == 0
+
+
+def test_a_catch_variable_that_was_never_copied_is_unknown_not_zero(pg_url, lite_2022):
+    _copy(lite_2022, pg_url, "--variable", "bottom_temperature", "--variable", "dungeness_crab_count")
+    tows = {t["trawl_id"]: t for t in _all_tows(pg_url)}
+    assert set(tows) == IN_BOX
+    for trawl_id in EMPTY:
+        assert [tows[trawl_id][c] for c in FILLED] == [0, None, None]
+        assert tows[trawl_id]["catch_status"] == "zero_inferred"
+    _copy(lite_2022, pg_url)                                         # everything: now each column is known
+    tows = {t["trawl_id"]: t for t in _all_tows(pg_url)}
+    assert all([tows[t][c] for c in FILLED] == [0, 0, 0] for t in EMPTY)
+
+
+def test_a_part_of_the_year_whose_catches_were_never_copied_is_unknown_not_zero(pg_url, lite_2022):
+    """All hauls of 2022, but the catches from 1 September on only: the tows of August are unknown."""
+    crab = [a for v in ("count", "weight", "cpue") for a in ("--variable", f"dungeness_crab_{v}")]
+    _copy(lite_2022, pg_url, "--variable", "bottom_temperature")
+    _copy(lite_2022, pg_url, "--start", "2022-09-01", "--end", "2022-12-31", *crab)
+    tows = _all_tows(pg_url)
+    august = {t["trawl_id"] for t in tows if t["tow_date"] < "2022-09-01"}
+    assert {t["trawl_id"] for t in tows} == IN_BOX and EMPTY <= august
+    assert {(t["catch_status"], *(t[c] for c in FILLED)) for t in tows if t["trawl_id"] in august} == {
+        ("unknown", None, None, None)}
+    assert {t["trawl_id"] for t in tows if t["catch_status"] == "caught"} == CAUGHT - august != set()
+    _copy(lite_2022, pg_url, "--start", "2022-01-01", "--end", "2022-08-31", *crab)      # now August as well
+    assert {t["trawl_id"] for t in _all_tows(pg_url) if t["catch_status"] == "zero_inferred"} == EMPTY
+
+
+def test_a_catch_of_another_species_does_not_make_the_crab_zero(pg_url, survey):
+    hauls = [r for r in survey if r.dataset == "haul"]
+    other = [replace(r, variable="bottom_temperature", unit="degC", value=1.0) for r in survey
+             if r.dataset == "catch" and r.variable == "dungeness_crab_weight"]
+    _load_pg(pg_url, [*hauls, *other])                               # SYNTHETIC stand-in for a second species
+    assert {t["catch_status"] for t in _all_tows(pg_url)} == {"unknown"}
+
+
+def test_the_sqlite_loader_never_stores_hauls_without_the_catches_of_their_days(tmp_path):
+    """Why the SQLite view needs no such rule: one window is one transaction, hauls and catches together."""
+    from estuary_intelligence.ingest.core import run_source
+    from estuary_intelligence.ingest.sources.nwfsc_trawl import NwfscTrawl
+    from ingest.test_nwfsc_trawl import HAUL_FIX, fetch_one, fixture_bytes
+
+    class CatchesFail:
+        def get(self, request):
+            if request.dataset == "catch":
+                raise RuntimeError("SYNTHETIC test failure of the catch request")
+            return fetch_one(NwfscTrawl(), request, fixture_bytes(HAUL_FIX))[0]
+
+    lite = Store(tmp_path / "cei.sqlite")
+    with pytest.raises(RuntimeError, match="SYNTHETIC test failure"):
+        run_source(NwfscTrawl(), date(2022, 1, 1), date(2022, 12, 31), lite, CatchesFail())
+    assert lite.db.execute("SELECT count(*) FROM observations").fetchone()[0] == 0
+    assert _sqlite_view(lite)[1] == []
+    lite.close()
+    _, _, catches = _parsed()                                        # and a stored catch always has all three
+    by_tow = {}
+    for row in catches.observations:
+        by_tow.setdefault(row.station_id, set()).add(row.variable)
+    assert set(by_tow) == CAUGHT and all(len(v) == 3 for v in by_tow.values())
 
 
 # ----------------------------------------------------------------- the route
