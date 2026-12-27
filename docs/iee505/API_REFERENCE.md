@@ -198,7 +198,7 @@ What one station has: one item for each dataset and depth of each variable. **Re
 `variable`.
 
 `observations` counts the stored rows, those with a `null` value included. To read one series alone, pass its `dataset` to
-`/observations`, or its `depth_m` as both `depth_min` and `depth_max`. No pages. An unknown station gives an empty list.
+`/observations`, or its `depth_m`, if it has one, as both `depth_min` and `depth_max`. No pages. An unknown station gives an empty list.
 
 `GET /series?station_id=saturn02&variable=salinity`, from a database that holds one week of the
 `cmop_saturn` source (17 to 23 October 2025). **These are real rows**; the first of the six items:
