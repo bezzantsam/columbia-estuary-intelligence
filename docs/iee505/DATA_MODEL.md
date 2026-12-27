@@ -520,12 +520,18 @@ old one. The file and the database cannot differ without a word:
 
 | What happens | Result |
 |---|---|
-| the file cannot be written | `review` leaves the database as it was and says so |
+| the file cannot be written, or only in part | `review` leaves the file and the database as they were and says so. It writes under a lock, so two people can review at once |
 | the file is written, but the database does not confirm | `review` says so; the next `load-scenes` takes the review from the file |
-| the file has a review that is newer than the database's, or that was edited | `load-scenes` takes it and prints `review taken from …` |
+| the file has a review that is newer than the database's, or that was edited | `load-scenes` takes it and names the scene in a `NOTE:` line |
 | the database has a review that is newer than the file's, or that the file lacks | the database keeps it; `load-scenes` names the scene in a `NOTE:` line. Run `review` again to write it |
+| the file has a review of a scene that is not in the database | `load-scenes` names it in a `NOTE:` line: its record is not loaded, or the id is wrong |
+| the newest line of a scene has a date in the future | `review` refuses to add an older one, which the next load would ignore. Correct the date in the file, or the clock |
 | a line of the file cannot be read, for example after a merge conflict | `load-scenes` and `review` stop and name the line: it could be the newest decision |
 | the record gets the content back that was reviewed | the review counts again |
+
+The file belongs to the checkout, not to a database: a review made on a second database of the same checkout
+counts in the first one too. `review` prints the database it wrote to, and `--reviews-file` on `review` and
+`load-scenes` names another file for a trial.
 
 ### 3.9 `scene_check` — automated usability checks
 

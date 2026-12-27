@@ -5,10 +5,12 @@ record; the notes are test text. No scene of the repository is marked as reviewe
 """
 from __future__ import annotations
 
-from datetime import datetime, timedelta
+from datetime import datetime, timedelta, timezone
+import fcntl
 import hashlib
 import json
 import os
+import resource
 import subprocess
 import sys
 import threading
@@ -19,7 +21,7 @@ import pytest
 from estuary_intelligence.pg import api, cli, scenes, validate
 from estuary_intelligence.pg.query import connect_readonly
 from estuary_intelligence.pg.scenes import load_scene_records
-from estuary_intelligence.pg.store import PgStore, iso_z
+from estuary_intelligence.pg.store import PgStore, describe, iso_z
 
 from ._readlayer_fixtures import call
 from .conftest import REPO_ROOT
@@ -45,6 +47,11 @@ def _load(url, record) -> int:
     return cli.main(["load-scenes", str(record), "--database-url", url])
 
 
+def _notes(capsys) -> list[str]:
+    """The lines that scripts/cei start shows as warnings."""
+    return [line for line in capsys.readouterr().err.splitlines() if line.startswith("NOTE: ")]
+
+
 def _stored(conn) -> tuple:
     row = conn.execute("SELECT manual_review_status, manual_review_note, manual_reviewed_at_utc, record_sha256 "
                        "FROM cei.scene WHERE provider_scene_id = %s", (WIND_MATCHED,)).fetchone()
@@ -65,14 +72,15 @@ def test_the_command_records_a_review_and_prints_what_changed(pg_url, pg_store, 
     assert _review(pg_url, PROVIDER, WIND_MATCHED, "--status", "accepted", "--note", NOTE) == 0
     status, note, reviewed_at, _ = _stored(pg_store.db)
     assert (status, note) == ("accepted", NOTE) and reviewed_at is not None
-    was, now, kept = capsys.readouterr().out.splitlines()
+    database, was, now, kept = capsys.readouterr().out.splitlines()
+    assert database == f"database: {describe(pg_store.db)}"
     assert WIND_MATCHED in was and "was pending" in was and "inspect the preview" in was
     assert WIND_MATCHED in now and "now accepted" in now and NOTE in now
     sha, loaded_at = pg_store.db.execute("SELECT record_sha256, loaded_at_utc FROM cei.scene").fetchone()
     assert f"record {sha[:8]}" in now and iso_z(loaded_at) in now        # which record it was
     assert "scene_reviews.jsonl" in kept and "commit" in kept and "public" in kept
     assert _review(pg_url, PROVIDER, WIND_MATCHED, "--status", "rejected", "--note", "TEST: haze") == 0
-    was, now, _ = capsys.readouterr().out.splitlines()
+    _, was, now, _ = capsys.readouterr().out.splitlines()
     assert "was accepted" in was and NOTE in was and "now rejected" in now
 
 
@@ -105,7 +113,7 @@ def test_a_changed_record_makes_the_scene_pending_and_keeps_the_earlier_review_i
     old_sha = _change(record, "TEST: other content")
     capsys.readouterr()
     assert _load(pg_url, record) == 0
-    (line,) = [x for x in capsys.readouterr().err.splitlines() if x.startswith("NOTE: ")]    # scripts/cei shows these
+    (line,) = _notes(capsys)
     assert "need a new review" in line and WIND_MATCHED in line
     status, note, when, sha = _stored(pg_store.db)
     assert status == "pending" and when == reviewed_at and sha != old_sha
@@ -255,11 +263,9 @@ def test_a_review_comes_back_on_a_new_database(pg_url, pg_store, record, databas
     capsys.readouterr()
     url, stored = _new_database(database_factory, record)
     assert stored == _stored(pg_store.db) and stored[:2] == ("accepted", NOTE)
-    said = capsys.readouterr()
-    assert WIND_MATCHED in said.out and "taken from" in said.out and "NOTE" not in said.err
-    assert _load(url, record) == 0
-    said = capsys.readouterr()
-    assert "taken from" not in said.out and "NOTE" not in said.err          # nothing new, nothing to say
+    (line,) = _notes(capsys)
+    assert "taken from" in line and "scene_reviews.jsonl" in line and WIND_MATCHED in line
+    assert _load(url, record) == 0 and _notes(capsys) == []                  # nothing new, nothing to say
 
 
 @pytest.mark.parametrize("arguments", [("accepted", "--note", NOTE), ("rejected", "--note", "TEST: haze"),
@@ -317,7 +323,7 @@ def test_a_review_that_only_the_database_has_is_kept_and_named(pg_url, pg_store,
         leave()
         capsys.readouterr()
         assert _load(pg_url, record) == 0 and _stored(pg_store.db) == stored
-        (line,) = [x for x in capsys.readouterr().err.splitlines() if x.startswith("NOTE: ")]
+        (line,) = _notes(capsys)
         assert WIND_MATCHED in line and "only in this database" in line and "review" in line
 
 
@@ -345,6 +351,101 @@ def test_a_file_that_cannot_be_written_leaves_the_database_as_it_was(pg_url, pg_
     assert captured.out == "" and len(captured.err.splitlines()) == 1
     assert "scene_reviews.jsonl" in captured.err and "not recorded" in captured.err
     assert _stored(pg_store.db) == before
+
+
+@pytest.mark.parametrize("fault", ["disk full after 40 bytes", "fsync"])
+def test_a_failed_write_leaves_the_file_exactly_as_it_was(pg_url, pg_store, record, reviews_file, monkeypatch, capsys,
+                                                          fault):
+    """A part of a line would stop every later load; a whole one would count although `review` said it does not."""
+    def fsync_fails(fd):
+        raise OSError(5, "TEST: input/output error")
+
+    _review(pg_url, PROVIDER, WIND_MATCHED, "--status", "accepted", "--note", NOTE)
+    reviews_file.write_bytes(reviews_file.read_bytes().rstrip(b"\n"))         # the harder case: two writes in one
+    before, stored = reviews_file.read_bytes(), _stored(pg_store.db)
+    reject = (pg_url, PROVIDER, WIND_MATCHED, "--status", "rejected", "--note", "TEST: haze")
+    capsys.readouterr()
+    limits = resource.getrlimit(resource.RLIMIT_FSIZE)
+    with monkeypatch.context() as patch:
+        if fault == "fsync":
+            patch.setattr(os, "fsync", fsync_fails)
+        else:
+            resource.setrlimit(resource.RLIMIT_FSIZE, (len(before) + 40, limits[1]))
+        try:
+            code = _review(*reject)
+        finally:
+            resource.setrlimit(resource.RLIMIT_FSIZE, limits)
+    captured = capsys.readouterr()
+    assert code == 2 and len(captured.err.splitlines()) == 1 and "cannot write" in captured.err
+    assert reviews_file.read_bytes() == before and _stored(pg_store.db) == stored
+    assert _review(*reject) == 0 and _load(pg_url, record) == 0             # "repeat it when that works"
+    assert _stored(pg_store.db)[0] == "rejected"
+
+
+def test_a_review_waits_while_another_one_writes(pg_url, pg_store, record, reviews_file):
+    """Taking back a failed write must not cut off the line of another reviewer."""
+    code = []
+    review = threading.Thread(target=lambda: code.append(
+        _review(pg_url, PROVIDER, WIND_MATCHED, "--status", "accepted", "--note", NOTE)))
+    with reviews_file.open("ab") as other:
+        fcntl.flock(other, fcntl.LOCK_EX)
+        review.start()
+        review.join(1)
+        assert review.is_alive() and reviews_file.read_bytes() == b""
+    review.join(20)
+    assert code == [0] and [x["status"] for x in _lines(reviews_file)] == ["accepted"]
+
+
+def test_a_trial_with_its_own_file_leaves_the_reviews_alone(pg_url, pg_store, record, reviews_file, tmp_path,
+                                                            database_factory, capsys):
+    """The file belongs to the checkout, not to the database, so a second database needs a second file."""
+    _review(pg_url, PROVIDER, WIND_MATCHED, "--status", "rejected", "--note", "TEST: haze")
+    mine, trial, second = reviews_file.read_bytes(), tmp_path / "trial.jsonl", database_factory(migrated=True)
+    load = ["load-scenes", str(record), "--reviews-file", str(trial), "--database-url", second]
+    assert cli.main(load) == 0 and _notes(capsys) == []
+    assert _review(second, PROVIDER, WIND_MATCHED, "--status", "accepted", "--note", "TEST only trying the command",
+                   "--reviews-file", str(trial)) == 0
+    said = capsys.readouterr().out
+    with PgStore(second) as store:
+        assert _stored(store.db)[0] == "accepted" and f"database: {describe(store.db)}" in said
+    assert "trial.jsonl" in said and "commit" not in said
+    assert [x["note"] for x in _lines(trial)] == ["TEST only trying the command"] and reviews_file.read_bytes() == mine
+    assert cli.main(load) == 0 and _load(pg_url, record) == 0 and _notes(capsys) == []
+    assert _stored(pg_store.db)[0] == "rejected"
+
+
+def test_a_review_dated_in_the_future_stops_a_new_one_until_its_date_is_corrected(pg_url, pg_store, record, reviews_file,
+                                                                                 capsys):
+    """By a wrong clock or a typing error. The next load would put it back over every decision made since."""
+    _review(pg_url, PROVIDER, WIND_MATCHED, "--status", "accepted", "--note", NOTE)
+    (line,) = _lines(reviews_file)
+    ahead = {**line, "reviewed_at_utc": iso_z(datetime.now(timezone.utc) + timedelta(hours=1))}
+    reviews_file.write_text(json.dumps(ahead) + "\n", encoding="utf-8")
+    assert _load(pg_url, record) == 0
+    before, stored = reviews_file.read_bytes(), _stored(pg_store.db)
+    reject = (pg_url, PROVIDER, WIND_MATCHED, "--status", "rejected", "--note", "TEST: haze")
+    capsys.readouterr()
+    assert _review(*reject) == 2
+    captured = capsys.readouterr()
+    assert captured.out == "" and len(captured.err.splitlines()) == 1
+    assert ahead["reviewed_at_utc"] in captured.err and "scene_reviews.jsonl" in captured.err
+    assert reviews_file.read_bytes() == before and _stored(pg_store.db) == stored
+    reviews_file.write_text(json.dumps(line) + "\n", encoding="utf-8")        # as the message says; no load needed
+    assert _review(*reject) == 0 and _load(pg_url, record) == 0
+    assert _stored(pg_store.db)[:2] == ("rejected", "TEST: haze")
+
+
+def test_a_line_whose_scene_is_not_in_the_database_is_named(pg_url, pg_store, record, reviews_file, capsys):
+    _review(pg_url, PROVIDER, WIND_MATCHED, "--status", "accepted", "--note", NOTE)
+    (line,) = _lines(reviews_file)
+    with reviews_file.open("a", encoding="utf-8") as file:
+        for wrong in ({"provider_scene_id": "TEST_TYPED_WRONG"}, {"provider": "TEST_sentinel"}):
+            file.write(json.dumps({**line, **wrong}) + "\n")
+    capsys.readouterr()
+    assert _load(pg_url, record) == 0
+    (note,) = _notes(capsys)
+    assert f"{PROVIDER}/TEST_TYPED_WRONG" in note and f"TEST_sentinel/{WIND_MATCHED}" in note
+    assert f"{PROVIDER}/{WIND_MATCHED}" not in note
 
 
 def test_a_database_that_does_not_confirm_gets_the_review_from_the_file(pg_url, pg_store, record, monkeypatch, capsys):
@@ -393,15 +494,24 @@ def test_in_the_log_of_scripts_cei_the_reason_is_the_last_line(database_factory,
     broken.write_text("{}", encoding="utf-8")
     log = tmp_path / "start.log"
     with log.open("w") as out:
-        code = subprocess.run([sys.executable, "-m", "estuary_intelligence.pg", "load-scenes", str(broken)], stdout=out,
+        code = subprocess.run([sys.executable, "-m", "estuary_intelligence.pg", "load-scenes", str(broken),
+                               "--reviews-file", str(tmp_path / "scene_reviews.jsonl")], stdout=out,
                               stderr=subprocess.STDOUT, timeout=60, cwd=REPO_ROOT, env={
                                   **os.environ, "PYTHONPATH": "src", "CEI_DATABASE_URL": database_factory(migrated)},
                               ).returncode
     assert code == (1 if migrated else 2) and words in log.read_text(encoding="utf-8").splitlines()[-1]
 
 
-def test_the_reviews_file_of_the_repository_is_never_the_one_of_a_test(reviews_file):
-    assert scenes.REVIEWS_FILE == reviews_file and scenes.REPO_ROOT not in reviews_file.parents
+@pytest.fixture(scope="module")
+def file_in_a_module_fixture():
+    return scenes.REVIEWS_FILE
+
+
+def test_the_reviews_file_of_the_repository_is_never_the_one_of_a_test(file_in_a_module_fixture, reviews_file):
+    """Also not in a fixture of a wider scope, which runs before ``reviews_file``."""
+    assert scenes.REVIEWS_FILE == reviews_file != file_in_a_module_fixture
+    for path in (reviews_file, file_in_a_module_fixture):
+        assert REPO_ROOT not in path.parents
 
 
 @pytest.mark.parametrize("arguments, words", [

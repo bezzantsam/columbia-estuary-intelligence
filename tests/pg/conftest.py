@@ -26,7 +26,7 @@ Fixtures:
 
 ``reviews_file`` (function, used by every test here)
     Where ``review`` writes and ``load-scenes`` reads in this test. Never ``results/scene_reviews.jsonl``,
-    which holds the work of a person.
+    which holds the work of a person. A test that starts a process passes ``--reviews-file``.
 
 Helpers (plain functions): ``counts``, ``load_seed``, ``run_fixture_ingest``.
 """
@@ -58,6 +58,16 @@ def _where(url: str) -> str:
 def _with_database(url: str, name: str) -> str:
     from psycopg.conninfo import conninfo_to_dict, make_conninfo
     return make_conninfo(**{**conninfo_to_dict(url), "dbname": name})
+
+
+@pytest.fixture(scope="session", autouse=True)
+def _no_test_sees_the_real_reviews(tmp_path_factory):
+    """For what runs before ``reviews_file``: fixtures of a module load scenes too."""
+    from estuary_intelligence.pg import scenes
+
+    with pytest.MonkeyPatch.context() as patch:
+        patch.setattr(scenes, "REVIEWS_FILE", tmp_path_factory.mktemp("reviews") / "scene_reviews.jsonl")
+        yield
 
 
 @pytest.fixture(autouse=True)
