@@ -17,6 +17,8 @@ import os
 from pathlib import Path
 import re
 import shutil
+import threading
+import time
 import uuid
 
 import pytest
@@ -700,6 +702,11 @@ REJECTED_ROWS = [
      {"value": 1.0, "original_value": 1.0, "original_unit": "ft"}, "scene_condition_conversion"),
     ("condition_original_value_without_its_unit", "scene_condition", _condition,
      {"value": 1.0, "original_value": 3.0}, "scene_condition_conversion"),
+    ("condition_unit_without_an_original_value", "scene_condition", _condition,
+     {"value": 1.0, "original_unit": "m"}, "scene_condition_conversion"),
+    ("condition_unmatched_with_an_original_unit", "scene_condition", _condition,
+     {"matched": False, "value": None, "matched_timestamp_utc": None, "offset_minutes": None, "original_unit": "m"},
+     "scene_condition_conversion"),
     ("condition_unknown_station", "scene_condition", _condition, {"station_id": "SYNTHETIC_TEST_NO_STATION"},
      "scene_condition_station_fk"),
     ("condition_for_a_scene_that_does_not_exist", "scene_condition", _condition, {"scene_id": -1},
@@ -1055,6 +1062,14 @@ def test_migration_0010_applies_to_the_real_records_and_the_seed_and_names_rows_
         assert conn.execute(stored).fetchall() == before
 
 
+def _hold_back_0012(migrations_copy: Path) -> Path:
+    """Leave 0001-0011 in the copy; the file that is returned puts 0012 there when it is renamed to ``.sql``."""
+    for later in MIGRATION_FILES[12:]:
+        (migrations_copy / later).unlink()
+    assert MIGRATION_FILES[11].startswith("0012_")
+    return (migrations_copy / MIGRATION_FILES[11]).rename(migrations_copy / f"{MIGRATION_FILES[11]}.later")
+
+
 def test_migration_0012_applies_to_the_real_records_and_the_seed_and_names_rows_that_break_it(
         database_factory, migrations_copy, tmp_path):
     """The upgrade path: 0001-0011 with the 30 real scene records and the seed, one row against each rule, then 0012."""
@@ -1063,11 +1078,7 @@ def test_migration_0012_applies_to_the_real_records_and_the_seed_and_names_rows_
     from estuary_intelligence.pg.scenes import load_scene_records, review_scene
     from estuary_intelligence.pg.store import PgStore
 
-    name_0012 = MIGRATION_FILES[11]
-    assert name_0012.startswith("0012_")
-    held_back = (migrations_copy / name_0012).read_text(encoding="utf-8")
-    for later in MIGRATION_FILES[11:]:
-        (migrations_copy / later).unlink()
+    held_back = _hold_back_0012(migrations_copy)
     url = database_factory()
     migrate(url, migrations_copy, out=lambda text: None)
     with PgStore(url) as store:
@@ -1095,7 +1106,12 @@ def test_migration_0012_applies_to_the_real_records_and_the_seed_and_names_rows_
         unit = ("UPDATE cei.scene_condition SET original_unit = %s WHERE variable = 'wind_speed' AND matched AND scene_id ="
                 " (SELECT scene_id FROM cei.scene WHERE provider_scene_id = 'SYNTHETIC_SEED_PS_20260701_A')")
         assert conn.execute(unit, ("knots",)).rowcount == 1
-    (migrations_copy / name_0012).write_text(held_back, encoding="utf-8")
+        alone = ("UPDATE cei.scene_condition SET original_value = %s WHERE variable = 'discharge' AND matched AND scene_id ="
+                 " (SELECT scene_id FROM cei.scene WHERE provider_scene_id = %s) RETURNING original_unit")
+        flow = conn.execute("SELECT c.original_value FROM cei.scene_condition c JOIN cei.scene USING (scene_id) WHERE variable"
+                            " = 'discharge' AND provider_scene_id = %s", (real.provider_scene_id,)).fetchone()[0]
+        assert conn.execute(alone, (None, real.provider_scene_id)).fetchone() == ("ft^3/s",)
+    held_back.rename(migrations_copy / MIGRATION_FILES[11])
     with pytest.raises(MigrationError) as refused:
         migrate(url, migrations_copy, out=lambda text: None)
     message = str(refused.value)
@@ -1103,7 +1119,8 @@ def test_migration_0012_applies_to_the_real_records_and_the_seed_and_names_rows_
                  f"{moved} observation(s) of SYNTHETIC_SEED_river name run {tide} of SYNTHETIC_SEED_tide_met",
                  f"1 raw file(s) of SYNTHETIC_SEED_river name run {tide} of SYNTHETIC_SEED_tide_met",
                  f"{half} observation(s) of SYNTHETIC_SEED_tide_met", "only one of latitude and longitude",
-                 f"run {river} failed", "knots", "wind_speed", "migrate again"):
+                 f"run {river} failed", "knots", "wind_speed", "migrate again",
+                 f"{real.provider_scene_id} discharge: (no original value) ft^3/s became"):
         assert part in message, message
     with psycopg.connect(url) as conn:                 # nothing of the refused migration stayed behind
         assert conn.execute("SELECT count(*) FROM cei.schema_migrations").fetchone()[0] == 11
@@ -1118,7 +1135,8 @@ def test_migration_0012_applies_to_the_real_records_and_the_seed_and_names_rows_
         conn.execute("UPDATE cei.observation SET longitude = -123.8 WHERE longitude IS NULL AND latitude IS NOT NULL")
         conn.execute("UPDATE cei.ingest_run SET error = 'SYNTHETIC: the reason is not known' WHERE run_id = %s", (river,))
         conn.execute(unit, ("m/s",))
-    assert migrate(url, migrations_copy, out=lambda text: None) == [name_0012]
+        conn.execute(alone, (flow, real.provider_scene_id))
+    assert migrate(url, migrations_copy, out=lambda text: None) == [MIGRATION_FILES[11]]
     with PgStore(url) as store:
         assert store.db.execute(
             "SELECT provider_scene_id, manual_review_note FROM cei.v_scene_conditions"
@@ -1127,6 +1145,65 @@ def test_migration_0012_applies_to_the_real_records_and_the_seed_and_names_rows_
                      "pending: inspect the preview for cloud, haze, glint and footprint before using this scene",
                      reviews_file=tmp_path / "r")
         assert store.db.execute(view).fetchall() == before
+
+
+def test_migration_0012_takes_all_its_locks_at_once(database_factory, migrations_copy):
+    """While it works it asks for no lock it lacks. A request of the page holds the view and waits for its tables;
+    if the migration then asked for the view, PostgreSQL would end one of the two."""
+    import psycopg
+    from estuary_intelligence.pg.migrate import migrate
+
+    text = _hold_back_0012(migrations_copy).read_text(encoding="utf-8")
+    first = text.index("$$;") + 3
+    url = database_factory()
+    migrate(url, migrations_copy, out=lambda text: None)
+    held = ("SELECT c.relname, l.mode FROM pg_locks l JOIN pg_class c ON c.oid = l.relation WHERE pid ="
+            " pg_backend_pid() AND relnamespace = 'cei'::regnamespace AND relkind IN ('r', 'v') AND l.mode NOT IN"
+            " ('AccessShareLock', 'RowShareLock', 'RowExclusiveLock')")
+    with psycopg.connect(url) as conn:
+        conn.execute(text[:first])
+        at_once = set(conn.execute(held))
+        conn.execute(text[first:])
+        exclusive = {name for name, mode in at_once if mode == "AccessExclusiveLock"}
+        assert {name for name, _ in conn.execute(held)} == exclusive, "asked for later"
+        assert {"observation", "raw_file", "ingest_run", "scene", "scene_condition", "v_scene_conditions"} <= exclusive
+        conn.rollback()
+
+
+@pytest.mark.parametrize("first, then", [
+    ("raw_file", "observation"), ("observation", "raw_file"), ("ingest_run", "observation"), ("scene", "ingest_run")],
+    ids=["ingest_after_an_empty_answer", "ingest", "copy_reads_its_runs", "load_scenes"])
+def test_migration_0012_and_a_running_writer_do_not_block_each_other(base, database_factory, migrations_copy, first, then):
+    """The migration starts between two statements of a writer. The writer goes on, and the migration follows."""
+    import psycopg
+    from estuary_intelligence.pg.migrate import MigrationError, migrate
+
+    held_back = _hold_back_0012(migrations_copy)
+    url = database_factory()
+    migrate(url, migrations_copy, out=lambda text: None)
+    held_back.rename(migrations_copy / MIGRATION_FILES[11])
+    result = []
+
+    def upgrade():
+        try:
+            result.append(migrate(url, migrations_copy, out=lambda text: None))
+        except MigrationError as exc:
+            result.append(str(exc))
+
+    migration = threading.Thread(target=upgrade)
+    with psycopg.connect(url) as writer, psycopg.connect(url, autocommit=True) as watcher:
+        writer.execute(f"UPDATE cei.{first} SET data_origin = data_origin" if first != "raw_file"
+                       else "UPDATE cei.raw_file SET note = note")
+        migration.start()
+        deadline = time.monotonic() + 10
+        while not watcher.execute("SELECT 1 FROM pg_stat_activity WHERE datname = current_database() AND application_name ="
+                                  " 'cei-migrate' AND (wait_event_type = 'Lock' OR wait_event = 'PgSleep')").fetchone():
+            assert time.monotonic() < deadline, "the migration does not wait for the writer"
+            time.sleep(0.01)
+        writer.execute(f"SELECT count(*) FROM cei.{then}")
+        writer.commit()
+    migration.join(timeout=30)
+    assert result == [[MIGRATION_FILES[11]]]
 
 
 # --------------------------------------------------------------------------- nearest_observation

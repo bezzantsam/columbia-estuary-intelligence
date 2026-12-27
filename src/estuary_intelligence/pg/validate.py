@@ -25,7 +25,7 @@ Checks marked *error* fail the command; checks marked *warning* are reported and
 * ``condition_unit_conversion_mismatch`` (error): a discharge stored in m3/s with an
   original value in ft^3/s must equal ``original * 0.028316846592`` (section 3.11); a value
   in the same unit, or in degrees true for deg_true, must equal the original. A pair of units
-  without a rule is reported as well.
+  without a rule is reported as well, and so is an original value without its unit or the reverse.
 * ``usability_flag_disagrees_with_checks`` (error): ``usable_by_automated_criteria`` must
   equal "all recorded checks passed", and must be NULL when no check is recorded.
 * ``fetched_observations_without_raw_file`` (error) and
@@ -227,13 +227,14 @@ _SQL_CHECKS: tuple[tuple[str, str, str, str], ...] = (
         ) x ORDER BY 1"""),
     ("condition_unit_conversion_mismatch", "error",
      "conditions whose canonical value does not equal the original value converted (ft^3/s x 0.028316846592, "
-     "ft x 0.3048, cm/s / 100) or copied (same unit, or degrees true as deg_true)", """
+     "ft x 0.3048, cm/s / 100) or copied (same unit, or degrees true as deg_true), or that have only one of the "
+     "original value and its unit", """
         SELECT 'scene_id ' || c.scene_id || ' ' || c.variable
         FROM cei.scene_condition c
         LEFT JOIN (VALUES ('ft^3/s', 'm3/s', 0.028316846592::float8), ('ft3/s', 'm3/s', 0.028316846592),
                           ('ft', 'm', 0.3048), ('cm/s', 'm/s', 0.01))
              AS f(original_unit, unit, factor) ON (f.original_unit, f.unit) = (c.original_unit, c.unit)
-        WHERE c.value IS NOT NULL AND c.original_value IS NOT NULL AND NOT coalesce(
+        WHERE NOT (c.original_value IS NULL AND c.original_unit IS NULL) AND NOT coalesce(
               (c.original_unit = c.unit OR (c.original_unit = 'degrees true' AND c.unit = 'deg_true'))
                AND c.value = c.original_value
            OR abs(c.value - c.original_value * f.factor) <= 1e-9 * greatest(abs(c.value), 1.0), false)

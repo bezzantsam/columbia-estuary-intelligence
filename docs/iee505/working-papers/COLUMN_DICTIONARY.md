@@ -379,7 +379,7 @@ Rules enforced by CHECK constraints:
 - matched ⇒ `value`, `matched_timestamp_utc` and `offset_minutes` are present and `offset_minutes ≤ tolerance_minutes`;
 - unmatched ⇒ `value`, `matched_timestamp_utc` and `original_value` are NULL;
 - `wind_direction` in 0..360; `wind_speed`, `wind_gust`, `discharge_tidally_filtered` ≥ 0 (the lower bounds of **units** `PLAUSIBLE_RANGES`). Instantaneous `discharge` may be negative: tidal reversal is real (**units** comment);
-- conversion is auditable: when `original_unit = unit` the two numbers are equal; when `original_unit` is `ft^3/s` and `unit` is `m3/s`, `value = original_value × 0.028316846592` (**units** `FT3S_TO_M3S`) to within 1e-9 relative; `degrees true` and `deg_true` are two names of one unit, so the numbers are equal (migration 0010); `ft` to `m` is × 0.3048 and `cm/s` to `m/s` ÷ 100. Any other pair, or an original value without its unit, is refused (migration 0012).
+- conversion is auditable: when `original_unit = unit` the two numbers are equal; when `original_unit` is `ft^3/s` and `unit` is `m3/s`, `value = original_value × 0.028316846592` (**units** `FT3S_TO_M3S`) to within 1e-9 relative; `degrees true` and `deg_true` are two names of one unit, so the numbers are equal (migration 0010); `ft` to `m` is × 0.3048 and `cm/s` to `m/s` ÷ 100. Any other pair, an original value without its unit or a unit without its value is refused (migration 0012).
 
 ### 3.12 `scene_tide_change` — observed water-level change before the overpass
 

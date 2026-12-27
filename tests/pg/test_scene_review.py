@@ -14,6 +14,7 @@ import pty
 import resource
 import select
 import shlex
+import shutil
 import signal
 import subprocess
 import sys
@@ -646,6 +647,42 @@ def test_in_the_log_of_scripts_cei_the_reason_is_the_last_line(database_factory,
                                   **os.environ, "PYTHONPATH": "src", "CEI_DATABASE_URL": database_factory(migrated)},
                               ).returncode
     assert code == (1 if migrated else 2) and words in log.read_text(encoding="utf-8").splitlines()[-1]
+
+
+@pytest.mark.parametrize("unit", ["TEST knots", "TEST\nknots"], ids=["one_line", "a_line_break_in_the_data"])
+def test_scripts_cei_start_shows_why_a_migration_stops_and_what_to_do(database_factory, tmp_path, unit):
+    """The real start script and the real migrations, on a database at 0011 with two rows that break a rule of 0012."""
+    from psycopg.conninfo import conninfo_to_dict
+    from estuary_intelligence.pg.migrate import migrate
+    from test_cei_script import FAKE_PG_LOCAL, Repo, one_line, program
+
+    folder, url = tmp_path / "migrations", database_factory()
+    shutil.copytree(REPO_ROOT / "db" / "migrations", folder)
+    for later in sorted(folder.glob("*.sql"))[11:]:
+        later.unlink()
+    migrate(url, folder, out=lambda text: None)
+    with PgStore(url) as store:
+        assert load_scene_records(_copy_scene(WIND_MATCHED, tmp_path / "records"), store).ok
+        store.db.execute("UPDATE cei.scene SET manual_review_status = 'accepted'")
+        store.db.execute("UPDATE cei.scene_condition SET original_unit = %s WHERE variable = 'wind_speed'", (unit,))
+        store.db.commit()
+
+    (tmp_path / "clone").mkdir()
+    repo = Repo(tmp_path / "clone")
+    program(repo.path, "scripts/pg_local.sh", FAKE_PG_LOCAL.replace(
+        "postgresql://cei@127.0.0.1:${CEI_PG_PORT:-55432}/cei", url))
+    program(repo.path, ".venv/bin/python", f"""#!/bin/sh
+case "$*" in *" migrate") PYTHONPATH="{REPO_ROOT / 'src'}" exec "{sys.executable}" "$@" ;; esac
+exec bin/python3 "$@"
+""")
+    (repo.path / "installed").touch()
+    (repo.path / ".pgdata").mkdir()
+    port = conninfo_to_dict(url).get("port", "5432")
+    (repo.path / ".pgdata" / "postmaster.pid").write_text(f"1\n2\n3\n{port}\n")
+    line = one_line(repo.cei("start", CEI_PG_PORT=None))
+    for words in ("MIGRATION FAILED", "0012_", WIND_MATCHED, "is accepted without", "pg review", "TEST knots", "migrate again"):
+        assert words in line, line
+    assert repo.steps() == ["pg start"], "nothing runs after the step that failed"
 
 
 @pytest.fixture(scope="module")

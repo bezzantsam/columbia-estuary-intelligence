@@ -11,7 +11,7 @@ import json
 
 import pytest
 
-from estuary_intelligence.ingest.core import OBSERVATION_COLUMNS, Fetcher, Store, run_source
+from estuary_intelligence.ingest.core import OBSERVATION_COLUMNS, Fetcher, RawArchive, Store, run_source
 from estuary_intelligence.ingest.sources import (
     REGISTRY, cmop_saturn, erddap_oisst, ndbc, noaa_coops, noaa_currents, odfw_buoy10, odfw_halibut,
     odfw_ocean_salmon, odfw_ocean_sport, usgs_waterdata, wdfw_crc)
@@ -159,7 +159,7 @@ def test_both_stores_hold_the_same_after_a_run_of_the_source(source_id, pg_store
     arguments, first, last, answers = RUNS[source_id]
 
     def run(store):
-        fetcher = Fetcher(None, session=FakeSession(answers), sleep=lambda seconds: None)
+        fetcher = Fetcher(RawArchive(tmp_path / "raw", source_id), session=FakeSession(answers), sleep=lambda seconds: None)
         return run_source(REGISTRY[source_id](*arguments), first, last, store, fetcher)
 
     lite = Store(tmp_path / "cei.sqlite")
@@ -171,5 +171,6 @@ def test_both_stores_hold_the_same_after_a_run_of_the_source(source_id, pg_store
 
     assert report == expected_report and report.status == "succeeded"
     assert len(expected["observations"]) == report.observations > 0 and expected["raw_files"]
+    assert all(str(tmp_path) in json.dumps(row) for row in expected["raw_files"])       # each has its archive path
     for what in expected:
         assert held[what] == expected[what], what

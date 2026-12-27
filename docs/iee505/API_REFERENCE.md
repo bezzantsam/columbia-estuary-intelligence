@@ -321,7 +321,7 @@ rows). Exit `0`: no check failed; `1`: one did; `2`: it could not run.
 | `matched_conditions_null_or_beyond_tolerance` | matched conditions without a value, time or offset, or beyond the tolerance |
 | `unmatched_conditions_with_value` | unmatched conditions that carry a value |
 | `values_outside_hard_ranges` | values outside the CHECK ranges, NaN and Infinity included |
-| `condition_unit_conversion_mismatch` | values that are not the original value converted, or copied where the unit is the same |
+| `condition_unit_conversion_mismatch` | values that are not the original value converted, or copied where the unit is the same; an original value without its unit, or the reverse |
 | `usability_flag_disagrees_with_checks` | scenes whose `usable_by_automated_criteria` is not "all recorded checks passed" |
 | `fetched_observations_without_raw_file` | readings stored by `ingest` whose `raw_sha256` has no `raw_file` row. Both are written in one transaction, so this is a defect |
 | `copied_observations_without_raw_file` | the same for `copy-sqlite`. **A warning:** the SQLite store itself may lack the file |
