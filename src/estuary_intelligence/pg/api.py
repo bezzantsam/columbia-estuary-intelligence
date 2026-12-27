@@ -1,7 +1,8 @@
-"""Read-only JSON API over the query module (FR-21 ... FR-26), standard library only.
+"""Read-only JSON API over the query module (FR-21 ... FR-26) and a page to browse it, standard library only.
 
     python -m estuary_intelligence.pg.api                      # http://127.0.0.1:8765
     python -m estuary_intelligence.pg.api --port 9000
+    open http://127.0.0.1:8765/app in a browser                # the page
 
 ``create_app()`` returns a plain WSGI callable, so tests call it directly without a socket.
 The connection string comes from ``CEI_DATABASE_URL`` (or the ``database_url`` argument) and
@@ -12,6 +13,7 @@ Endpoints (GET and HEAD only; anything else is 405):
     /                      OpenAPI 3 description (same as /openapi.json)
     /openapi.json
     /health
+    /sources
     /scenes
     /scenes/{provider}/{provider_scene_id}
     /stations
@@ -19,6 +21,9 @@ Endpoints (GET and HEAD only; anything else is 405):
     /series
     /observations
     /dungeness-tows
+    /app                   HTML page that reads the routes above (explorer_template.html)
+    /app/dashboard         the dashboard already built under --pages-dir
+    /app/plume             the satellite image page already built under --pages-dir
 
 Errors are JSON: ``{"error": {"code", "message"[, "parameter"]}}``. Scene features are
 unvalidated reflectance proxies and are labelled so in every response.
@@ -26,21 +31,29 @@ unvalidated reflectance proxies and are labelled so in every response.
 from __future__ import annotations
 
 import argparse
+import base64
+import hashlib
 import json
 import math
 import os
+from pathlib import Path
+import re
 import sys
+from typing import NamedTuple
 from urllib.parse import parse_qsl
 
 from . import DATABASE_URL_ENV
 from . import query
 from .query import QueryConnectionError, QueryParameterError
 
-API_VERSION = "1.1.0"
+API_VERSION = "1.2.0"
 DEFAULT_HOST = "127.0.0.1"
 DEFAULT_PORT = 8765
 ALLOWED_METHODS = "GET, HEAD"
 JSON_TYPE = "application/json; charset=utf-8"
+HTML_TYPE = "text/html; charset=utf-8"
+EXPLORER_TEMPLATE = Path(__file__).with_name("explorer_template.html")
+DEFAULT_PAGES_DIR = Path("outputs")
 
 _STATUS = {200: "200 OK", 400: "400 Bad Request", 404: "404 Not Found", 405: "405 Method Not Allowed",
            500: "500 Internal Server Error", 503: "503 Service Unavailable"}
@@ -83,6 +96,7 @@ SCENE_PARAMETERS = (
     ("offset", "integer", f"Number of matches to skip, 0 to {query.MAX_OFFSET} (default 0)."),
 )
 SCENE_DETAIL_PARAMETERS = (_INCLUDE_SYNTHETIC,)
+SOURCE_PARAMETERS = (_INCLUDE_SYNTHETIC,)
 STATION_PARAMETERS = (
     ("source_id", "string", "Only stations of this ingestion source."),
     _INCLUDE_SYNTHETIC,
@@ -121,8 +135,9 @@ TOW_PARAMETERS = (
 _REQUIRED = {"/series": ("station_id",), "/observations": ("station_id", "variable", "start", "end")}
 
 # Routed path templates. test_api_contract asserts that this tuple and the OpenAPI paths agree.
-ROUTES = ("/", "/openapi.json", "/health", "/scenes", "/scenes/{provider}/{provider_scene_id}",
-          "/stations", "/variables", "/series", "/observations", "/dungeness-tows")
+PAGE_ROUTES = ("/app", "/app/dashboard", "/app/plume")          # HTML; every other route answers JSON
+ROUTES = ("/", "/openapi.json", "/health", "/sources", "/scenes", "/scenes/{provider}/{provider_scene_id}",
+          "/stations", "/variables", "/series", "/observations", "/dungeness-tows", *PAGE_ROUTES)
 
 
 def _parse_value(name: str, kind, text: str):
@@ -200,6 +215,11 @@ def openapi_document() -> dict:
         responses.update({code: error for code in codes})
         return {"get": {"summary": summary, "parameters": [*extra, *_parameters(table, path)],
                         "responses": responses}}
+
+    def page_path(summary: str, codes: dict) -> dict:
+        html = {"text/html": {"schema": {"type": "string"}}}
+        return {"get": {"summary": summary, "parameters": [], "responses": {
+            code: {"description": text, "content": html} for code, text in codes.items()}}}
 
     path_parameters = [
         {"name": "provider", "in": "path", "required": True,
@@ -287,6 +307,8 @@ def openapi_document() -> dict:
                                       "responses": {"200": ok("OpenAPI 3 document", "OpenApi")}}},
             "/health": {"get": {"summary": "Database reachability and applied migration count", "parameters": [],
                                 "responses": {"200": ok("Healthy", "Health"), "503": ok("Database unreachable", "Health")}}},
+            "/sources": get("Ingestion sources with their row counts and newest reading", SOURCE_PARAMETERS, "/sources",
+                            "SourceList"),
             "/scenes": get("Scenes with matched conditions, filtered and paged", SCENE_PARAMETERS, "/scenes", "ScenePage"),
             "/scenes/{provider}/{provider_scene_id}": get(
                 "One scene with features, conditions, tide change and checks", SCENE_DETAIL_PARAMETERS,
@@ -301,6 +323,11 @@ def openapi_document() -> dict:
                                  OBSERVATION_PARAMETERS, "/observations", "ObservationPage"),
             "/dungeness-tows": get("Bottom-trawl survey tows with their Dungeness crab catch, empty tows included",
                                    TOW_PARAMETERS, "/dungeness-tows", "TowPage"),
+            "/app": page_path("HTML page to browse the database through these routes", {"200": "The page"}),
+            "/app/dashboard": page_path("The dashboard page, if it has been built",
+                                        {"200": "The page", "404": "Not built yet; says which command builds it"}),
+            "/app/plume": page_path("The satellite image page, if it has been built",
+                                    {"200": "The page", "404": "Not built yet; says which command builds it"}),
         },
         "components": {"schemas": {
             "Error": {"type": "object", "required": ["error"], "properties": {"error": {
@@ -313,6 +340,17 @@ def openapi_document() -> dict:
             "Condition": condition,
             "Scene": scene,
             "ScenePage": page("#/components/schemas/Scene"),
+            "Source": {"type": "object", "properties": {
+                "source_id": {"type": "string"}, "title": {"type": "string", "nullable": True},
+                "stations": {"type": "integer"},
+                "observations": {"type": "integer", "description": "Stored rows, missing values included."},
+                "newest_reading_utc": {"type": "string", "format": "date-time", "nullable": True, "description":
+                                       "Latest row that has a value and is not a prediction; a date label for a "
+                                       "source that reports by day or week. Null when there is none."},
+                "data_origin": {"type": "string"}}},
+            "SourceList": {"type": "object", "properties": {
+                "total": {"type": "integer"},
+                "items": {"type": "array", "items": {"$ref": "#/components/schemas/Source"}}}},
             "Station": {"type": "object", "properties": {
                 "source_id": {"type": "string"}, "station_id": {"type": "string"},
                 "name": {"type": "string", "nullable": True},
@@ -389,6 +427,63 @@ def openapi_document() -> dict:
     }
 
 
+# --------------------------------------------------------------------------- HTML pages
+
+# Route -> (file under the pages folder, command that writes it). A request only ever picks a key.
+_BUILT_PAGES = {
+    "/app/dashboard": ("dashboard/index.html", "python -m estuary_intelligence.ingest dashboard"),
+    "/app/plume": ("plume/index.html", "python -m estuary_intelligence.plume_view"),
+}
+_POLICY = "default-src 'none'; img-src data:; base-uri 'none'; form-action 'none'; frame-ancestors 'none'; "
+_NOT_BUILT = """<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="color-scheme" content="light dark">
+<title>Page not built yet</title>
+<style>body {{ font: 16px/1.5 system-ui, sans-serif; max-width: 40rem; margin: 3rem auto; padding: 0 1rem; }}</style>
+</head>
+<body>
+<h1>This page has not been built yet</h1>
+<p>Run this command in the project folder, then reload:</p>
+<pre>{command}</pre>
+<p><a href="/app">Back to the database explorer</a></p>
+</body>
+</html>
+"""
+
+
+class _Page(NamedTuple):
+    html: bytes
+    policy: str
+
+
+def _own_code_only(html: str) -> _Page:
+    """The page with a policy that names its inline script and style by hash, so no other code runs."""
+    def sources(tag: str) -> str:
+        blocks = re.findall(rf"<{tag}>(.*?)</{tag}>", html, re.DOTALL)
+        return " ".join("'sha256-" + base64.b64encode(hashlib.sha256(b.encode("utf-8")).digest()).decode("ascii") + "'"
+                        for b in blocks) or "'none'"
+
+    return _Page(html.encode("utf-8"), _POLICY + f"script-src {sources('script')}; style-src {sources('style')}; "
+                                                 "connect-src 'self'")
+
+
+def _built_page(route: str, pages_dir: Path):
+    """``(status, page)`` for one of the two pages that other commands write."""
+    name, command = _BUILT_PAGES[route]
+    try:
+        html = (pages_dir / name).read_bytes()
+    except (FileNotFoundError, NotADirectoryError):
+        return 404, _own_code_only(_NOT_BUILT.format(command=command))
+    # On disk the two pages link to each other's file; here each has a route instead.
+    for other, (file, _) in _BUILT_PAGES.items():
+        html = html.replace(f'href="../{file}"'.encode(), f'href="{other}"'.encode())
+    # They hold their data and pictures themselves and use style attributes, which a hash cannot name.
+    return 200, _Page(html, _POLICY + "script-src 'unsafe-inline'; style-src 'unsafe-inline'")
+
+
 # --------------------------------------------------------------------------- application
 
 def _error(status: int, code: str, message: str, parameter: str | None = None):
@@ -408,8 +503,8 @@ def _match(path: str):
     return None, {}
 
 
-def create_app(database_url: str | None = None):
-    """Build the WSGI application.
+def create_app(database_url: str | None = None, pages_dir: str | Path = DEFAULT_PAGES_DIR):
+    """Build the WSGI application. ``pages_dir`` holds the two pages that other commands build.
 
     ``database_url`` defaults to the ``CEI_DATABASE_URL`` environment variable. If neither is
     set, :class:`ApiConfigError` names the variable. The URL is held in a closure and never
@@ -418,6 +513,8 @@ def create_app(database_url: str | None = None):
     url = database_url or os.environ.get(DATABASE_URL_ENV, "")
     if not url:
         raise ApiConfigError(f"no database URL: set the {DATABASE_URL_ENV} environment variable")
+    explorer = _own_code_only(EXPLORER_TEMPLATE.read_text(encoding="utf-8"))
+    pages_dir = Path(pages_dir)
 
     def with_connection(handler):
         conn = query.connect_readonly(url)
@@ -433,6 +530,9 @@ def create_app(database_url: str | None = None):
         if route in ("/", "/openapi.json"):
             _parse_query(environ, ())
             return 200, openapi_document()
+        if route in PAGE_ROUTES:
+            _parse_query(environ, ())
+            return (200, explorer) if route == "/app" else _built_page(route, pages_dir)
         if route == "/health":
             _parse_query(environ, ())
             try:
@@ -452,6 +552,9 @@ def create_app(database_url: str | None = None):
             if scene is None:
                 return _error(404, "not_found", "No such scene. Synthetic scenes need include_synthetic=true.")
             return 200, scene
+        if route == "/sources":
+            args = _parse_query(environ, SOURCE_PARAMETERS)
+            return 200, with_connection(lambda conn: query.list_sources(conn, **args))
         if route == "/stations":
             args = _parse_query(environ, STATION_PARAMETERS)
             return 200, with_connection(lambda conn: query.list_stations(conn, **args))
@@ -495,8 +598,13 @@ def create_app(database_url: str | None = None):
             print(f"cei-api: unhandled {type(exc).__name__} on {method} {route}",
                   file=environ.get("wsgi.errors") or sys.stderr)
             status, body = _error(500, "internal_error", "The request could not be completed.")
-        payload = json.dumps(body, ensure_ascii=False, allow_nan=False, separators=(",", ":")).encode("utf-8")
-        headers += [("Content-Type", JSON_TYPE), ("Content-Length", str(len(payload))),
+        if isinstance(body, _Page):
+            payload, content_type = body.html, HTML_TYPE
+            headers.append(("Content-Security-Policy", body.policy))
+        else:
+            payload = json.dumps(body, ensure_ascii=False, allow_nan=False, separators=(",", ":")).encode("utf-8")
+            content_type = JSON_TYPE
+        headers += [("Content-Type", content_type), ("Content-Length", str(len(payload))),
                     ("Cache-Control", "no-store"), ("X-Content-Type-Options", "nosniff")]
         start_response(_STATUS[status], headers)
         return [b""] if method == "HEAD" else [payload]
@@ -506,17 +614,32 @@ def create_app(database_url: str | None = None):
 
 # --------------------------------------------------------------------------- serving and CLI
 
-def serve(host: str = DEFAULT_HOST, port: int = DEFAULT_PORT, database_url: str | None = None) -> None:
+def make_api_server(host: str, port: int, app):
+    """A bound ``wsgiref`` server that answers each connection in its own thread.
+
+    A browser opens spare connections and sends nothing on them; one thread would wait on the
+    first of those and leave the page loading. Every request has its own database connection.
+    """
+    from socketserver import ThreadingMixIn
+    from wsgiref.simple_server import WSGIServer, make_server
+
+    class Server(ThreadingMixIn, WSGIServer):
+        daemon_threads = True
+
+    return make_server(host, port, app, server_class=Server)
+
+
+def serve(host: str = DEFAULT_HOST, port: int = DEFAULT_PORT, database_url: str | None = None,
+          pages_dir: str | Path = DEFAULT_PAGES_DIR) -> None:
     """Serve the API with ``wsgiref`` until interrupted. Binds to localhost by default.
 
-    ``wsgiref.simple_server`` is single-threaded and meant for local use; it is not a
-    production server and nothing here adds authentication.
+    ``wsgiref.simple_server`` is meant for local use; it is not a production server and
+    nothing here adds authentication.
     """
-    from wsgiref.simple_server import make_server
-
-    app = create_app(database_url)
-    with make_server(host, port, app) as server:
-        print(f"CEI read API on http://{host}:{server.server_port}/ (read-only; Ctrl-C to stop)", flush=True)
+    app = create_app(database_url, pages_dir)
+    with make_api_server(host, port, app) as server:
+        print(f"CEI read API on http://{host}:{server.server_port}/ (read-only; Ctrl-C to stop). "
+              f"Page to browse it: http://{host}:{server.server_port}/app", flush=True)
         try:
             server.serve_forever()
         except KeyboardInterrupt:
@@ -527,12 +650,14 @@ def add_arguments(parser: argparse.ArgumentParser) -> None:
     parser.add_argument("--host", default=DEFAULT_HOST, help=f"bind address (default {DEFAULT_HOST}: local only)")
     parser.add_argument("--port", type=int, default=DEFAULT_PORT, help=f"port (default {DEFAULT_PORT})")
     parser.add_argument("--database-url", help=f"PostgreSQL connection string (default: ${DATABASE_URL_ENV})")
+    parser.add_argument("--pages-dir", type=Path, default=DEFAULT_PAGES_DIR,
+                        help="folder with the built dashboard/ and plume/ pages (default: %(default)s)")
 
 
 def run(args: argparse.Namespace) -> int:
     """Command body for ``serve``; returns a process exit code."""
     try:
-        serve(args.host, args.port, getattr(args, "database_url", None))
+        serve(args.host, args.port, getattr(args, "database_url", None), args.pages_dir)
     except ApiConfigError as exc:
         print(f"API NOT STARTED: {exc}", file=sys.stderr)
         return 2

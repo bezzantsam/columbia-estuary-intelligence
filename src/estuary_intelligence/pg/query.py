@@ -529,7 +529,33 @@ def _scene_payload(s: dict, feature: dict | None, conditions: list[dict], tides:
     return payload
 
 
-# --------------------------------------------------------------------------- stations, variables, observations
+# --------------------------------------------------------------------------- sources, stations, variables, observations
+
+def list_sources(conn, *, include_synthetic: bool = False) -> dict:
+    """Every ingestion source with its stored stations and observations, ordered by ``source_id``.
+
+    ``observations`` counts the stored rows, missing values included. ``newest_reading_utc`` is the latest
+    ``timestamp_utc`` that carries a value and is not a prediction (predictions run ahead of today);
+    ``None`` when there is none. For a source that reports by day or week it is a date label.
+    """
+    include_synthetic = bool(_flag("include_synthetic", include_synthetic))
+    rows = _rows(conn, r"""
+        SELECT s.source_id, s.title, s.data_origin, coalesce(st.n, 0) AS stations,
+               coalesce(o.n, 0) AS observations, o.newest
+        FROM cei.source s
+        LEFT JOIN (SELECT source_id, count(*) AS n FROM cei.station
+                   WHERE %(synthetic)s OR data_origin = 'real' GROUP BY source_id) st USING (source_id)
+        LEFT JOIN (SELECT source_id, count(*) AS n, max(timestamp_utc) FILTER (
+                              WHERE value IS NOT NULL AND variable NOT LIKE '%%\_predicted') AS newest
+                   FROM cei.observation
+                   WHERE %(synthetic)s OR data_origin = 'real' GROUP BY source_id) o USING (source_id)
+        WHERE %(synthetic)s OR s.data_origin = 'real'
+        ORDER BY s.source_id""", {"synthetic": include_synthetic})
+    return {"total": len(rows), "items": [
+        {"source_id": r["source_id"], "title": r["title"], "stations": r["stations"],
+         "observations": r["observations"], "newest_reading_utc": _iso(r["newest"]),
+         "data_origin": r["data_origin"]} for r in rows]}
+
 
 def list_stations(conn, *, source_id: str | None = None, include_synthetic: bool = False,
                   limit: int = MAX_LIMIT, offset: int = 0) -> dict:
