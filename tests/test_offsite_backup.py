@@ -129,8 +129,9 @@ class Setup:
     def __init__(self, root: Path, monkeypatch, capsys):
         self.root, self.github, self.tmp, self.capsys = root, root / "github", root / "tmp", capsys
         monkeypatch.chdir(root)
-        # A short PATH like launchd's: no zstd here, so the archives are gzip on every machine.
-        monkeypatch.setenv("PATH", f"{root / 'bin'}:/usr/bin:/bin")
+        # Only the stand-in is on PATH. Some machines have zstd in /usr/bin; without it the archives are
+        # gzip everywhere.
+        monkeypatch.setenv("PATH", str(root / "bin"))
         monkeypatch.setenv("FAKE_GH", str(self.github))
         monkeypatch.setattr(tempfile, "tempdir", str(self.tmp))
         for folder in (self.github, self.tmp, root / "bin"):
