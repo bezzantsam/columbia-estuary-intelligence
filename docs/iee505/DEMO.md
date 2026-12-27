@@ -99,7 +99,7 @@ update a start takes longer (not measured), so run `scripts/cei start` once shor
 
 | Step | What differs |
 |---|---|
-| 0 | `scripts/cei sample` refuses: a store is there. The very first start took 15 minutes on a busy Mac, installation included. |
+| 0 | `scripts/cei sample` refuses: a store is there. The first start, with installation: 15 minutes. |
 | 1 | 7.35 million observations, **one warning**. A start with nothing new took 12 seconds. |
 | 2 | 16 sources with rows, not 3. About 1,090 stations: each of the 972 survey tows counts as one. |
 | 5 | About 262,000 rows since 2024, not 3,360. The chart shows the newest four days. |
