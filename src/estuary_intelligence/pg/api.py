@@ -504,7 +504,7 @@ _BUILT_PAGES = {
                         "<code>scripts/cei sample</code> and then <code>scripts/cei start</code>, which also builds "
                         "this page.")),
     "/app/plume": ("plume/index.html", ".venv/bin/python -m estuary_intelligence.plume_view",
-                   "It downloads public satellite images, so it needs the internet and some minutes."),
+                   "It reads public satellite images over the internet, which can take a quarter of an hour."),
 }
 # Route -> file name in the folder of one scene record.
 _PICTURES = {"/app/scene-preview": "scene_preview.png", "/app/scene-mask": "quality_mask.png"}
