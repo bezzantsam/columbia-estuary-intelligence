@@ -244,15 +244,24 @@ def _listen_to_ctrl_c() -> None:
     signal.signal(signal.SIGINT, signal.SIG_DFL)
 
 
-def _in_a_terminal(tmp_path, url, answer: bytes, *arguments) -> tuple[int, str]:
+# In place of the shell: runs the command, then writes what the shell would read next to a file, half a line included.
+_SHELL = ("import os, select, subprocess, sys, termios, tty; code = subprocess.call(sys.argv[2:]); tty.setcbreak(0, termios.TCSANOW);"
+          "left = os.read(0, 4096) if select.select([0], [], [], 0.5)[0] else b''; open(sys.argv[1], 'wb').write(left); sys.exit(code)")
+
+
+def _in_a_terminal(tmp_path, url, answer: bytes, *arguments, before=b"", shell=False) -> tuple[int, str]:
     """Run ``pg review`` in a terminal of its own and type ``answer`` when it asks. Returns exit code and screen.
+
+    ``before`` is in the terminal when the command starts. With ``shell``, the file ``left`` gets what a shell would read next.
 
     Ctrl-C is pressed again after a silence, as a person would: Python can miss one in the moment it starts to wait.
     """
     keyboard, terminal = pty.openpty()
     try:
+        os.write(keyboard, before)
         process = subprocess.Popen(
-            [sys.executable, "-m", "estuary_intelligence.pg", "review", PROVIDER, WIND_MATCHED, *arguments,
+            [*([sys.executable, "-c", _SHELL, str(tmp_path / "left")] if shell else []),
+             sys.executable, "-m", "estuary_intelligence.pg", "review", PROVIDER, WIND_MATCHED, *arguments,
              "--reviews-file", str(tmp_path / "reviews.jsonl"), "--database-url", url],
             stdin=terminal, stdout=terminal, stderr=terminal, cwd=REPO_ROOT, start_new_session=True,
             preexec_fn=_listen_to_ctrl_c,
@@ -276,8 +285,8 @@ def _in_a_terminal(tmp_path, url, answer: bytes, *arguments) -> tuple[int, str]:
                 break
             screen += part
             if not asked and b"What did you see?" in screen:
-                asked = True
-                os.write(keyboard, answer)
+                asked = True                                        # a thread, because a long answer waits until it is read
+                threading.Thread(target=os.write, args=(keyboard, answer), daemon=True).start()
         return process.wait(timeout=30), screen.decode("utf-8", "replace")
     finally:
         os.close(keyboard)
@@ -298,6 +307,33 @@ def test_an_empty_answer_records_nothing(tmp_path, pg_url, pg_store, record, ans
     code, screen = _in_a_terminal(tmp_path, pg_url, answer, "--status", "rejected")
     assert code == 2 and "nothing is recorded" in screen and "Traceback" not in screen
     assert _stored(pg_store.db) == before and not (tmp_path / "reviews.jsonl").exists()
+
+
+@pytest.mark.parametrize("answer", [
+    b"TEST: haze\ntouch pasted\n", b"TEST: haze\ntouch pasted", b"TEST: haze\r\ntouch pasted\r\n", b"TEST: haze\n\n\ntouch pasted\n",
+    b"TEST: haze\n" + b"touch pasted; " * 200 + b"\n"], ids=["two lines", "no end", "windows", "blank lines", "long"])
+def test_more_than_one_line_records_nothing_and_leaves_nothing_for_the_shell(tmp_path, pg_url, pg_store, record, answer):
+    """The shell ran the second line of a pasted note as a command."""
+    before = _stored(pg_store.db)
+    code, screen = _in_a_terminal(tmp_path, pg_url, answer, "--status", "accepted", shell=True)
+    assert code == 2 and "more than one line, so nothing is recorded" in screen and "Traceback" not in screen, screen
+    assert _stored(pg_store.db) == before and not (tmp_path / "reviews.jsonl").exists()
+    assert (tmp_path / "left").read_bytes() == b""
+
+
+def test_a_note_with_only_empty_lines_after_it_is_one_line(tmp_path, pg_url, pg_store, record):
+    assert _in_a_terminal(tmp_path, pg_url, b"TEST: haze\n\n", "--status", "accepted", shell=True)[0] == 0
+    assert _stored(pg_store.db)[:2] == ("accepted", "TEST: haze") and (tmp_path / "left").read_bytes() == b""
+
+
+@pytest.mark.parametrize("before", [b"pasted review --status rejected\n", b"pasted", b"pasted " * 100 + b"\n"],
+                         ids=["a line", "half a line", "long"])
+def test_what_waits_before_the_question_does_not_become_the_note(tmp_path, pg_url, pg_store, record, before):
+    """Both commands of the page pasted at once: the second one was the note of the first."""
+    code, screen = _in_a_terminal(tmp_path, pg_url, b"TEST: typed\n", "--status", "accepted", before=before)
+    assert code == 0, screen
+    assert _stored(pg_store.db)[:2] == ("accepted", "TEST: typed")
+    assert "typed or pasted before" in screen
 
 
 def test_only_a_missing_note_that_is_needed_is_asked_for(tmp_path, pg_url, pg_store, record):
