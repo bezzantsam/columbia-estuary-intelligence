@@ -1,6 +1,6 @@
 {
-  "schema_version": "1.1",
-  "created_at_utc": "2026-12-22T03:39:38.963458+00:00",
+  "schema_version": "1.2",
+  "created_at_utc": "2026-12-26T12:05:13.822144+00:00",
   "mode": "live",
   "provider": "sentinel-2-l2a",
   "data_origin": "Sentinel-2 L2A scene from the public Earth Search STAC catalog (AOI window of public cloud-optimized GeoTIFFs); NOAA CO-OPS and USGS station observations.",
@@ -228,11 +228,12 @@
       "snow_or_ice": 51913,
       "unknown_class": 0
     },
-    "clear_valid_pixels": 2817123,
-    "excluded_pixels": 968414,
+    "clear_valid_pixels": 3687763,
+    "excluded_pixels": 97774,
     "excluded_by_scene_classification": 97609,
-    "excluded_by_band_presence_or_reflectance_range": 870805,
-    "clear_ndwi_water_pixels": 1786936,
+    "reflectance_rule": "green, red and NIR each above the lowest storable value (reflectance -0.0999) and at most 1.5; slightly negative values over dark water are kept",
+    "excluded_by_band_presence_or_reflectance_range": 165,
+    "clear_ndwi_water_pixels": 2636629,
     "pixel_size_m": 10
   },
   "features": {
@@ -244,20 +245,23 @@
     "pixel_count_in_aoi": 3785537,
     "aoi_pixels_full": 3785537,
     "tile_coverage_of_aoi": 1.0,
-    "clear_valid_pixel_fraction": 0.7441805482286925,
-    "scl_water_pixel_count": 1879883,
-    "ndwi_water_pixel_count": 1786936,
-    "scl_water_pixels_ndwi_would_exclude": 93606,
-    "median_ndwi_ndwi_water": 0.9222800135612488,
-    "median_red_reflectance_ndwi_water": 0.017799995839595795,
-    "median_green_reflectance_ndwi_water": 0.036699987947940826,
-    "median_red_green_ratio_ndwi_water": 0.4588528275489807,
+    "clear_valid_pixel_fraction": 0.9741716961160332,
+    "scl_water_pixel_count": 2730590,
+    "ndwi_water_pixel_count": 2636629,
+    "scl_water_pixels_ndwi_would_exclude": 94623,
+    "median_ndwi_ndwi_water": 0.960784375667572,
+    "median_red_reflectance_ndwi_water": 0.016199998557567596,
+    "median_green_reflectance_ndwi_water": 0.034699998795986176,
+    "median_red_green_ratio_ndwi_water": 0.42786064743995667,
+    "offshore_water_pixel_count": 1163090,
+    "median_swir16_reflectance_offshore_water": -0.00020000338554382324,
+    "offshore_water_fraction_above_haze_limit": 0.0005072694288490142,
     "reflectance_scale_offset_source": "STAC raster:bands scale/offset, band-specific",
     "quality_mask": "SCL classes 4/5/6; class 2, clouds, shadow, cirrus, snow, defective excluded",
     "interpretation": "exploratory optical proxies only; not calibrated turbidity, plume extent, or fishing prediction"
   },
   "usability": {
-    "clear_water_fraction": 0.4720429360484391,
+    "clear_water_fraction": 0.6965006549929376,
     "min_clear_water_fraction": 0.05,
     "min_water_pixels": 50000,
     "checks": {
@@ -267,14 +271,23 @@
       "water_level_matched": true,
       "wind_matched": false,
       "discharge_matched": true,
-      "tile_covers_aoi": true
+      "tile_covers_aoi": true,
+      "offshore_haze_measure_within_limit": true
     },
     "failed_checks": [
       "wind_matched"
     ],
     "usable_by_automated_criteria": false,
     "manual_review": "pending: inspect the preview for cloud, haze, glint and footprint before using this scene",
-    "tile_coverage_of_aoi": 1.0
+    "tile_coverage_of_aoi": 1.0,
+    "haze_check": {
+      "median_swir16_reflectance_offshore_water": -0.00020000338554382324,
+      "limit": 0.0215,
+      "offshore_water_fraction_above_limit": 0.0005072694288490142,
+      "offshore_water_pixels": 1163090,
+      "offshore_west_of_longitude": -124.09,
+      "meaning": "above the limit, haze, thin cloud or sun glint covers more than half of the offshore water that the scene classification calls clear; within it, some may still be present"
+    }
   },
   "outputs": [
     "scene_features.csv",

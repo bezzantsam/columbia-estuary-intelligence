@@ -61,14 +61,19 @@ HAUL_FIELDS = {
     "o2_at_gear_ml_per_l_der": ("bottom_dissolved_oxygen", "ml/L"),
 }
 HAUL_REQUIRED = {"trawl_id", "datetime_utc_iso", "latitude_dd", "longitude_dd", "depth_hi_prec_m",
-                 "project", "performance", *HAUL_FIELDS}
+                 "project", "performance", *HAUL_FIELDS,
+                 # kept in the qualifier or the station's extra fields; present, though often null,
+                 # on every one of the 22,838 haul records archived up to 2026-12-25
+                 "sampling_start_hhmmss", "sampling_end_hhmmss", "station_invalid", "vessel", "tow", "pass",
+                 "leg", "area_swept_ha_der", "gear_start_latitude_dd", "gear_start_longitude_dd",
+                 "gear_end_latitude_dd", "gear_end_longitude_dd"}
 # catch column -> (variable suffix, aggregation, provider unit)
 CATCH_FIELDS = {
     "total_catch_numbers": ("count", "haul_total", "count"),
     "total_catch_wt_kg": ("weight", "haul_total", "kg"),
     "cpue_kg_per_ha_der": ("cpue", "haul_derived", "kg/ha"),
 }
-CATCH_REQUIRED = {"trawl_id", "scientific_name", "performance", *CATCH_FIELDS}
+CATCH_REQUIRED = {"trawl_id", "scientific_name", "performance", "partition", *CATCH_FIELDS}
 
 
 def in_box(lat: float | None, lon: float | None) -> bool:
@@ -133,20 +138,20 @@ class NwfscTrawl:
                 continue
             tid = str(rec["trawl_id"])
             depth = parse_number(rec["depth_hi_prec_m"])
-            qualifier = (f"sampling_start_hhmmss={rec.get('sampling_start_hhmmss')};"
-                         f"sampling_end_hhmmss={rec.get('sampling_end_hhmmss')};"
-                         f"station_invalid={rec.get('station_invalid')}")
+            qualifier = (f"sampling_start_hhmmss={rec['sampling_start_hhmmss']};"
+                         f"sampling_end_hhmmss={rec['sampling_end_hhmmss']};"
+                         f"station_invalid={rec['station_invalid']}")
             haul = {"day": day, "lat": lat, "lon": lon, "depth": depth,
                     "performance": rec["performance"], "qualifier": qualifier}
             self._hauls[tid] = haul
             stations.append(Station(
-                SOURCE_ID, tid, f"{rec.get('vessel')} {day} tow {rec.get('tow')}", lat, lon,
-                extra={"project": rec["project"], "vessel": rec.get("vessel"), "date": day,
-                       "pass": rec.get("pass"), "leg": rec.get("leg"), "depth_m": depth,
+                SOURCE_ID, tid, f"{rec['vessel']} {day} tow {rec['tow']}", lat, lon,
+                extra={"project": rec["project"], "vessel": rec["vessel"], "date": day,
+                       "pass": rec["pass"], "leg": rec["leg"], "depth_m": depth,
                        "performance": rec["performance"],
-                       "area_swept_ha": parse_number(rec.get("area_swept_ha_der")),
-                       "gear_start": [rec.get("gear_start_latitude_dd"), rec.get("gear_start_longitude_dd")],
-                       "gear_end": [rec.get("gear_end_latitude_dd"), rec.get("gear_end_longitude_dd")]}))
+                       "area_swept_ha": parse_number(rec["area_swept_ha_der"]),
+                       "gear_start": [rec["gear_start_latitude_dd"], rec["gear_start_longitude_dd"]],
+                       "gear_end": [rec["gear_end_latitude_dd"], rec["gear_end_longitude_dd"]]}))
             for field, (variable, unit) in HAUL_FIELDS.items():
                 raw = rec[field]
                 value, canon = to_canonical(variable, parse_number(raw), unit)
@@ -175,7 +180,7 @@ class NwfscTrawl:
             total += 1
             if rec["scientific_name"] != ctx["species"]:
                 raise ValueError(f"unexpected taxon {rec['scientific_name']!r} in {ctx['species']} catch")
-            if rec.get("partition") not in (None, "", "NA"):
+            if rec["partition"] not in (None, "", "NA"):
                 raise ValueError(f"partitioned catch row for trawl {rec['trawl_id']}; not handled")
             haul = self._hauls.get(str(rec["trawl_id"]))
             if haul is None or not ctx["start"] <= haul["day"] <= ctx["end"]:

@@ -88,6 +88,12 @@ BREAKAGES = [
     ("values_outside_hard_ranges",
      ["ALTER TABLE cei.scene_feature DROP CONSTRAINT scene_feature_median_red_reflectance_water_check",
       f"UPDATE cei.scene_feature SET median_red_reflectance_water = 2.5 WHERE scene_id = {SCENE_ID_A}"], 1),
+    ("values_outside_hard_ranges",      # below 0 is possible for Sentinel (extent aoi), not for Planet
+     ["ALTER TABLE cei.scene_feature DROP CONSTRAINT scene_feature_median_red_reflectance_water_check",
+      f"UPDATE cei.scene_feature SET median_red_reflectance_water = -0.01 WHERE scene_id = {SCENE_ID_A}"], 1),
+    ("values_outside_hard_ranges",
+     ["ALTER TABLE cei.scene_feature DROP CONSTRAINT scene_feature_median_red_green_ratio_water_check",
+      f"UPDATE cei.scene_feature SET median_red_green_ratio_water = 'Infinity' WHERE scene_id = {SCENE_ID_A}"], 1),
     ("condition_unit_conversion_mismatch",
      ["ALTER TABLE cei.scene_condition DROP CONSTRAINT scene_condition_conversion",
       f"UPDATE cei.scene_condition SET value = value + 1 WHERE scene_id = {SCENE_ID_A} AND variable = 'discharge'"], 1),

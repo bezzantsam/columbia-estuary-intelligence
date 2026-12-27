@@ -517,10 +517,13 @@ def test_copy_sqlite_copies_reports_what_it_cannot_hold_and_is_idempotent(pg_url
         assert modes == [(cli.SQLITE_COPY_MODE, "succeeded")] == [("sqlite_copy", "succeeded")]
         assert store.db.execute("SELECT count(*) FROM cei.station WHERE metadata_status = 'provider'").fetchone()[0] == stations
 
-        assert cli.main(args) == 0                        # again: same keys, nothing new
+        assert cli.main(args) == 0                        # again: nothing new, so nothing is written
         second = {r["source_id"]: r for r in json.loads(capsys.readouterr().out)}
-        assert all(r["rows_new"] == 0 for r in second.values())
-        assert sum(r["rows_written"] for r in second.values()) == good
+        assert all(r["rows_new"] == r["rows_written"] == 0 for r in second.values())
+        # Only the run with refused rows is read again, and it is reported as before.
+        assert second["usgs_waterdata"]["rows_read"] == 0 and second["noaa_coops"]["rows_read"] == 3
+        for name in ("unknown_vocabulary", "invalid", "rows_skipped_unknown_vocabulary", "rows_skipped_invalid"):
+            assert second["noaa_coops"][name] == coops[name]
         assert _pg_rows(store.db) == expected
     assert hashlib.sha256(path.read_bytes()).hexdigest() == digest       # the SQLite file is untouched
 

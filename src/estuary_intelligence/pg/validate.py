@@ -33,7 +33,8 @@ Checks marked *error* fail the command; checks marked *warning* are reported and
   and observations may be labelled synthetic without a prefix, as the schema allows.
 * ``observation_values_outside_plausible_range`` and
   ``condition_values_outside_plausible_range`` (**warning**): values outside the
-  ``cei.variable`` plausible bounds. A warning by design: the store *screens* such values
+  plausible bounds (observations: as flagged by the view, which uses ``cei.dataset_range``
+  before ``cei.variable``; conditions: ``cei.variable``). A warning by design: the store *screens* such values
   (``cei.observations_screened.screen_flag``) and never rejects or alters what a provider
   reported, so their presence is information for a reader, not a loading defect.
 
@@ -174,11 +175,13 @@ _SQL_CHECKS: tuple[tuple[str, str, str, str], ...] = (
             UNION ALL
             SELECT 'scene_feature scene_id ' || scene_id FROM cei.scene_feature
             WHERE NOT (coalesce(median_ndwi_water, 0) BETWEEN -1 AND 1
-                       AND coalesce(median_red_reflectance_water, 1) > 0
+                       AND coalesce(median_red_reflectance_water, 1)
+                           > CASE feature_extent WHEN 'aoi' THEN -0.1 ELSE 0 END      -- Sentinel; Planet
                        AND coalesce(median_red_reflectance_water, 1) <= 1.5
                        AND coalesce(median_green_reflectance_water, 1) > 0
                        AND coalesce(median_green_reflectance_water, 1) <= 1.5
-                       AND coalesce(median_red_green_ratio_water, 0) >= 0
+                       AND coalesce(median_red_green_ratio_water, 0) NOT IN ('NaN', 'Infinity', '-Infinity')
+                       AND (coalesce(median_red_green_ratio_water, 0) >= 0 OR feature_extent = 'aoi')
                        AND coalesce(clear_valid_fraction, 0) BETWEEN 0 AND 1
                        AND coalesce(water_fraction_of_clear, 0) BETWEEN 0 AND 1
                        AND coalesce(tile_coverage_of_aoi, 0) BETWEEN 0 AND 1

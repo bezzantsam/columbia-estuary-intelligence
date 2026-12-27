@@ -107,8 +107,9 @@ def mask_summary(masks: dict, ndwi_water: np.ndarray) -> dict:
         "clear_valid_pixels": int(valid.sum()),
         "excluded_pixels": total - int(valid.sum()),
         "excluded_by_scene_classification": total - int(clear_class.sum()),
-        # Kept class, but a band is missing or its reflectance is outside (0, 1.5]; on dark clear
-        # water the offset-corrected red or green can be zero or negative.
+        "reflectance_rule": "green, red and NIR each above the lowest storable value (reflectance -0.0999) and at "
+                            "most 1.5; slightly negative values over dark water are kept",
+        # Kept class, but a band has no data, is clamped at the lowest storable value or is above 1.5.
         "excluded_by_band_presence_or_reflectance_range": int((clear_class & ~valid).sum()),
         "clear_ndwi_water_pixels": int(ndwi_water.sum()),
         "pixel_size_m": 10,
@@ -216,7 +217,9 @@ def _write_bundle(scene_out, item, items, aoi, start, end, max_cloud, limit, sce
     }
     properties = item.get("properties", {})
     record = {
-        "schema_version": "1.1",
+        # 1.2: water with slightly negative reflectance is kept (1.1 dropped it, which raised the
+        # medians of dark scenes), and usability holds the offshore haze check.
+        "schema_version": "1.2",
         "created_at_utc": datetime.now(timezone.utc).isoformat(),
         "mode": "live",
         "provider": "sentinel-2-l2a",
@@ -261,6 +264,19 @@ def _usability(features, stations, row, min_clear_water_fraction, min_water_pixe
     coverage = row.get("tile_coverage_of_aoi", 1.0)
     result["tile_coverage_of_aoi"] = coverage
     result["checks"]["tile_covers_aoi"] = coverage >= MIN_TILE_COVERAGE_OF_AOI
+    haze = row["median_swir16_reflectance_offshore_water"]
+    result["haze_check"] = {
+        "median_swir16_reflectance_offshore_water": haze, "limit": sentinel.HAZE_SWIR16_LIMIT,
+        "offshore_water_fraction_above_limit": row["offshore_water_fraction_above_haze_limit"],
+        "offshore_water_pixels": row["offshore_water_pixel_count"],
+        "offshore_west_of_longitude": sentinel.OFFSHORE_WEST_OF_LON,
+        "meaning": "above the limit, haze, thin cloud or sun glint covers more than half of the offshore water that "
+                   "the scene classification calls clear; within it, some may still be present",
+    }
+    # Too little offshore water to judge is not a pass: under cloud, a few clear pixels cannot vouch for the scene.
+    result["checks"]["offshore_haze_measure_within_limit"] = (
+        haze is not None and haze <= sentinel.HAZE_SWIR16_LIMIT
+        and row["offshore_water_pixel_count"] >= min_water_pixels)
     result["failed_checks"] = [name for name, ok in result["checks"].items() if not ok]
     result["usable_by_automated_criteria"] = all(result["checks"].values())
     return result

@@ -6,6 +6,8 @@ For every source it plans a small recent window and makes the *first* planned
 request (plus any request the source's own planning needs, such as an index
 page). It writes nothing: no raw archive, no store rows. A source counts as
 ``reachable`` only when the provider answered with an accepted HTTP status.
+``format_changed`` means it answered, but the index page the plan needs no longer
+holds what the source looks for.
 This confirms network access and that the endpoint still answers; it does not
 confirm the response parses, which the ingest tests and a real backfill do.
 """
@@ -20,7 +22,7 @@ from .core import Fetcher, redact_url
 @dataclass
 class CheckResult:
     source_id: str
-    status: str            # reachable | unreachable | nothing_planned
+    status: str            # reachable | unreachable | format_changed | nothing_planned
     http_status: int | None = None
     bytes: int | None = None
     url: str | None = None
@@ -37,6 +39,8 @@ def check_source(source, fetcher: Fetcher, today: date | None = None) -> CheckRe
     sid = source.source_id
     try:
         requests_ = source.plan(start, end, fetcher)
+    except ValueError as exc:  # the index page arrived and the source could not read it
+        return CheckResult(sid, "format_changed", error=f"{type(exc).__name__}: {str(exc)[:300]}")
     except Exception as exc:  # planning itself may need the network (index pages)
         return CheckResult(sid, "unreachable", error=f"{type(exc).__name__}: {str(exc)[:300]}")
     if not requests_:

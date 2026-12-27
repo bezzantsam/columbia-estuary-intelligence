@@ -1,6 +1,7 @@
 """Sentinel first-scene path on synthetic arrays and synthetic station rows; no network."""
 from datetime import date
 import json
+from pathlib import Path
 
 import numpy as np
 import pytest
@@ -32,7 +33,9 @@ def synthetic_layers():
     ndwi = np.where(water, 0.4, np.nan).astype("float32")
     row = {"scene_id": "SYNTHETIC_S2_A", "pixel_count_in_aoi": int(inside.sum()), "ndwi_water_pixel_count": int(water.sum()),
            "aoi_pixels_full": int(inside.sum()), "tile_coverage_of_aoi": 1.0,
-           "median_red_reflectance_ndwi_water": 0.02, "median_green_reflectance_ndwi_water": 0.03}
+           "median_red_reflectance_ndwi_water": 0.02, "median_green_reflectance_ndwi_water": 0.03,
+           "offshore_water_pixel_count": 8, "median_swir16_reflectance_offshore_water": 0.004,
+           "offshore_water_fraction_above_haze_limit": 0.0}
     return row, ndwi, water, {"scl": scl, "inside": inside, "valid": valid}
 
 
@@ -56,6 +59,8 @@ def test_record_holds_scene_mask_counts_stations_and_tide(tmp_path, offline):
     record, path = run(tmp_path, scene_id="SYNTHETIC_S2_A")
     saved = json.loads(path.read_text())
     assert saved == record and record["provider"] == "sentinel-2-l2a" and record["mode"] == "live"
+    # 1.2: dark water with negative reflectance is kept, and the haze check exists.
+    assert record["schema_version"] == "1.2" and "-0.0999" in record["quality_mask"]["reflectance_rule"]
     mask = record["quality_mask"]
     assert mask["pixels_in_aoi"] == 16 and mask["scl_class_pixel_counts_in_aoi"]["cloud_high_probability"] == 4
     assert mask["excluded_by_scene_classification"] == 4
@@ -111,6 +116,40 @@ def test_partial_tile_cannot_inflate_the_clear_water_fraction(tmp_path, offline,
     assert usability["clear_water_fraction"] == pytest.approx(10 / 80)
     assert "tile_covers_aoi" in usability["failed_checks"] and usability["usable_by_automated_criteria"] is False
     assert record["quality_mask"]["aoi_pixels_full"] == 80
+
+
+@pytest.mark.parametrize("median, pixels, passes", [
+    (0.0215, 8, True), (0.0216, 8, False), (None, 0, False),
+    (0.001, 5, True), (0.001, 4, False)])      # the run asks for at least 5 water pixels: 4 offshore cannot vouch for a scene
+def test_haze_or_too_little_offshore_water_makes_a_scene_unusable(tmp_path, offline, monkeypatch, median, pixels, passes):
+    row, ndwi, water, masks = synthetic_layers()
+    row = {**row, "median_swir16_reflectance_offshore_water": median, "offshore_water_pixel_count": pixels}
+    monkeypatch.setattr(sentinel, "process_item_with_masks", lambda *a, **k: (row, ndwi, water, masks))
+    record, _ = run(tmp_path, scene_id="SYNTHETIC_S2_A")
+    usability = record["usability"]
+    assert usability["checks"]["offshore_haze_measure_within_limit"] is passes
+    assert usability["usable_by_automated_criteria"] is passes
+    assert usability["failed_checks"] == ([] if passes else ["offshore_haze_measure_within_limit"])
+    assert usability["haze_check"]["median_swir16_reflectance_offshore_water"] == median
+    assert usability["haze_check"]["limit"] == 0.0215
+    assert "pending" in usability["manual_review"]
+
+
+def test_committed_records_were_made_with_the_current_rules():
+    """The records in results/first_scenes are this code's own output, not older results under new rules."""
+    paths = sorted((Path(__file__).resolve().parents[1] / "results" / "first_scenes").glob("*/first_scene_record.json"))
+    assert len(paths) >= 30
+    for path in paths:
+        record = json.loads(path.read_text(encoding="utf-8"))
+        usability, features = record["usability"], record["features"]
+        assert record["schema_version"] == "1.2" and path.parent.name == features["scene_id"], path
+        measure = features["median_swir16_reflectance_offshore_water"]
+        assert usability["haze_check"]["limit"] == sentinel.HAZE_SWIR16_LIMIT
+        assert usability["checks"]["offshore_haze_measure_within_limit"] is (
+            measure is not None and measure <= sentinel.HAZE_SWIR16_LIMIT
+            and features["offshore_water_pixel_count"] >= usability["min_water_pixels"]), path
+        assert usability["usable_by_automated_criteria"] is all(usability["checks"].values()), path
+        assert usability["manual_review"].startswith("pending"), path
 
 
 def test_failed_write_leaves_no_folder(tmp_path, offline, monkeypatch):

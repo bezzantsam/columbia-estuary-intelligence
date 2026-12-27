@@ -11,10 +11,13 @@ Schema `cei`, PostgreSQL 15+ (developed on 17.12), Supabase-compatible. Defined 
 | `db/migrations/0004_views_functions.sql` | `observations_screened`, `nearest_observation()`, `v_scene_conditions`, `v_scene_nearest_observation` |
 | `db/migrations/0005_row_level_security.sql` | row-level security, read-only policies, guarded Supabase grants |
 | `db/migrations/0006_revoke_truncate_and_sqlite_copy_mode.sql` | no new object: revokes every table privilege except `SELECT` from `PUBLIC` (and from `anon` / `authenticated` where they exist), corrects the header comment of 0005 (section 7), and adds `sqlite_copy` to the `ingest_run.mode` CHECK |
+| `db/migrations/0007_dataset_screening_ranges.sql` | `dataset_range` with six reference rows (SATURN-02 salinity), its read-only policy and grants; replaces the view `observations_screened` so that it uses them |
+| `db/migrations/0008_crab_per_tow_and_copy_record.sql` | view `nwfsc_dungeness_per_tow`; `sqlite_copy` with its read-only policy and grants; a CHECK that `observation.depth_m` is finite |
+| `db/migrations/0009_sentinel_medians_at_or_below_zero.sql` | no new object: replaces the CHECKs on `scene_feature.median_red_reflectance_water` and `median_red_green_ratio_water`, so that a Sentinel-2 scene may have a median red at or just below 0 (section 3.10) |
 | `db/seeds/synthetic_seed.sql` | optional fixture rows, all synthetic (section 9) |
 
 **What is and is not in the database.** The migrations create an empty schema plus vocabulary rows;
-the seed adds only synthetic rows. Real rows enter only when someone runs `load-scenes` (the 25 real
+the seed adds only synthetic rows. Real rows enter only when someone runs `load-scenes` (the 30 real
 Sentinel-2 record files in `results/first_scenes/`), `copy-sqlite` or `ingest`
 (`src/estuary_intelligence/pg/cli.py`; see `docs/iee505/README.md`). Section 10 records the
 architect's own checks, which used a rolled-back transaction. The PlanetScope path has only ever run on synthetic data. Scene
@@ -24,7 +27,7 @@ features are **unvalidated reflectance proxies**; no table, view or column here 
 
 Source: `docs/iee505/er_diagram.mmd` (identical to the block below). Rendered with
 `@mermaid-js/mermaid-cli` 12.2.0 to `docs/iee505/er_diagram.svg` and `docs/iee505/er_diagram.png`.
-The diagram shows every column of eight tables and abridges four: `scene` (28 of 47 columns),
+The diagram shows every column of ten tables and abridges four: `scene` (28 of 47 columns),
 `scene_feature` (12 of 24), `scene_condition` (14 of 19) and `scene_tide_change` (11 of 14), which
 keep their keys and main columns. `schema_migrations` is not drawn. The dictionary in section 3
 lists every column.
@@ -40,6 +43,7 @@ erDiagram
     ingest_run ||--o{ raw_file : "fetched"
     ingest_run ||--o{ observation : "wrote (last)"
     ingest_run ||--o{ scene : "loaded (last)"
+    ingest_run ||--o| sqlite_copy : "covered (copies only)"
     station ||--o{ observation : "measured at"
     variable ||--o{ observation : "is a value of"
     raw_file }o..o{ observation : "parsed from (sha256, no FK)"
@@ -51,6 +55,8 @@ erDiagram
     variable ||--o{ scene_condition : "is a value of"
     station ||--o{ scene_condition : "read at"
     station ||--o{ scene_tide_change : "read at"
+    source ||--o{ dataset_range : "has"
+    variable ||--o{ dataset_range : "narrowed by"
 
     source {
         text source_id PK
@@ -63,6 +69,14 @@ erDiagram
         text canonical_unit "unique with variable"
         float8 plausible_min
         float8 plausible_max
+    }
+    dataset_range {
+        text source_id PK, FK
+        text dataset PK
+        text variable PK, FK
+        float8 plausible_min "used before the variable's own"
+        float8 plausible_max
+        text reason
     }
     ingest_run {
         text run_id PK
@@ -78,6 +92,13 @@ erDiagram
         text error
         text schema_version
         text data_origin
+    }
+    sqlite_copy {
+        text run_id PK, FK
+        text variables "array; null = every variable"
+        date first_day "null = no limit"
+        date last_day "null = no limit"
+        text sqlite_run_ids "array of SQLite run ids"
     }
     station {
         text source_id PK, FK
@@ -222,7 +243,9 @@ erDiagram
 |---|---|---|---|
 | `source` | `source_id` | | |
 | `variable` | `variable` | `(variable, canonical_unit)` | |
+| `dataset_range` | `(source_id, dataset, variable)` | | `source_id` → `source`; `variable` → `variable` |
 | `ingest_run` | `run_id` | `(run_id, data_origin)` | `source_id` → `source` |
+| `sqlite_copy` | `run_id` | | `run_id` → `ingest_run` |
 | `station` | `(source_id, station_id)` | | `source_id` → `source` |
 | `raw_file` | `raw_file_id` (identity) | | `source_id` → `source`; `run_id` → `ingest_run` |
 | `observation` | `(source_id, dataset, station_id, variable, aggregation, timestamp_utc)` | | `source_id` → `source`; `(source_id, station_id)` → `station` **deferred**; `(variable, unit)` → `variable (variable, canonical_unit)`; `(run_id, data_origin)` → `ingest_run (run_id, data_origin)` |
@@ -253,7 +276,7 @@ existing field and the file that defines it. Abbreviations for files:
 - **units** = `src/estuary_intelligence/ingest/units.py`
 - **registry** = `src/estuary_intelligence/ingest/sources/__init__.py`
 - **fs** = `src/estuary_intelligence/first_scene.py` (PlanetScope record, schema 1.0)
-- **fss** = `src/estuary_intelligence/first_scene_sentinel.py` (Sentinel-2 record, schema 1.1)
+- **fss** = `src/estuary_intelligence/first_scene_sentinel.py` (Sentinel-2 record, schema 1.2)
 - **insitu** = `src/estuary_intelligence/insitu.py` (shape of the station rows inside a record)
 - **analyze** = `src/estuary_intelligence/analyze.py`, **sentinel** = `src/estuary_intelligence/sentinel.py`, **prov** = `src/estuary_intelligence/provenance.py`
 
@@ -281,13 +304,27 @@ Seeded rows: the 16 ids of `REGISTRY` (0002) and `scene_records` (0003), the lin
 Verified equal to the two dictionaries after migration (section 10). Bounds only *flag* observations
 (`observations_screened`); they never reject one.
 
+#### `dataset_range` — bounds for one dataset (migration 0007)
+
+| Column | Type | Null? | Unit | Constraint | Meaning | Maps from |
+|---|---|---|---|---|---|---|
+| `source_id` | text | no | | PK; FK `source` | pipeline | **units** `SITE_RANGES` key, part 1 |
+| `dataset` | text | no | | PK; not empty | dataset, as in `observation.dataset` | **units** `SITE_RANGES` key, part 2 |
+| `variable` | text | no | | PK; FK `variable` | canonical variable name | **units** `SITE_RANGES` key, part 3 |
+| `plausible_min` | float8 | no | canonical | min ≤ max | inclusive lower bound, used instead of the variable's | **units** `SITE_RANGES[…][0]` |
+| `plausible_max` | float8 | no | canonical | | inclusive upper bound, used instead of the variable's | **units** `SITE_RANGES[…][1]` |
+| `reason` | text | no | | not empty | why this dataset has its own bounds | comment above **units** `SITE_RANGES` |
+
+Six rows: salinity of the SATURN-02 buoy at 1 m (5 to 42) and at 6, 11, 16, 21 and 35 m (25 to 42).
+A test compares them with `SITE_RANGES`, so a change in the code needs a new migration.
+
 ### 3.3 `ingest_run` — one run of one source
 
 | Column | Type | Null? | Unit | Constraint | Meaning | Maps from |
 |---|---|---|---|---|---|---|
 | `run_id` | text | no | | PK | uuid4 hex | **core** `Store.start_run` |
 | `source_id` | text | no | | FK `source` | | `ingest_runs.source_id` |
-| `mode` | text | no | | `backfill` \| `update` \| `catalog` \| `scene_load` \| `sqlite_copy` (CHECK `ingest_run_mode_check`, widened by migration 0006) | first three are the values in the existing store; `scene_load` is new for scene loads; `sqlite_copy` is a copy from the SQLite store by `pg copy-sqlite`, so that a copy is not mistaken for a provider backfill. Copies made before 0006 were recorded as `backfill` and are not rewritten | `ingest_runs.mode` |
+| `mode` | text | no | | `backfill` \| `update` \| `catalog` \| `scene_load` \| `sqlite_copy` (CHECK `ingest_run_mode_check`, widened by migration 0006) | first three are the values in the existing store; `scene_load` is new for scene loads; `sqlite_copy` is a copy from the SQLite store by `pg copy-sqlite`, so that a copy is not mistaken for a provider backfill. Copies made before 0006 were recorded as `backfill` and are not rewritten. The weekly re-read of the last 60 days is a second `update` run with its own row | `ingest_runs.mode` |
 | `window_start`, `window_end` | date | no | | end ≥ start | inclusive date window | `ingest_runs.window_start/_end` (TEXT `YYYY-MM-DD`) |
 | `started_at_utc` | timestamptz | no | | | | `ingest_runs.started_at_utc` |
 | `finished_at_utc` | timestamptz | yes | | ≥ start; NULL exactly when `status = 'running'` | | `ingest_runs.finished_at_utc` |
@@ -296,6 +333,19 @@ Verified equal to the two dictionaries after migration (section 10). Bounds only
 | `error` | text | yes | | | `ExceptionType: message` | `ingest_runs.error` |
 | `schema_version` | text | no | | | `core.SCHEMA_VERSION` when the run started | `ingest_runs.schema_version` |
 | `data_origin` | text | no | | `real` \| `synthetic`; unique with `run_id` | origin of everything the run writes | new |
+
+#### `sqlite_copy` — what a copy from the SQLite store covered (migration 0008)
+
+One row per `copy-sqlite` run that ended well and covered at least one new SQLite run. It is written
+in the transaction that marks the run `succeeded`, so a failed copy leaves none. Section 5.10 says
+how a later copy uses it.
+
+| Column | Type | Null? | Constraint | Meaning |
+|---|---|---|---|---|
+| `run_id` | text | no | PK; FK `ingest_run` | the copy; its source is `ingest_run.source_id` |
+| `variables` | text[] | yes | | the variables that were copied; NULL = every variable |
+| `first_day`, `last_day` | date | yes | last ≥ first | inclusive UTC days that were copied; NULL = no limit |
+| `sqlite_run_ids` | text[] | no | not empty | run ids of the SQLite `ingest_runs` table whose rows inside the selection are all stored here (or were already stored in a newer version) |
 
 ### 3.4 `station`
 
@@ -310,7 +360,7 @@ Verified equal to the two dictionaries after migration (section 10). Bounds only
 | `extra` | jsonb | no | | JSON object, default `{}` | provider extras | `Station.extra` (SQLite `extra_json` TEXT) |
 | `metadata_status` | text | no | | `provider` \| `placeholder` | `placeholder` = row exists only to satisfy a foreign key | new (section 5.2) |
 | `data_origin` | text | no | | `real` \| `synthetic` | | new |
-| `updated_at_utc` | timestamptz | no | | default `now()` | last write | `stations.updated_at_utc` |
+| `updated_at_utc` | timestamptz | no | | default `now()` | when the metadata was last written; a copy keeps the time from SQLite and never replaces newer metadata | `stations.updated_at_utc` |
 
 ### 3.5 `raw_file` — one archived HTTP response
 
@@ -348,11 +398,11 @@ Verified equal to the two dictionaries after migration (section 10). Bounds only
 | `original_unit` | text | yes | | | provider's unit as written | `Observation.original_unit` |
 | `latitude`, `longitude` | float8 | yes | degrees, WGS84 | −90..90, −180..180 | | `Observation.latitude/.longitude` |
 | `vertical_datum` | text | yes | | | `MLLW` for CO-OPS water level | `Observation.vertical_datum` |
-| `depth_m` | float8 | yes | m | | see `docs/DATA_DICTIONARY.md` §1.2 | `Observation.depth_m` |
+| `depth_m` | float8 | yes | m, positive down | finite or NULL | NULL = the provider states no depth. The zero level differs by mounting (water surface or mean sea level): `docs/DATA_DICTIONARY.md` §1.2 | `Observation.depth_m` |
 | `quality_flag` | text | yes | | | provider quality/approval code | `Observation.quality_flag` |
 | `qualifier` | text | yes | | | provider qualifier text | `Observation.qualifier` |
 | `raw_sha256` | text | yes | | 64 hex | joins `raw_file.sha256` | `Observation.raw_sha256` |
-| `ingested_at_utc` | timestamptz | no | | default `now()` | when this version of the row was written | set in `Store.upsert_observations` |
+| `ingested_at_utc` | timestamptz | no | | default `now()` | when this version of the value was ingested. A provider fetch stamps the clock; a copy keeps the time stored in SQLite (a row copied before migration 0008 has the time of that copy until the next copy replaces it, §5.10) | set in `Store.upsert_observations` |
 | `run_id` | text | no | | FK with `data_origin` → `ingest_run` | run that wrote this version | argument of `upsert_observations` |
 | `data_origin` | text | no | | `real` \| `synthetic`, default `real`; must equal the run's | | new |
 
@@ -418,7 +468,7 @@ Record paths use `r` for the parsed `first_scene_record.json`.
 | `usable_by_automated_criteria` | boolean | yes | | | all automated checks passed, as the record states | `r.usability.usable_by_automated_criteria` |
 | `manual_review_status` | text | no | | `pending` \| `accepted` \| `rejected`; default `pending` | human review state | text before the first `:` of `r.usability.manual_review`; the code only ever writes `pending: …` |
 | `manual_review_note` | text | yes | | | | `r.usability.manual_review` verbatim |
-| `record_schema_version` | text | no | | not empty | `1.0` (Planet) or `1.1` (Sentinel) | `r.schema_version` |
+| `record_schema_version` | text | no | | not empty | `1.0` (Planet) or `1.2` (Sentinel; `1.1` for records made before 2026-12-26). Stored as written; the loader rejects a record whose version is not in `RECORD_SCHEMA_VERSIONS` (`pg/scenes.py`) | `r.schema_version` |
 | `record_created_at_utc` | timestamptz | yes | | | | `r.created_at_utc` |
 | `record_path` | text | yes | | required for real scenes | path of the record file | loader |
 | `record_sha256` | text | yes | | 64 hex; required for real scenes | SHA-256 of the record file bytes | loader |
@@ -435,11 +485,17 @@ Record paths use `r` for the parsed `first_scene_record.json`.
 | Column | Type | Null? | Constraint | Meaning | Maps from |
 |---|---|---|---|---|---|
 | `scene_id` | bigint | no | PK part; FK `scene` | | |
-| `check_name` | text | no | PK part; `^[a-z][a-z0-9_]*$` | e.g. `wind_matched` | key of `r.usability.checks` (**fs** `assess_usability`; **fss** `_usability` adds `tile_covers_aoi`) |
+| `check_name` | text | no | PK part; `^[a-z][a-z0-9_]*$` | e.g. `wind_matched` | key of `r.usability.checks` (**fs** `assess_usability`; **fss** `_usability` adds `tile_covers_aoi` and `offshore_haze_measure_within_limit`) |
 | `passed` | boolean | no | | | value of `r.usability.checks[name]` |
 
 `r.usability.failed_checks` is not stored: it is the set of rows with `passed = false`, and
 `v_scene_conditions.failed_checks` derives it.
+
+A Sentinel-2 record of schema 1.2 has 8 checks, a PlanetScope record 6. `offshore_haze_measure_within_limit`
+fails when the median 1.6 µm reflectance of the offshore water is above 0.0215, or when there is too little
+offshore water to judge (`docs/FIRST_SCENE.md`). Haze, thin cloud and sun glint all raise that value, so a
+failed check does not say which of them it was. The details in `r.usability.haze_check` are not stored; the
+measure itself is in `scene_feature.provider_features`.
 
 ### 3.10 `scene_feature` — unvalidated reflectance proxies (one row per scene)
 
@@ -458,9 +514,9 @@ Record paths use `r` for the parsed `first_scene_record.json`.
 | `water_fraction_of_clear` | float8 | yes | fraction | 0..1 | | P `water_fraction_of_clear` |
 | `water_pixels_ndwi_would_exclude` | bigint | yes | pixels | ≥ 0 | | P `water_pixels_that_ndwi_would_exclude`; S `scl_water_pixels_ndwi_would_exclude` |
 | `median_ndwi_water` | float8 | yes | unitless | −1..1 | median NDWI over water pixels | P `median_ndwi_water`; S `median_ndwi_ndwi_water` |
-| `median_red_reflectance_water` | float8 | yes | reflectance | > 0, ≤ 1.5 | | P `median_red_reflectance_water`; S `median_red_reflectance_ndwi_water` |
+| `median_red_reflectance_water` | float8 | yes | reflectance | ≤ 1.5; and > 0, or > −0.1 when `feature_extent` = `aoi` (migration 0009) | at or just below 0 is possible over very dark water in a Sentinel-2 scene | P `median_red_reflectance_water`; S `median_red_reflectance_ndwi_water` |
 | `median_green_reflectance_water` | float8 | yes | reflectance | > 0, ≤ 1.5 | | P `median_green_reflectance_water`; S `median_green_reflectance_ndwi_water` |
-| `median_red_green_ratio_water` | float8 | yes | ratio | ≥ 0 | | P `median_red_green_ratio_water`; S `median_red_green_ratio_ndwi_water` |
+| `median_red_green_ratio_water` | float8 | yes | ratio | NaN and ±Infinity refused; ≥ 0 unless `feature_extent` = `aoi` (migration 0009) | median of red ÷ green per water pixel; negative where red is | P `median_red_green_ratio_water`; S `median_red_green_ratio_ndwi_water` |
 | `band_count` | integer | yes | | > 0 | | P `band_count` |
 | `water_mask_mode` | text | yes | | | `ndwi` / `external` / `external_and_ndwi` | P `water_mask_mode` |
 | `tile_coverage_of_aoi` | float8 | yes | fraction | 0..1 | | S `tile_coverage_of_aoi` |
@@ -470,11 +526,22 @@ Record paths use `r` for the parsed `first_scene_record.json`.
 | `interpretation` | text | yes | | | the record's caveat | P/S `interpretation` |
 | `validation_status` | text | no | | must be `unvalidated` | no other value is permitted until a migration adds validated products | new |
 | `features_csv_sha256` | text | yes | | 64 hex | hash of `scene_features.csv` if the loader reads it | loader |
-| `provider_features` | jsonb | no | | JSON object, default `{}` | the feature dictionary verbatim | P or S, whole object |
+| `provider_features` | jsonb | no | | JSON object, default `{}` | the feature dictionary verbatim. For Sentinel it also holds three features without a column of their own: `offshore_water_pixel_count`, `median_swir16_reflectance_offshore_water` and `offshore_water_fraction_above_haze_limit` | P or S, whole object |
 
-The reflectance bounds come from the processors, which keep only pixels with reflectance in
-(0, 1.5] (**analyze** `extract_features`; **fss** `mask_summary` comment). The two providers'
-numbers are not interchangeable: different sensors, masks and extents (`feature_extent`).
+The reflectance bounds come from the processors, and those differ:
+
+- **PlanetScope** (**analyze** `extract_features`): a pixel counts only with green and red in (0, 1.5] and
+  near-infrared in [0, 1.5]. Its medians are therefore above 0.
+- **Sentinel-2** (**sentinel** `process_item_with_masks`): the product stores reflectance as a whole number ×
+  0.0001 − 0.1, so that small negative results over dark water are kept. The processor leaves out stored 0
+  (no data) and stored 1 (the lowest value the product can hold) and keeps everything above, up to 1.5. A
+  median red can therefore be at or just below 0. Green cannot: a pixel counts as water only when green is
+  above 0 and above near-infrared.
+
+Until 2026-12-26 the Sentinel-2 processor also dropped every pixel at or below 0 in red or green or below 0 in
+near-infrared, and 0003 had the matching limit "above 0" for both providers. Migration 0009 widened it for Sentinel-2. None of the 30
+records needs it: their lowest median red is 0.0062. The two providers' numbers are not interchangeable:
+different sensors, masks and extents (`feature_extent`).
 
 ### 3.11 `scene_condition` — station observation matched to a scene (one row per variable)
 
@@ -548,13 +615,19 @@ Rules enforced by CHECK constraints:
 ### 4.1 `cei.observations_screened` (view)
 
 Every column of `observation` plus `screen_flag`: `null_value` when `value` is NULL; otherwise
-`no_range_defined` when the variable has no range; otherwise `pass` or `out_of_plausible_range`
-(bounds inclusive). Port of `Store._create_screen_view` in **core**; the SQLite view inlined the
-ranges, this one joins `variable`.
+`no_range_defined` when neither its dataset nor its variable has a range; otherwise `pass` or
+`out_of_plausible_range` (bounds inclusive). The range in `dataset_range` is used where there is one,
+else the range in `variable`. Port of `Store._create_screen_view` in **core**; the SQLite view inlines
+the ranges, this one joins the two tables.
 
-Known difference: on 2026-12-22 the SQLite view gained tighter salinity bounds for one buoy
-(**units** `SITE_RANGES`, `cmop_saturn` SATURN-02). This view does not have them, so out-of-water
-SATURN-02 salinity that SQLite flags can still show as `pass` here.
+Before migration 0007 the view had only the general ranges, so SATURN-02 salinity read while the
+sensors were out of the water was flagged in SQLite and passed here. Both views now give the same
+flags (`tests/pg/test_schema_constraints.py::test_observations_screened_gives_the_flags_of_the_sqlite_view`,
+SYNTHETIC values at the bounds). Also checked once by hand on 2026-12-22 with real rows: `cmop_saturn`,
+2025-07-09 to 2025-07-19, copied with `copy-sqlite` to a scratch database. All 44,686 rows had the
+same flag in both stores; 306 SATURN-02 salinity rows that the general range passes were flagged.
+Scene conditions record a station but no dataset, so the validation
+check on them uses the general ranges only; salinity is not a scene condition.
 
 ### 4.2 `cei.nearest_observation(p_variable text, p_station_id text, p_at timestamptz, p_tolerance interval, p_source_id text DEFAULT NULL)`
 
@@ -613,7 +686,27 @@ differences for all three wind variables; water level and both discharge variabl
 scene match the same reading with a difference of 0. Compare wind in this view by timestamp, not
 by value.
 
-### 4.5 Season functions
+### 4.5 `cei.nwfsc_dungeness_per_tow` (view) — one row per survey tow
+
+One row per NWFSC bottom-trawl tow in the Columbia-mouth box, with its Dungeness crab catch. The
+provider's catch table lists only tows that caught crab, so an average over the stored catch rows
+leaves out every empty tow and comes out too high. Port of `Store._create_trawl_per_tow_view` in
+**core**, with the same 13 columns and one more, `data_origin`.
+
+| `catch_status` | When | `crab_count`, `crab_weight_kg`, `crab_cpue_kg_per_ha` | the same with `_filled` |
+|---|---|---|---|
+| `caught` | the tow has a catch row | as recorded | as recorded |
+| `zero_inferred` | no catch row, and catch rows of that year are stored | NULL | 0 |
+| `unknown` | no catch row of that year is stored | NULL | **NULL, never 0** |
+
+Average a `_filled` column; `avg` leaves the NULL rows out. A caught tow can still have a NULL count:
+the provider sometimes records a weight only. A year counts as stored only from rows of the same
+`data_origin`, so synthetic catches never turn a real unknown tow into a zero. `performance` is the
+survey's own rating; tows rated `Unsatisfactory` are included, as in SQLite.
+`tests/pg/test_dungeness_tows.py::test_the_view_gives_the_rows_of_the_sqlite_view` holds the two views
+to identical rows on captured responses.
+
+### 4.6 Season functions
 
 `cei.local_date(timestamptz) → date`, `cei.season_of(timestamptz) → text`,
 `cei.season_start_year(timestamptz) → integer`. All `IMMUTABLE`; they back the three generated
@@ -651,8 +744,8 @@ statement order. The same pattern covers `scene_condition` and `scene_tide_chang
 Disappointment tide station (`9440581`) appears in scene records but is not an ingested station, so
 the scene loader inserts it as a placeholder.
 
-Cost to know about: a deferred constraint queues one check per row until COMMIT. For a bulk copy of
-millions of rows, commit in batches or run `SET CONSTRAINTS ALL IMMEDIATE` after the stations are in.
+Cost to know about: a deferred constraint queues one check per row until COMMIT. `copy-sqlite`
+therefore commits after every batch (5,000 rows unless `--batch-size` says otherwise).
 
 Checked in section 10: an observation inserted before its station commits; an observation whose
 station never appears fails at COMMIT.
@@ -706,7 +799,8 @@ needs no pivot. Provider-only features are nullable columns, and the whole featu
 kept verbatim in `provider_features`. `validation_status` accepts only `unvalidated`.
 
 Usability checks are rows (`scene_check`) because their set differs by provider (Sentinel adds
-`tile_covers_aoi`) and may grow. `failed_checks` is derived, never stored twice.
+`tile_covers_aoi` and `offshore_haze_measure_within_limit`) and may grow: the second of these came with
+record schema 1.2 and needed no migration. `failed_checks` is derived, never stored twice.
 
 ### 5.7 Tide change has its own table
 
@@ -739,6 +833,116 @@ Every time is `timestamptz`. SQLite stored ISO-8601 text ending in `Z`; PostgreS
 text directly. Clients should run with `TIME ZONE 'UTC'` so values print as they were written
 (`scripts/pg_local.sh` sets it as the database default).
 
+### 5.10 A copy never goes backwards, and a repeat reads only what is new
+
+Two ways lead into `observation`, and they treat an existing row differently.
+
+- **A provider fetch** (`run_source`, `PgStore.upsert_observations`): the latest write wins, and
+  `ingested_at_utc` is the clock. The weekly re-read of the last 60 days in `ingest --mode update` is one.
+- **A copy from SQLite** (`copy-sqlite`, `PgStore.copy_observations`): the later **ingest** wins. The
+  row keeps the `ingested_at_utc` it has in SQLite. A stored row that was ingested later stays, so
+  refreshing from a store that was left behind changes nothing. Each batch goes with `COPY` into a
+  temporary table and from there in one `INSERT … ON CONFLICT … DO UPDATE … WHERE`.
+
+**The one exception: rows written by a copy from before migration 0008.** They are stamped with the
+time of that copy, which says nothing about the age of their value: the copy may have read a store that
+was left behind, or read the store while an ingest was about to commit. The SQLite row replaces them and
+brings its own ingest time. The copies are found by their run, which must have started before 0008 was
+applied (`schema_migrations.applied_at`):
+
+| Run | Why it is certain |
+|---|---|
+| mode `sqlite_copy` | only `copy-sqlite` writes it (since 0006) |
+| mode `backfill`, ended, `requests` = 0 | copies had this mode until 0006. A provider run that stored a row counted at least one request before it |
+| mode `backfill`, killed (`running`), no `raw_file` row | a provider run stores the `raw_file` row in the same transaction as the rows of that response |
+
+**Not covered:** a killed run of mode `backfill` that has `raw_file` rows. It is either a provider fetch or
+a copy from before 0006 that was killed after its last row, and nothing stored tells which. Its rows are
+kept as fetched. If there is such a run, `copy-sqlite` names it in `note` every time. If it was a copy,
+delete its rows and those of `sqlite_copy`, and copy again.
+
+A repeat does not compare clocks to decide what is new, because a long run can commit rows that were
+stamped before a copy started. It uses run ids: every SQLite row names the run that wrote it, and a
+finished run writes nothing more. A copy that ends well records the finished runs it covered in
+`sqlite_copy`; a later copy of the same or a narrower selection leaves their rows out. Two kinds of run
+are not recorded, so their rows are read again every time: a run that is still `running` (or was
+killed), and a run with a row that PostgreSQL refused. A copy that reads a row of a run SQLite does not
+list records no run at all.
+
+**"nothing new" is a statement about runs, not about rows.** When every listed run was already copied, no
+value is read from SQLite and none is compared; the command only looks in the key's index whether the
+selection matches anything, and says "no observations match" if it does not.
+
+What this rests on, and what to do when it does not hold:
+
+- Rows are written to SQLite only through `run_source`. A row added or changed by hand under the id of a
+  run that was already copied is not noticed. Nor is a row of a run that SQLite does not list, when all
+  the listed runs were copied. Nor are the missing rows of a trimmed store: after a copy
+  from an extract that holds only part of a run, a copy from the full store leaves the rest of that run
+  out. Copy extracts into a scratch database.
+- Rows are not deleted from `observation`, or changed there, by hand.
+- **The way out of all of these:** delete the rows of `sqlite_copy`. The next copy then reads everything
+  and writes what is missing or different. A row whose `ingested_at_utc` is later in PostgreSQL stays.
+- After the upgrade to 0008, copy from the newest store. A row of an old copy takes the version of the
+  first store that is copied; an older store gives an older version until the newer one is copied.
+- The version of `copy-sqlite` from before 0008 is not used on a database that has 0008. Its rows would
+  be stamped with the time of the copy, and nothing would tell them from the others.
+- Station metadata has no run. What an old copy wrote keeps its late `updated_at_utc` until the station
+  row in SQLite is updated after that copy, which every later fetch that returns the station does.
+
+On a database without 0008, `copy-sqlite` writes nothing and says to run `migrate`.
+
+### 5.11 Normal forms, and where the model stops short on purpose
+
+The test for each table: does every non-key column depend on the whole key, and on nothing but the key?
+
+| Table | Normal form | Why |
+|---|---|---|
+| `source`, `variable`, `station`, `scene_check` | third | each non-key column describes exactly what the key names |
+| `ingest_run` | third | one row per run |
+| `raw_file` | second | one row per HTTP response, but `source_id` also follows from `run_id`, and `bytes` from `sha256` |
+| `season` | third, if `months` is read as one value | `months` is an array; a strict reading of first normal form would give it its own table |
+| `sqlite_copy` | third, if each list is read as one value | one row per finished copy; `variables` and `sqlite_run_ids` are arrays, read and compared as whole sets (§5.10) |
+| `observation` | **first only** | five columns depend on part of the key, and one on `run_id` (below) |
+| `scene` | second | three groups of columns can be computed from others in the row (below) |
+| `scene_feature` | second | the fractions can be computed from the pixel counts stored beside them |
+| `scene_condition` | **first only** | `unit` and `record_key` depend on `variable`, which is part of the key |
+| `scene_tide_change` | **first only** | `record_key` depends on the station, which is part of the key; `change_m` and `direction` can be computed from the two readings |
+
+**`observation` in detail.** The key is `(source_id, dataset, station_id, variable, aggregation,
+timestamp_utc)`. The first five name a *series*. These columns are fixed by the series, or by part of
+it, and are repeated on every reading:
+
+| Column | Depends on | Exceptions in the store | If one copy were changed alone |
+|---|---|---|---|
+| `unit` | `variable` | 0 of 87 variables | refused: composite foreign key to `variable` (§5.3) |
+| `latitude`, `longitude` | `source_id`, `station_id` | 0 of 1,086 stations | **not caught** |
+| `depth_m` | `source_id`, `dataset`, `station_id` | 0 of 1,835 dataset and station pairs | **not caught** |
+| `vertical_datum`, `time_basis` | the series | 0 of 5,405 series | **not caught** |
+| `data_origin` | `run_id` | not applicable: new in PostgreSQL | refused: composite foreign key to `ingest_run` |
+
+The exception counts come from one pass over all 7,344,345 rows of the SQLite store on 2026-12-26.
+They show the dependencies hold in this data. They do not prove a provider will never move a sensor
+under the same name, and then a coordinate on each reading would be a fact of its own.
+
+**The normalized design** would add a `series` table (5,405 rows today) holding the five key columns
+with `depth_m`, `vertical_datum` and `time_basis`, leave coordinates to `station` and the unit to
+`variable`, and reduce `observation` to `(series_id, timestamp_utc)` plus the value, its flags and its
+lineage. Changing a depth would then be one update instead of up to hundreds of thousands.
+
+**Why it was not done.** The wide row is the shape the 16 parsers already produce and the shape of the
+SQLite store, so a reload stays a plain insert-or-update on the natural key and the two stores can be
+compared column by column. Each stored row also records what the provider said at the time, which
+matters for lineage. The price is storage and the three "not caught" rows above. It is an accepted
+redundancy, not an oversight, and the `series` table is the next step if this database becomes the
+main store.
+
+**Computed columns that are kept.** `scene.acquired_local_date`, `season` and `season_start_year` are
+generated by the database, so they cannot disagree with `acquired_utc`. A CHECK ties
+`cloud_cover_fraction` to the source value and unit, and others tie `change_m` and `direction` to the
+two readings. The four `aoi_*` bounds are copied from `aoi_geojson` so that a box filter needs no
+JSON parsing; nothing in the database compares them.
+
 ## 6. SQLite ↔ PostgreSQL
 
 | SQLite (`core._DDL`, schema 1.3) | PostgreSQL (`cei`) | Change |
@@ -749,11 +953,12 @@ text directly. Clients should run with `TIME ZONE 'UTC'` so values print as they
 | `raw_files` | `raw_file` | adds identity PK `raw_file_id`; `request_params_json` TEXT → `request_params` jsonb; FKs to `source`, `ingest_run` |
 | `ingest_runs` | `ingest_run` | window TEXT → `date`; times → `timestamptz`; CHECK on `mode`, `status`, ordering; adds `data_origin`, modes `scene_load` and `sqlite_copy` |
 | `schema_info` (key/value, `schema_version`) | `schema_migrations` | one row per applied file with its SHA-256 |
-| — | `source`, `variable` | new lookup tables (SQLite had the vocabulary only in Python) |
-| view `observations_screened` | view `observations_screened` | same flags except the SATURN-02 salinity bounds (§4.1); ranges come from `variable` |
-| view `nwfsc_dungeness_per_tow` | not ported | fishery trawl view, outside this information system's questions |
+| — | `source`, `variable`, `dataset_range` | new lookup tables (SQLite had the vocabulary only in Python) |
+| view `observations_screened` | view `observations_screened` | same flags; ranges come from `dataset_range`, then `variable` (§4.1) |
+| view `nwfsc_dungeness_per_tow` | view `nwfsc_dungeness_per_tow` | same rows and columns; adds `data_origin` (§4.5) |
 | `bathymetry_assets` | not ported | bathymetry catalog is outside scope; its runs (`mode = 'catalog'`) can still be recorded |
-| `INSERT OR REPLACE` | `INSERT … ON CONFLICT … DO UPDATE` | same latest-wins result without deleting the row |
+| `INSERT OR REPLACE` | `INSERT … ON CONFLICT … DO UPDATE` | same latest-wins result without deleting the row; a copy keeps the later ingest instead (§5.10) |
+| — | `sqlite_copy` | new; which SQLite runs were already copied |
 | — | `scene`, `scene_check`, `scene_feature`, `scene_condition`, `scene_tide_change`, `season` | new; scenes were JSON files only |
 
 SQLite remains the existing store and the documented fallback; nothing here changes it.
@@ -775,14 +980,17 @@ Nothing in this deliverable has been run against a Supabase project.
   later. The header comment of `0005_row_level_security.sql` says a non-owner role "can never
   write, even if it is later granted write privileges by mistake"; that sentence is wrong for
   `TRUNCATE` and is **superseded by the header comment of 0006** (an applied migration file is
-  never edited). Tested locally: a role with only `SELECT` is refused `TRUNCATE` on all 13 tables;
+  never edited). Tested locally: a role with only `SELECT` is refused `TRUNCATE` on all 15 tables;
   a role granted `TRUNCATE` by mistake does empty a table while its `INSERT` and `DELETE` are still
   stopped; a mistaken grant to `PUBLIC` made before 0006 is gone after it
   (`tests/pg/test_schema_constraints.py`: `test_a_role_with_only_what_the_migrations_grant_cannot_truncate_or_write`,
   `test_truncate_is_outside_row_level_security_so_it_must_never_be_granted`,
   `test_migration_0006_on_a_database_at_0005_revokes_a_mistaken_public_grant_and_adds_the_copy_mode`).
 - `anon` and `authenticated` receive `USAGE` on the schema and `SELECT` on its tables and views only
-  if those roles exist; the block is skipped on plain PostgreSQL.
+  if those roles exist; the block is skipped on plain PostgreSQL. A test creates the two roles on a local
+  server, gives them every privilege on new tables by default, as Supabase does, and checks that they
+  hold `SELECT` only on the objects of 0008
+  (`tests/pg/test_schema_constraints.py::test_migration_0008_takes_back_what_default_privileges_give_on_its_new_objects`).
 - **Writes use the service connection**: the role that owns the tables (`postgres` on Supabase, the
   migrating role elsewhere) or `service_role`, which bypasses RLS. Its connection string is
   `CEI_DATABASE_URL`; never give it to a browser or put it in a file.
@@ -790,7 +998,10 @@ Nothing in this deliverable has been run against a Supabase project.
 - `cei` is not exposed through Supabase's REST API unless it is added to the project's exposed
   schemas. That is a project setting and is left for the owner to decide.
 - A table added by a later migration must enable RLS and add its read policy in that migration,
-  and repeat the revoke of 0006; 0005 and 0006 cover only the tables that exist when they run.
+  and repeat the revoke of 0006; 0005 and 0006 cover only the tables that exist when they run. If a view reads the table, every
+  role that can read the view needs `SELECT` on it too, because the views use the caller's rights:
+  0007 grants it to the roles that hold `SELECT` on `variable`. 0008 does the same for its view (roles
+  that can read `observation`) and for `sqlite_copy` (roles that can read `ingest_run`).
 - The `postgresql://…` pooler URL in transaction mode does not support session features; the
   migration runner uses one advisory transaction lock and plain statements, which is compatible,
   but this is untested.
@@ -851,5 +1062,5 @@ On a cluster created from empty (`scripts/pg_local.sh reset`), PostgreSQL 17.12,
 | Real record shapes | all 25 Sentinel-2 records in `results/first_scenes/` and one PlanetScope dry-run record inserted with a throwaway mapping in one transaction without a constraint violation, then **rolled back** |
 
 Not verified: anything on Supabase; performance at the size of the real store (7.3 million
-observations); PostgreSQL 15 and 16 (only 17.12 was available). The checks above were run by hand
+observations; measured later, on 2026-12-26, see `ARCHITECTURE.md` §10); PostgreSQL 15 and 16 (only 17.12 was available). The checks above were run by hand
 with `psql`; turning them into automated tests is the test deliverable.

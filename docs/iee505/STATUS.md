@@ -20,9 +20,11 @@ Branch: `feature/iee505-information-system` (worktree `Developer/workspaces/cei-
 - [x] Fixes for the verifier's findings: migration `0006`, API input limits, documentation corrections (not independently re-verified)
 - [x] HANDOFF with hashes (`HANDOFF.md`)
 - [x] Pre-merge: took in `feature/dashboard` at `30e17ee` (30 scene records, was 25); tests now count the record files instead of expecting 25
+- [x] Merged into `main` (pull requests 10 and 11)
+- [x] Migration `0007` on `feature/pg-dataset-screening-ranges`: SATURN-02 salinity bounds in the PostgreSQL screen, same flags as SQLite
 
 ## Not done (see HANDOFF.md when written)
 - No real PlanetScope scene processed; the Planet path has only run on synthetic data.
-- Live provider ingest has not been run into PostgreSQL (offline fixtures only).
+- Live provider ingest had not been run into PostgreSQL (offline fixtures only). Done once by hand on 2026-12-26: `TRACEABILITY.md`, note 1.
 - No Supabase project connected.
 - Scene features are unvalidated reflectance proxies; no finding is claimed.

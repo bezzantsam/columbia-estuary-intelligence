@@ -1,6 +1,6 @@
 # Columbia Estuary Intelligence (CEI)
 
-**Status on 2026-12-21: research prototype. Open-data pipeline working end to end on real scenes; Planet access approved but not yet exercised; no validation run.**
+**Status on 2026-12-26: research prototype. Open-data pipeline working end to end on real scenes; Planet access approved but not yet exercised; no validation run.**
 
 A noncommercial research portfolio project initiated by an ASU online Engineering Management graduate student. It studies satellite-observable spatial and temporal changes in the Columbia River estuary and surrounding coastal waters, and asks whether those changes covary with river discharge, tides, and wind.
 
@@ -10,10 +10,10 @@ A noncommercial research portfolio project initiated by an ASU online Engineerin
 
 What has been run on real data, with dates:
 
-- **Real satellite scenes, end to end (2026-12-21).** 25 open Sentinel-2 L2A scenes of the river mouth went through the pipeline: five chosen first (2025-04-14, 2025-08-22, 2025-09-16, 2025-10-13, 2026-04-24), then the other 20 candidate dates the same day. Each went through `python -m estuary_intelligence.first_scene --provider sentinel`: AOI window, scene-classification quality mask, optical proxies and matched NOAA CO-OPS and USGS observations. The first five dates were chosen from catalog and station values before any pixel was read, to span rising, falling and slack water and river flows of 83,200 to 310,000 ft³/s (tidally filtered, Port Westward). Records, previews and mask images are in [`results/first_scenes/`](results/first_scenes/README.md). Six of the 25 records fail one automated check (`wind_matched`: no Astoria wind matched), one of them among the first five. The first five have only an AI review of the images, not the owner's; the 20 added scenes have had no review; every record's `manual_review` field says pending.
+- **Real satellite scenes, end to end (first run 2026-12-21, all processed again 2026-12-26).** 30 open Sentinel-2 L2A scenes of the river mouth went through `python -m estuary_intelligence.first_scene --provider sentinel`: AOI window, scene-classification quality mask, optical proxies and matched NOAA CO-OPS and USGS observations. 25 of the dates are every date from 2025-01-01 to 2026-12-20 with 10% catalog cloud or less, listed before any pixel was read; five more were added for late summer. The second run followed two corrections: very dark water is no longer thrown away, and a scene whose offshore water is under haze, thin cloud or sun glint is rejected. **18 of the 30 meet all the automated criteria.** Nine are rejected for haze or glint, all of them between 11 May and 2 August, and three lack only a wind reading. The haze limit is a published value and the scenes have no gap around it, so a handful could fall either way ([docs/FIRST_SCENE.md](docs/FIRST_SCENE.md)). Records, previews and mask images are in [`results/first_scenes/`](results/first_scenes/README.md). No person has reviewed any scene; every record's `manual_review` field says pending.
 - **Public data ingestion (2026-12-20).** 14 pipelines and a bathymetry catalog. A GitHub-hosted run (`live-ingest.yml`, run 50660401163, commit 5959f6c) returned real rows from every source, 39,534 in all, plus 3,691 USACE survey and 17 NOAA elevation-tile catalog entries. Per-source windows and counts are in `docs/NEXT_STEPS.md`. Those rows lived in a 14-day workflow artifact.
 - **More catch and in-situ data (2026-12-21).** A 15th pipeline reads ODFW's weekly ocean sport salmon estimates by port (2026 season). WDFW Sport Catch Reports 2018–2021 and the 1971–2020 annual salmon table were added, along with ODFW halibut 2002–2004 summaries and the SATURN-04 6.2 m salinity and oxygen series. Each USACE channel survey's stated datum offset to NAVD88 is now parsed and stored; no depth is converted. Each was checked against the rendered provider page or a live query before merging. These are agency harvest estimates by port or catch area, not fish locations. Only SATURN-04 (about 12 km east of the study area) still reports estuary salinity or oxygen; nothing inside the study rectangle has reported since 2025-11-14.
-- **Durable data store (2026-12-21).** The ingestion store now lives as assets on the public pre-release `data-store` of this repository ([docs/DATA_STORE.md](docs/DATA_STORE.md)). Two runs of `store-backfill.yml` proved restore-then-add: it holds 65,728 rows (NOAA CO-OPS 23,520, USGS 18,198, NDBC 24,010) for 2026-12-06 to 12-19, and a local restore matched the manifest's checksums. Only public agency observations go in, never imagery.
+- **Public sample of the store (2026-12-21).** The public pre-release `data-store` of this repository ([docs/DATA_STORE.md](docs/DATA_STORE.md)) holds a small sample, under 1% of the full store; the full store of about 7.3 million rows is not public. Two runs of `store-backfill.yml` proved restore-then-add: the sample holds 65,728 rows (NOAA CO-OPS 23,520, USGS 18,198, NDBC 24,010) for 2026-12-06 to 12-19, and a local restore matched the manifest's checksums. Only public agency observations go in, never imagery.
 - **Tests.** The counts for branch `feature/iee505-information-system`, the commit they were measured at and the commands (`python -m pytest -q`) are recorded in one place, [`docs/iee505/TEST_RESULTS.md`](docs/iee505/TEST_RESULTS.md), and are not repeated here. Before that branch's work the suite gave 488 passed, 13 skipped (commit `1df29c7`). The tests use no network: trimmed real provider responses for ingestion, synthetic data for the imagery code, and a local PostgreSQL server for the database tests (skipped with a reason when none is reachable). They test software behaviour, not scientific validity.
 
 What has not happened yet:
@@ -95,7 +95,7 @@ python -m estuary_intelligence.ingest update --source all           # newest sto
 python -m estuary_intelligence.ingest export --source usgs_waterdata --output outputs/usgs.csv
 ```
 
-To see the data, run `python -m estuary_intelligence.ingest dashboard` and open `outputs/dashboard/index.html`: one self-contained page (no server, no network requests) with latest values, the Astoria tide against its prediction, daily means for flow, temperature, salinity, oxygen, waves, wind and turbidity, the salmon fisheries, and a freshness table for every source. Only values that pass the plausibility screen are plotted and gaps are left as gaps. The daily job rebuilds it after each update.
+To see the data, run `python -m estuary_intelligence.ingest dashboard` and open `outputs/dashboard/index.html`: one self-contained page (no server, no network requests) with latest values, the Astoria tide against its prediction, daily means for flow, temperature, salinity, oxygen, waves, wind and turbidity, the salmon fisheries, and a freshness table for every source. Only values that pass the plausibility screen are plotted, readings CMOP marks as bad are left out, and a day is blank when most of its readings, or most of those from the day before to the day after, were bad. Each chart's note counts what was left out, and gaps are left as gaps. The freshness table judges each station by its own newest reading and names stations and sensors that have gone silent. The daily job rebuilds the page after each update.
 
 To see the plume, run `python -m estuary_intelligence.plume_view` and open `outputs/plume/index.html`. For each Sentinel-2 pass recorded in `results/first_scenes` it reads the public imagery over a 62 km box around the mouth (two tiles joined, 30 m) and shows a true-colour image beside a water-colour layer (red-band surface reflectance over classified water, one fixed scale for every pass), with the tide, river flow and wind at the overpass. The layer is an uncalibrated optical proxy and the page says so; it is not measured turbidity. The page has a play button that steps through the passes in date order. Add `--video outputs/plume/plume.mp4` to also write them as an MP4 (needs `pip install -e '.[video]'`); the passes are days to months apart, so the video is a run of separate still pictures with nothing drawn in between.
 
@@ -116,7 +116,7 @@ The primary outcome is a set of reproducible optical features and quality masks.
 1. Accept, change or reject the validation target in `docs/VALIDATION_TARGET.md` (owner decision), then extend the Sentinel-2 date ledger toward the 30 dates it needs.
 2. Verify the ASU Planet account's entitlements and quota, then process one PlanetScope scene inside the bounded pilot.
 3. Backfill longer windows into the durable store, a year per run for the high-rate sources.
-4. Refine the water-only AOI and the reflectance range rule, which drops very dark water on some dates.
+4. Decide how to treat late spring and early summer: the haze and glint check rejects every scene from 11 May to 13 July. A sun-glint correction could win some back; it would be a new method that needs its own check.
 5. Only after a validation target is accepted: a simple baseline with whole dates held out.
 
 ## Science limitations
@@ -127,7 +127,20 @@ The primary outcome is a set of reproducible optical features and quality masks.
 - **Sensor differences:** Avoid uncorrected temporal comparisons across 4-band and 8-band products or sensor variants.
 - **Study design:** Hold out dates (not random image pixels) when modeling to avoid leakage from near-identical neighboring pixels or times.
 
+## Data credits and reuse
+
+- Estuary sensors: the CMOP SATURN network, Oregon Health & Science University, now served by CRITFC. Supported by NSF through the Science and Technology Center for Coastal Margin Observation and Prediction and by NOAA through NANOOS.
+- Buoy 46243: data courtesy of [CDIP](https://cdip.ucsd.edu/), Scripps Institution of Oceanography, read through NOAA NDBC.
+- Tides, currents, buoys, climate and sea-surface temperature: NOAA (CO-OPS, NDBC, NCEI, CoastWatch, NWFSC). River flow: USGS. Channel surveys: US Army Corps of Engineers.
+- Fishery estimates: Washington Department of Fish and Wildlife (WDFW) and Oregon Department of Fish and Wildlife (ODFW).
+- Satellite scenes contain modified Copernicus Sentinel data.
+
+WDFW documents may be copied for **non-commercial** use only and need WDFW's notice; ODFW publishes no reuse terms and marks its pages "All rights reserved". Read [the reuse terms](docs/SOURCE_INVENTORY.md#reuse-terms) before redistributing files or building a product on this data.
+
 ## License and publication
+
+No licence has been chosen for this repository's own code yet, so by default nobody else has permission to reuse it.
+
 
 ASU's Planet Incubator supplies institutional access, but your **actual account agreement** controls. Planet's general Education & Research terms limit use to **noncommercial research**; data may not be sold or used to develop a product/tool that might be sold. Do not commit raw imagery, account keys, thumbnails, or licensed image exports to a public repository. Check allowable derived-figure publication and required attribution before publishing. See `docs/ACCESS_AND_ETHICS.md`.
 

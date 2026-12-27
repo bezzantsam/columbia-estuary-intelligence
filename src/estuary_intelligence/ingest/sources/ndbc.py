@@ -4,6 +4,7 @@ Files (standard meteorological, whitespace text, UTC):
 * past years:      https://www.ndbc.noaa.gov/data/historical/stdmet/{station}h{year}.txt.gz
 * current year:    https://www.ndbc.noaa.gov/data/stdmet/{Mon}/{station}{code}{year}.txt.gz, or
                    .../{Mon}/{station}.txt for the newest archived month
+                   (last year's stay up until its annual file is out, 6-11 February in 2023-2026)
 * last ~45 days:   https://www.ndbc.noaa.gov/data/realtime2/{station}.txt     (not yet quality-controlled)
 
 Stations (coordinates from https://www.ndbc.noaa.gov/activestations.xml):
@@ -20,7 +21,8 @@ from __future__ import annotations
 from datetime import date, datetime, timedelta, timezone
 import gzip
 
-from ..core import INSTANT, Observation, ParseResult, RawPayload, Request, Station, iso_utc, parse_number, utc_now
+from ..core import (INSTANT, REREAD_DAYS, Observation, ParseResult, RawPayload, Request, Station, iso_utc,
+                    parse_number, utc_now)
 from ..units import to_canonical
 
 SOURCE_ID = "ndbc"
@@ -50,11 +52,13 @@ REALTIME_DAYS = 45
 
 MONTH_CODES = "123456789abc"
 
+
 class Ndbc:
     source_id = SOURCE_ID
     title = "NOAA NDBC buoy sea-surface temperature, wind, waves and pressure"
     max_chunk_days = 366
     update_overlap_days = 2
+    reread_days = REREAD_DAYS  # also swaps realtime values for the checked monthly ones
 
     def __init__(self, stations: dict | None = None, today: date | None = None):
         self.stations = stations or STATIONS
@@ -71,13 +75,16 @@ class Ndbc:
                 out.append(Request(f"https://www.ndbc.noaa.gov/data/realtime2/{station}.txt",
                                    None, "realtime2", station, ctx, allow_status=(404,)))
             for year in range(start.year, end.year + 1):
-                if year < today.year:
-                    out.append(Request(f"https://www.ndbc.noaa.gov/data/historical/stdmet/{station}h{year}.txt.gz",
-                                       None, "stdmet_annual", station, ctx, allow_status=(404,)))
-                    continue
+                annual = year < today.year
+                # Until last year's annual file is out (February; March leaves room for a late one) its
+                # monthly files are the only checked values. Without them the realtime file requested
+                # above would replace the checked values already stored for the end of the year.
+                monthly = not annual or (year == today.year - 1 and today.month <= 3)
                 first = start.month if year == start.year else 1
                 last = end.month if year == end.year else 12
-                for m in range(first, min(last, today.month - 1) + 1):  # completed months only
+                if not annual:
+                    last = min(last, today.month - 1)       # completed months only
+                for m in range(first, last + 1) if monthly else ():
                     # NDBC keeps the newest archived month as {station}.txt and renames
                     # older months to {station}{code}{year}.txt.gz, code = 1-9 for
                     # Jan-Sep and a/b/c for Oct/Nov/Dec (directory listings checked
@@ -85,6 +92,9 @@ class Ndbc:
                     base = f"https://www.ndbc.noaa.gov/data/stdmet/{MONTHS[m - 1]}/{station}"
                     for url in (f"{base}{MONTH_CODES[m - 1]}{year}.txt.gz", f"{base}.txt"):
                         out.append(Request(url, None, "stdmet_monthly", station, ctx, allow_status=(404,)))
+                if annual:
+                    out.append(Request(f"https://www.ndbc.noaa.gov/data/historical/stdmet/{station}h{year}.txt.gz",
+                                       None, "stdmet_annual", station, ctx, allow_status=(404,)))
         return out
 
     def parse(self, payload: RawPayload) -> ParseResult:
@@ -117,6 +127,13 @@ def parse_stdmet(text: str, station: str, dataset: str, lat: float, lon: float,
     year_col = next((c for c in ("YY", "YYYY") if c in idx), None)
     if year_col is None or "MM" not in idx or "DD" not in idx or "hh" not in idx:
         raise ValueError(f"unrecognized NDBC header: {header}")
+    # Every header vintage carries all of these (a buoy without the sensor prints missing markers),
+    # so a variable with no column means a column was renamed, not that there is nothing to report.
+    found = {COLUMNS[col][0] for col in header if col in COLUMNS}
+    lost = [col for col, (variable, _, _) in COLUMNS.items() if variable not in found]
+    if lost:
+        raise ValueError(f"{SOURCE_ID} {dataset}: the provider's format changed, the header lacks "
+                         f"{', '.join(map(repr, lost))}: {header}")
     rows = []
     for line in body:
         f = line.split()
@@ -131,7 +148,7 @@ def parse_stdmet(text: str, station: str, dataset: str, lat: float, lon: float,
         if not lo <= stamp.date() <= hi:
             continue
         for col, (variable, unit, missing) in COLUMNS.items():
-            if col not in idx:
+            if col not in idx:           # the other spelling of WD/WDIR or BAR/PRES
                 continue
             raw = f[idx[col]]
             value, canon = to_canonical(variable, parse_number(raw, missing), unit)

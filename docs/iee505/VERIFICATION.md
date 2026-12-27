@@ -1,5 +1,25 @@
 # Independent verification — IEE 505 information system
 
+> **Note added on 2026-12-26, not by the verifier. Nothing below was changed.** This report describes commit
+> `c80ee9f` as run on 2026-12-22. The code and the scene records have changed since, so these numbers no longer
+> come out when its commands are run today:
+>
+> - **Migrations:** 9 instead of 5, because 0006 to 0009 were added. `/health` and the count of
+>   `schema_migrations` differ with them. The hashes of 0001 to 0005 are the same.
+> - **Scene rows and `/scenes` totals:** there are 30 real records instead of 25, and all of them were rebuilt on
+>   2026-12-26 with a corrected pixel rule and an eighth automated check (record schema 1.2). Every count of
+>   scenes, features, checks, conditions and tide changes after `load-scenes` is higher, and so are the totals of
+>   the example filters.
+> - **Usable scenes:** `usable=true` / `usable=false` was 19 / 6. The same 25 scenes now give 14 / 11, because the
+>   new check fails when haze, thin cloud or sun glint covers most of the offshore water. All 30 give 18 / 12.
+> - **Second copy from SQLite:** it now reads 0 rows, not 11,760 and 9,100, because a repeat skips what an
+>   earlier copy covered (0008).
+> - **OpenAPI paths:** 10 instead of 8. **Test counts:** see `TEST_RESULTS.md`.
+>
+> Still the same on 2026-12-26: 0 records rejected, 11,760 and 9,100 rows and 5 and 22 raw files in the first copy,
+> 17 of 17 and 13 of 13 validation checks passed. Today's output is in `README.md` §5 to §7. What was added after
+> `c80ee9f` has not been independently verified.
+
 | | |
 |---|---|
 | Date | 2026-12-22 |

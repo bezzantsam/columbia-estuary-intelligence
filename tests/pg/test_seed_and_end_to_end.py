@@ -171,15 +171,15 @@ def test_second_load_applies_no_migration_and_every_step_succeeds_again(loaded):
 def test_every_table_has_the_same_row_count_and_content_digest_after_the_second_load(loaded):
     """AC-22. Run tables are compared in the next test; every other table must be identical."""
     tables = set(loaded.after_first)
-    assert tables == set(loaded.after_second) and len(tables) == 13
+    assert tables == set(loaded.after_second) and len(tables) == 15
     compared = sorted(tables - RUN_TABLES)
-    assert len(compared) == 11
+    assert len(compared) == 13
     different = {t: (loaded.after_first[t], loaded.after_second[t]) for t in compared
                  if loaded.after_first[t] != loaded.after_second[t]}
     assert different == {}
     # The digest is of real content: the loaded tables are not empty.
     for table in ("observation", "station", "scene", "scene_feature", "scene_condition", "scene_tide_change",
-                  "scene_check", "variable", "source", "season", "schema_migrations"):
+                  "scene_check", "variable", "dataset_range", "source", "season", "schema_migrations"):
         assert loaded.after_first[table][0] > 0, table
 
 
@@ -378,7 +378,7 @@ def test_every_scene_record_hash_equals_the_file_and_the_path_is_relative(loaded
         assert not path.is_absolute() and ".." not in path.parts and not record_path.startswith(("/", "~"))
         assert record_path == f"results/first_scenes/{scene_id}/first_scene_record.json"
         assert hashlib.sha256((REPO_ROOT / path).read_bytes()).hexdigest() == record_sha
-        assert version == json.loads((REPO_ROOT / path).read_text(encoding="utf-8"))["schema_version"] == "1.1"
+        assert version == json.loads((REPO_ROOT / path).read_text(encoding="utf-8"))["schema_version"] == "1.2"
         assert (mode, source, status, requests, written) == ("scene_load", "scene_records", "succeeded", N_REAL, N_REAL)
     # All point at the run of the latest load, which exists once.
     assert _one(conn, "SELECT count(DISTINCT load_run_id) FROM cei.scene WHERE data_origin = 'real'") == 1
@@ -551,7 +551,7 @@ def test_loaded_database_holds_no_signed_url_planet_link_or_raster_reference(loa
 
 
 def test_filtered_scene_list_on_the_loaded_database_completes_within_one_second(loaded):
-    """AC-26 on the 29-scene database of the complete load. A regression guard, not a capacity claim."""
+    """AC-26 on the 34-scene database of the complete load. A regression guard, not a capacity claim."""
     import time
 
     from estuary_intelligence.pg.query import connect_readonly, list_scenes

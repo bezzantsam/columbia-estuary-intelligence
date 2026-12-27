@@ -13,6 +13,11 @@
 Raw responses go to ``data/raw`` and the standardized store to
 ``data/processed/cei.sqlite`` (both git-ignored). Re-running any command is
 safe: rows are keyed and replaced, never duplicated.
+
+``backfill`` and ``update`` print one JSON line per source on stdout. On stderr a
+``[fail]`` line means the source failed (exit code 1). A ``[note]`` line means it
+succeeded but stored no observations, or did not use a document it found.
+``update`` prints a second JSON line for a source whose weekly re-read was due.
 """
 from __future__ import annotations
 
@@ -24,7 +29,7 @@ import json
 from pathlib import Path
 import sys
 
-from .core import Fetcher, RawArchive, Store, redact_text, run_source, update_window
+from .core import Fetcher, RawArchive, RunReport, Store, redact_text, reread_window, run_source, update_window
 from .sources import REGISTRY, get_source
 
 DEFAULT_DATA = Path("data")
@@ -46,7 +51,8 @@ def main(argv: list[str] | None = None) -> int:
     b.add_argument("--source", choices=[*sorted(REGISTRY), "all"], required=True)
     b.add_argument("--start", type=date.fromisoformat, required=True)
     b.add_argument("--end", type=date.fromisoformat, required=True)
-    u = sub.add_parser("update", help="ingest from the newest stored day (minus overlap) to today")
+    u = sub.add_parser("update", help="ingest from the newest stored day (minus overlap) to today; "
+                                      "sensor sources read their last 60 days again once a week")
     u.add_argument("--source", choices=[*sorted(REGISTRY), "all"], required=True)
     e = sub.add_parser("export", help="write stored observations to CSV")
     e.add_argument("--source", choices=sorted(REGISTRY), required=True)
@@ -91,30 +97,57 @@ def main(argv: list[str] | None = None) -> int:
         if args.command in ("bathymetry-catalog", "fetch-asset", "bathymetry-datum"):
             return _bathymetry(store, args)
         failures = 0
+        updated = []
         for sid in _ids(args.source):
             source = get_source(sid)
             if args.command == "backfill":
-                start, end = args.start, args.end
+                window = args.start, args.end
             else:
                 try:
-                    start, end = update_window(store, source)
+                    window = update_window(store, source)
                 except LookupError as exc:
                     print(f"[skip] {exc}", file=sys.stderr)
                     failures += 1
                     continue
             fetcher = Fetcher(RawArchive(args.data_dir / "raw", sid),
                               min_interval=getattr(source, "min_request_interval", 0.0))
-            try:
-                report = run_source(source, start, end, store, fetcher, mode=args.command)
-            except Exception as exc:
-                print(f"[fail] {sid} {start}..{end}: {type(exc).__name__}: {redact_text(str(exc))}",
-                      file=sys.stderr)
+            if not _run(store, source, window, fetcher, args.command):
                 failures += 1
-                continue
-            print(json.dumps(asdict(report)))
+            elif args.command == "update":
+                updated.append((source, fetcher))
+        # The weekly re-reads come last and are runs of their own: by now every source has stored its
+        # new days, whatever happens here. A source whose usual run just failed waits for the next day;
+        # it would only be asked for the same recent days again.
+        for source, fetcher in updated:
+            window = reread_window(store, source)
+            if window and not _run(store, source, window, fetcher, "update", " (weekly re-read)"):
+                failures += 1
         return 1 if failures else 0
     finally:
         store.close()
+
+
+def _run(store: Store, source, window: tuple[date, date], fetcher: Fetcher, mode: str, label: str = "") -> bool:
+    """Run one source over one window and print the outcome; False if it failed."""
+    start, end = window
+    what = f"{source.source_id} {start}..{end}{label}"
+    try:
+        report = run_source(source, start, end, store, fetcher, mode=mode)
+    except Exception as exc:
+        print(f"[fail] {what}: {type(exc).__name__}: {redact_text(str(exc))}", file=sys.stderr)
+        return False
+    print_report(report, what)
+    return True
+
+
+def print_report(report: RunReport, what: str) -> None:
+    """The report as one JSON line on stdout, and what somebody should look at as notes on stderr."""
+    print(json.dumps(asdict(report)))
+    loud = [note for note in report.notes if "SKIPPED" in note]
+    if not report.observations:
+        loud.append(report.notes[-1])
+    for note in loud:
+        print(f"[note] {what}: {note}", file=sys.stderr)
 
 
 def _check(source_ids: list[str]) -> int:
@@ -125,7 +158,7 @@ def _check(source_ids: list[str]) -> int:
         fetcher = Fetcher(None, retries=0, timeout=30,
                           min_interval=getattr(source, "min_request_interval", 0.0))
         result = check_source(source, fetcher)
-        bad += result.status == "unreachable"
+        bad += result.status in ("unreachable", "format_changed")
         print(json.dumps(result.as_dict()))
     return 1 if bad else 0
 

@@ -19,7 +19,7 @@ What the tests run on, so no row is read as more than it is:
 - The database tests run on PostgreSQL 17.12 on the development machine. Nothing has been run on a
   hosted Supabase project; no other PostgreSQL version was available.
 - Observation ingest is tested offline with recorded NOAA CO-OPS and USGS responses
-  (`tests/ingest/fixtures`). Live ingest from the providers into PostgreSQL has not been run.
+  (`tests/ingest/fixtures`). Live ingest into PostgreSQL was run by hand once, on 2026-12-26 (note 1).
 - The scene records in `results/first_scenes/` are real Sentinel-2 L2A records. Their features are
   unvalidated reflectance proxies and manual review is pending on every one. The PlanetScope path
   has only ever run on synthetic data; no real PlanetScope scene exists. The tests check that values
@@ -36,10 +36,10 @@ What the tests run on, so no row is read as more than it is:
 | FR-03 | Value in canonical unit with unit, original value and unit, quality flag; value nullable | Columns `value`, `unit`, `original_value`, `original_unit`, `quality_flag` of `cei.observation`; `observation_variable_unit_fk`; `PgStore.upsert_observations` in `src/estuary_intelligence/pg/store.py` | `tests/pg/test_store.py::test_rows_carry_units_original_values_run_and_raw_hash`, `tests/pg/test_seed_and_end_to_end.py::test_a_blank_provider_value_is_stored_as_null_with_its_original_text`, `tests/pg/test_schema_constraints.py::test_identifying_columns_are_not_null` | AC-05 | Covered |
 | FR-04 | Scene unique on provider and provider scene ID; provider from a controlled list | `scene_provider_scene_uq`, `scene_provider_check` on `cei.scene` (`db/migrations/0003_scenes.sql`) | `tests/pg/test_schema_constraints.py::test_invalid_row_is_refused_by_the_named_constraint`, `tests/pg/test_scene_loader.py::test_planet_dry_run_record_loads_as_synthetic` | AC-04 | Covered |
 | FR-05 | Scene stores UTC acquisition time, platform, cloud cover as fraction with original, record mode, usability, failed checks, manual review status | `cei.scene`, `cei.scene_check` (`db/migrations/0003_scenes.sql`); `parse_scene_record` in `src/estuary_intelligence/pg/scenes.py` | `tests/pg/test_scene_loader.py::test_scene_metadata_and_features_equal_the_json`, `tests/pg/test_api_contract.py::test_scene_list_contract` | AC-06, AC-15 | Covered |
-| FR-06 | Features in their own table with the quality-mask pixel counts | `cei.scene_feature` (`db/migrations/0003_scenes.sql`) | `tests/pg/test_scene_loader.py::test_scene_metadata_and_features_equal_the_json`, `tests/pg/test_query.py::test_get_scene_returns_features_conditions_tide_change_and_checks` | AC-06 | Covered |
+| FR-06 | Features in their own table with the quality-mask pixel counts | `cei.scene_feature` (`db/migrations/0003_scenes.sql`; limits of two medians in `db/migrations/0009_sentinel_medians_at_or_below_zero.sql`) | `tests/pg/test_scene_loader.py::test_scene_metadata_and_features_equal_the_json`, `tests/pg/test_query.py::test_get_scene_returns_features_conditions_tide_change_and_checks` | AC-06 | Covered |
 | FR-07 | Each condition stores station, time, value, unit, offset, tolerance, matched flag | `cei.scene_condition`, `cei.scene_tide_change` (`db/migrations/0003_scenes.sql`); view `cei.v_scene_conditions` (`db/migrations/0004_views_functions.sql`) | `tests/pg/test_scene_loader.py::test_conditions_equal_the_json_after_the_documented_unit_conversion`, `tests/pg/test_scene_loader.py::test_tide_changes_equal_the_json` | AC-06 | Covered |
 | FR-08 | Season derived from the acquisition time by one documented rule | `cei.season_of`, `cei.season_start_year`, `cei.local_date`, generated columns of `cei.scene`, lookup `cei.season` (`db/migrations/0003_scenes.sql`); rule in `docs/iee505/DATA_MODEL.md` §5.5 | `tests/pg/test_schema_constraints.py::test_season_functions_use_the_america_los_angeles_calendar_month`, `tests/pg/test_schema_constraints.py::test_scene_season_columns_are_generated_from_the_acquisition_time`, `tests/pg/test_query.py::test_season_uses_the_local_calendar_date` | AC-14 | Covered |
-| FR-09 | Invalid rows rejected by foreign keys, NOT NULL and CHECK constraints | Constraints in `db/migrations/0001_core_ingest.sql` and `db/migrations/0003_scenes.sql` | `tests/pg/test_schema_constraints.py::test_invalid_row_is_refused_by_the_named_constraint`, `tests/pg/test_schema_constraints.py::test_foreign_keys_connect_all_related_tables`, `tests/pg/test_schema_constraints.py::test_null_in_an_identifying_column_is_refused`, `tests/pg/test_schema_constraints.py::test_observation_without_a_station_fails_at_commit_and_stores_nothing` | AC-04 | Covered |
+| FR-09 | Invalid rows rejected by foreign keys, NOT NULL and CHECK constraints | Constraints in `db/migrations/0001_core_ingest.sql` and `db/migrations/0003_scenes.sql`, two of them replaced by `db/migrations/0009_sentinel_medians_at_or_below_zero.sql` | `tests/pg/test_schema_constraints.py::test_invalid_row_is_refused_by_the_named_constraint`, `tests/pg/test_schema_constraints.py::test_foreign_keys_connect_all_related_tables`, `tests/pg/test_schema_constraints.py::test_null_in_an_identifying_column_is_refused`, `tests/pg/test_schema_constraints.py::test_observation_without_a_station_fails_at_commit_and_stores_nothing` | AC-04 | Covered |
 | FR-10 | Ordered SQL migration files, each applied exactly once and recorded | `db/migrations/*.sql`; `cei.schema_migrations`; runner `src/estuary_intelligence/pg/migrate.py` | `tests/pg/test_schema_constraints.py::test_migrations_on_an_empty_database_create_the_schema_and_record_each_file_once`, `tests/pg/test_schema_constraints.py::test_applying_the_migrations_again_is_a_no_op`, `tests/pg/test_schema_constraints.py::test_a_changed_applied_migration_file_is_refused`, `tests/pg/test_schema_constraints.py::test_a_failing_new_migration_is_rolled_back_and_not_recorded` | AC-01, AC-02 | Covered |
 | FR-11 | PostgreSQL store accepts the existing parsers' records unchanged | `PgStore` in `src/estuary_intelligence/pg/store.py` | `tests/pg/test_store.py::test_fixture_run_stores_the_same_rows_as_the_sqlite_store`, `tests/pg/test_seed_and_end_to_end.py::test_first_load_starts_from_an_empty_database_and_every_step_succeeds` | — | Partial |
 | FR-12 | A write to an existing key replaces the row; no second row | `PgStore.upsert_observations` (`ON CONFLICT ... DO UPDATE`) in `src/estuary_intelligence/pg/store.py` | `tests/pg/test_store.py::test_latest_write_wins_including_a_later_null`, `tests/pg/test_store.py::test_second_run_adds_no_rows_and_changes_no_values`, `tests/pg/test_store.py::test_duplicate_keys_inside_one_batch_keep_the_last` | AC-03 | Covered |
@@ -56,7 +56,7 @@ What the tests run on, so no row is read as more than it is:
 | FR-23 | Invalid parameter → 400 naming the parameter; unknown scene → 404 | `QueryParameterError` in `src/estuary_intelligence/pg/query.py`; `_parse_query` in `src/estuary_intelligence/pg/api.py` | `tests/pg/test_api_contract.py::test_invalid_parameter_is_400_naming_the_parameter`, `tests/pg/test_api_contract.py::test_unknown_scene_or_path_is_404`, `tests/pg/test_query.py::test_invalid_arguments_name_the_parameter` | AC-17 | Covered |
 | FR-24 | Deterministic order, limit/offset paging with a maximum, total reported | `list_scenes`, `_page`, `MAX_LIMIT` in `src/estuary_intelligence/pg/query.py` | `tests/pg/test_api_contract.py::test_pages_do_not_overlap_and_report_the_same_total`, `tests/pg/test_query.py::test_pages_do_not_overlap_cover_everything_and_agree_on_total`, `tests/pg/test_query.py::test_limit_above_the_maximum_is_refused`, `tests/pg/test_seed_and_end_to_end.py::test_api_lists_the_real_scenes_by_default_and_more_with_include_synthetic` | AC-12, AC-18 | Covered |
 | FR-25 | Every scene returned carries usability, failed checks, review status, synthetic marker, attribution, caveat | `_scene_payload` in `src/estuary_intelligence/pg/query.py` (the synthetic marker is the field `data_origin`) | `tests/pg/test_query.py::test_every_scene_carries_usability_origin_attribution_caveat_and_units`, `tests/pg/test_api_contract.py::test_scene_list_contract`, `tests/pg/test_seed_and_end_to_end.py::test_api_scenes_carry_review_status_caveat_attribution_and_units` | AC-15 | Covered |
-| FR-26 | (Should) station and variable lists; observations for a station, variable and window | `list_stations`, `list_variables`, `list_observations` in `src/estuary_intelligence/pg/query.py`; routes in `src/estuary_intelligence/pg/api.py` | `tests/pg/test_api_contract.py::test_stations_variables_and_observations`, `tests/pg/test_query.py::test_observations_for_a_station_variable_and_window`, `tests/pg/test_query.py::test_stations_and_variables` | AC-30 | Covered |
+| FR-26 | (Should) station and variable lists; observations for a station, variable and window | `list_stations`, `list_variables`, `list_series`, `list_observations` in `src/estuary_intelligence/pg/query.py`; routes in `src/estuary_intelligence/pg/api.py` | `tests/pg/test_api_contract.py::test_stations_variables_and_observations`, `tests/pg/test_depth_and_series.py::test_every_observation_says_its_depth_and_null_means_unknown`, `tests/pg/test_depth_and_series.py::test_series_lists_each_dataset_and_depth_of_a_station_and_variable`, `tests/pg/test_query.py::test_observations_for_a_station_variable_and_window`, `tests/pg/test_query.py::test_stations_and_variables` | AC-30 | Covered |
 | FR-27 | Validation command reports offending rows per check and exits non-zero on failure | `run_checks`, `run` in `src/estuary_intelligence/pg/validate.py` | `tests/pg/test_validate.py::test_clean_seed_passes_every_check`, `tests/pg/test_validate.py::test_one_broken_row_fails_the_named_check`, `tests/pg/test_validate.py::test_command_exits_non_zero_and_names_the_failed_check`, `tests/pg/test_seed_and_end_to_end.py::test_validation_command_exits_zero_on_the_loaded_database` | AC-20 | Covered |
 | FR-28 | Validation compares the database with its input files, count and values | `_record_checks` in `src/estuary_intelligence/pg/validate.py` | `tests/pg/test_validate.py::test_database_equal_to_the_record_passes`, `tests/pg/test_validate.py::test_a_stored_value_that_differs_from_the_record_fails`, `tests/pg/test_validate.py::test_record_file_and_scene_counts_must_agree`, `tests/pg/test_seed_and_end_to_end.py::test_validation_checks_report_no_failure_on_the_loaded_database` | AC-06, AC-20 | Covered |
 | FR-29 | A unit is stored with every value and returned next to it | `unit` columns with `observation_variable_unit_fk`, `scene_condition_variable_unit_fk`; `_measure` in `src/estuary_intelligence/pg/query.py` | `tests/pg/test_query.py::test_every_scene_carries_usability_origin_attribution_caveat_and_units`, `tests/pg/test_query.py::test_discharge_is_canonical_with_the_original_value_and_unit_beside_it`, `tests/pg/test_schema_constraints.py::test_invalid_row_is_refused_by_the_named_constraint` | AC-15 | Covered |
@@ -86,11 +86,14 @@ What the tests run on, so no row is read as more than it is:
 
 Stated plainly; none of these is hidden behind a "Covered".
 
-1. **FR-11 — live ingest not run (Partial).** The store is exercised with the parsers for two of the
-   16 registered sources (NOAA CO-OPS, USGS Water Data) and only with recorded responses. No test
-   runs the other 14 parsers through `PgStore`, and no live request has been made to any provider
-   into PostgreSQL. The parsers themselves are covered by the earlier suite under `tests/ingest/`
-   against the SQLite store. There is no acceptance criterion written for FR-11.
+1. **FR-11 — automated for two sources, by hand for all (Partial).** The tests run the parsers of two of
+   the 16 registered sources (NOAA CO-OPS, USGS Water Data) through `PgStore`, with recorded responses.
+   On 2026-12-26 every source was fetched live into a throwaway local PostgreSQL database for a short
+   window (3 days to 12 months): 16 runs succeeded and 58,733 rows were stored. Each of them was also in
+   the SQLite store with the same value. One row was only in the SQLite store: NOAA leaves out a
+   predicted current event in the last minute of the days asked for, and the daily update reads that day
+   again. The parsers themselves are covered by the suite under `tests/ingest/` against the SQLite store.
+   There is no acceptance criterion written for FR-11.
 2. **NFR-02, NFR-10, AC-23 — clean-machine run is manual and pending.** Nobody has yet followed the
    README on a fresh checkout with networking disabled. The recorded runs in `TEST_RESULTS.md` were
    made in the working tree on the development machine.
@@ -98,8 +101,8 @@ Stated plainly; none of these is hidden behind a "Covered".
    to PostgreSQL 17.12, both as the local superuser and, in a test, as a throwaway role with no
    superuser, role-creation, database-creation or bypass-RLS attribute that owns its database.
    They have not been applied to a hosted Supabase project or to PostgreSQL 15 or 16. The
-   `anon` / `authenticated` grants in `0005` have never executed, because those roles do not exist
-   locally. Supabase specifics (schema exposure to its API, its `postgres` and `service_role`
+   `anon` / `authenticated` grants have run only in a test that creates those two roles on a local
+   server (`tests/pg/test_schema_constraints.py::test_migration_0008_takes_back_what_default_privileges_give_on_its_new_objects`). Supabase specifics (schema exposure to its API, its `postgres` and `service_role`
    roles) are untested.
 4. **NFR-04 — repository scan is by file suffix and text (Partial).** The scan looks for raster and
    archive suffixes, signed-URL parameters and the Planet API host. It does not inspect file
@@ -122,8 +125,9 @@ Stated plainly; none of these is hidden behind a "Covered".
    `raw_file` with `ingest_run` as "run rows": it checks that the second load fetched the same
    bodies again and added nothing else. If the owner reads NFR-01 as "the `raw_file` row count must
    not change", the design and this test would both need to change.
-9. **NFR-06 — small data.** The timing tests run on 4 synthetic scenes and on the 29-scene database
-   of the complete load. Nothing is measured at the size of the real SQLite store.
+9. **NFR-06 — small data.** The timing tests run on 4 synthetic scenes and on the 34-scene database
+   of the complete load (30 real, 4 synthetic). The full SQLite store was copied and queried once by
+   hand (`ARCHITECTURE.md` §10); no test covers that size, and load from many users is unmeasured.
 10. **FR-08 — rule is the data architect's.** The tests fix the documented rule (meteorological
     seasons by the America/Los_Angeles calendar month). Whether that is the rule the owner wants is
     open question 1 in `REQUIREMENTS.md`.
@@ -139,6 +143,34 @@ Stated plainly; none of these is hidden behind a "Covered".
 13. **Credential redaction outside PostgreSQL (added at integration).** NFR-03 is also covered on the
     existing SQLite and scene-time paths by `tests/ingest/test_fetcher_redaction.py::test_sqlite_store_run_error_is_redacted`
     and `tests/ingest/test_fetcher_redaction.py::test_insitu_request_error_has_no_key`.
+14. **Screening ranges per dataset (added 2026-12-22, migration `0007`).** The table `cei.dataset_range`
+    is a supporting table under FR-01. `tests/pg/test_schema_constraints.py::test_observations_screened_gives_the_flags_of_the_sqlite_view`
+    compares both stores, `tests/pg/test_schema_constraints.py::test_dataset_range_table_equals_the_site_ranges_in_code` guards against drift, and
+    `tests/pg/test_schema_constraints.py::test_migration_0007_on_a_database_at_0006_reflags_stored_rows_and_keeps_readers_working`
+    covers the upgrade. Added after the independent verification, so not covered by it.
+15. **Depth, survey tows and the refresh (added 2026-12-26, migration `0008`).** No requirement was written
+    for these; they extend three. All were added after the independent verification, so not covered by it.
+    - FR-26: the depth of each observation, its filters and `/series`
+      (`tests/pg/test_depth_and_series.py::test_depth_and_dataset_filters_select_one_series`), and
+      `/dungeness-tows` over the view `cei.nwfsc_dungeness_per_tow`
+      (`tests/pg/test_dungeness_tows.py::test_the_view_gives_the_rows_of_the_sqlite_view`).
+    - FR-12 holds for a provider fetch. For `copy-sqlite` the later ingest wins instead, so an older store
+      never replaces a newer value (`tests/pg/test_copy_refresh.py::test_an_older_store_copied_later_changes_nothing`,
+      `tests/pg/test_copy_refresh.py::test_a_stale_store_copied_over_a_newer_one_is_repaired_after_the_upgrade`).
+    - FR-18 for a copy: batches already committed stay, and the next copy completes them
+      (`tests/pg/test_copy_refresh.py::test_the_copy_after_a_failed_one_completes_it`). `cei.sqlite_copy` is a
+      supporting table under FR-01 and records which SQLite runs a copy covered.
+16. **Dark Sentinel-2 scenes and the haze check (added 2026-12-26, migration `0009`).** No requirement was
+    written for these; not covered by the independent verification.
+    - FR-06 and FR-09: a Sentinel-2 median red at or just below 0 is stored, and NaN and Infinity are refused
+      (`tests/pg/test_scene_loader.py::test_a_scene_whose_median_red_is_just_below_zero_loads_and_validates`,
+      `tests/pg/test_schema_constraints.py::test_invalid_row_is_refused_by_the_named_constraint`).
+    - FR-05: records of schema 1.2 bring an eighth check, `offshore_haze_measure_within_limit`. The loader
+      stores whatever checks a record has, so nothing in the schema changed for it.
+17. **Weekly re-read on the PostgreSQL route (added 2026-12-26).** Extends FR-11: `pg ingest --mode update`
+    reads the last 60 days again once a week by the rule of the SQLite command
+    (`tests/pg/test_weekly_reread.py::test_update_reads_the_new_days_first_and_then_the_last_60_days`,
+    `tests/pg/test_weekly_reread.py::test_last_reread_is_what_the_sqlite_store_says`). Tested offline only.
 
 ## Independent verification (added 2026-12-22)
 

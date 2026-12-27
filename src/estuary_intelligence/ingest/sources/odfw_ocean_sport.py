@@ -95,6 +95,8 @@ TABLES = {
 VARIABLES = sorted({c for cols, _, _ in TABLES.values() for c in cols if not c.startswith("_")})
 
 _PDF_LINK = re.compile(r"/(\d{4})_NOF_Sport_Update\.pdf$", re.I)
+# Any season update, North or South of Falcon, however the file is named.
+_SEASON_UPDATE = re.compile(r"[/_](NOF|SOF)_[^/]*\.pdf$", re.I)
 _TITLE = re.compile(r"Preliminary (\d{4}) Oregon Ocean Recreational Salmon Estimates: "
                     r"Leadbetter Pt\., WA and Cape Falcon, OR \(Columbia River Catch Area\)")
 _TABLE_HEAD = {
@@ -116,20 +118,37 @@ ROW_TOL = 2.5         # same text line if baselines are this close (rows are 12 
 
 
 def discover_reports(html: str, base_url: str = INDEX_URL) -> dict[int, str]:
-    """{year: absolute URL} of the ``YYYY_NOF_Sport_Update.pdf`` links on the index page."""
+    """{year: absolute URL} of the ``YYYY_NOF_Sport_Update.pdf`` links on the index page.
+
+    Empty when the page has only the South of Falcon update: in some springs ODFW sets up the new
+    season's page before there is a North of Falcon report (Internet Archive captures of April 2013
+    and April 2015). A page with neither has changed and raises. So does a North of Falcon file under
+    another name; ODFW renamed the southern one in 2024 (``SOF_2024_Sport_Estimation.pdf``).
+    """
     parser = _Links()
     parser.feed(html)
     found: dict[int, str] = {}
+    other: dict[str, str] = {}      # url -> "NOF" or "SOF"
     for href in parser.hrefs:
         url = urljoin(base_url, href.strip().replace(" ", "%20"))
         m = _PDF_LINK.search(urlparse(url).path)
         if not m:
+            update = _SEASON_UPDATE.search(urlparse(url).path)
+            if update:
+                other[url] = update.group(1).upper()
             continue
         year = int(m.group(1))
         if found.get(year, url) != url:
             raise ValueError(f"two different ODFW Columbia catch-area PDF links for {year}: "
                              f"{found[year]}, {url}")
         found[year] = url
+    renamed = [url for url, area in other.items() if area == "NOF"]
+    if renamed:
+        raise ValueError(f"{SOURCE_ID}: index page {base_url} links a North of Falcon file under a name this "
+                         f"source does not know ({', '.join(renamed)}); the page changed")
+    if not found and not other:
+        raise ValueError(f"{SOURCE_ID}: index page {base_url} has no North or South of Falcon season update "
+                         "link; the page changed")
     return found
 
 

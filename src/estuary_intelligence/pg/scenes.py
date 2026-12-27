@@ -1,6 +1,6 @@
 """Load ``first_scene_record.json`` files into the ``cei.scene*`` tables.
 
-Reads the Sentinel-2 record (schema 1.1, ``first_scene_sentinel.py``) and the PlanetScope
+Reads the Sentinel-2 record (schema 1.1 or 1.2, ``first_scene_sentinel.py``) and the PlanetScope
 record (schema 1.0, ``first_scene.py``) and writes ``scene``, ``scene_check``,
 ``scene_feature``, ``scene_condition`` and ``scene_tide_change`` exactly as mapped in
 ``docs/iee505/DATA_MODEL.md`` sections 3.8-3.12.
@@ -8,6 +8,7 @@ record (schema 1.0, ``first_scene.py``) and writes ``scene``, ``scene_check``,
 Rules:
 
 * one ``ingest_run`` (source ``scene_records``, mode ``scene_load``) per load;
+* only the layouts in ``RECORD_SCHEMA_VERSIONS`` are read; any other version is rejected;
 * each record is validated in Python first, then written in its own transaction: a
   record that is malformed, or that the database refuses, is rejected whole and reported
   with its path and the reason, and the other records still load;
@@ -48,6 +49,9 @@ TIDE_LOOKBACK_HOURS = 3
 TIDE_MATCH_MINUTES = 10
 
 RECORD_MODES = ("live", "dry_run_synthetic")
+# The layouts this loader maps. A new one is added here together with its mapping: a renamed optional
+# field would otherwise load as NULL without a word.
+RECORD_SCHEMA_VERSIONS = {"sentinel-2-l2a": ("1.1", "1.2"), "planetscope": ("1.0",)}
 REVIEW_STATES = ("pending", "accepted", "rejected")
 PROVIDER_SOURCE = {"NOAA CO-OPS": "noaa_coops", "USGS": "usgs_waterdata"}
 WIND_DIRECTION_RECORD_UNIT = "degrees true"   # DATA_MODEL.md 3.11; insitu.fetch_noaa field wind_direction_degrees
@@ -427,6 +431,9 @@ def parse_scene_record(record: Any, *, record_path: str | None = None, record_sh
     if provider not in ("sentinel-2-l2a", "planetscope"):
         _fail(f"unknown provider {provider!r}: expected 'sentinel-2-l2a', or a PlanetScope record "
               "with a scene_provenance object")
+    if schema_version not in RECORD_SCHEMA_VERSIONS[provider]:
+        _fail(f"record.schema_version is {schema_version!r}; this loader reads "
+              f"{' and '.join(RECORD_SCHEMA_VERSIONS[provider])} for {provider}")
     planet = provider == "planetscope"
 
     selection = _obj(record, "selection", "record")

@@ -61,7 +61,7 @@ reason.
 
 ## What is not established by this checklist
 
-- Live ingest from NOAA, USGS or any other provider into PostgreSQL: not run.
+- Live ingest into PostgreSQL: run once by hand on 2026-12-26 (`TRACEABILITY.md`, note 1), not by any test here.
 - Any PlanetScope scene: none exists; the PlanetScope path has run on synthetic data only.
 - Supabase: not connected. Portability is checked locally on PostgreSQL 17.12 only.
 - Docker: not installed on the development machine; no container path was tested.

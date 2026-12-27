@@ -113,7 +113,7 @@ Index `obs_var_time (variable, timestamp_utc)`.
 | `observations` | INTEGER | NOT NULL | rows parsed from this page |
 | `note` | TEXT | yes | e.g. `provider reported no data: …`, `not published by NDBC (HTTP 404): …`, `provider reported no data for this window (HTTP 404 no matching results)` (CMOP), `page has no creel rows in this window …` (WDFW) |
 
-**`ingest_runs`** — one row per source per CLI run.
+**`ingest_runs`** — one row per source per CLI run; an `update` that also does the weekly re-read adds a second.
 
 | column | type | null? | meaning |
 |---|---|---|---|
@@ -316,15 +316,17 @@ disk; for eHydro ZIPs the datum is read as above and also written to `.meta.json
   WDFW creel 14 d, WDFW ocean 28 d, CMOP 3 d, ODFW Buoy 10 21 d, NWFSC 366 d (survey years are published after the season),
   ODFW LCR summary 366 d (one PDF per finished year; `plan` selects PDFs by calendar year, so an update re-reads the latest linked year),
   ODFW halibut 90 d (season pages are revised in season and after it — 2016's was last updated Feb 2017; `plan` selects pages by season year, so an update re-reads every season the window touches).
-  Revisions older than the overlap are picked up only by re-running `backfill` over that window.
+  Once a week CMOP, NDBC, CO-OPS, USGS and NCEI also read their last 60 days again, in a second run (`reread_days`; see OPERATIONS.md).
+  Older revisions are picked up only by re-running `backfill` over that window.
   The newest date is taken across all stations/datasets of the source.
 - **NDBC realtime vs archive:** realtime2, annual and monthly files are all stored under
   dataset `stdmet`, so they share keys. `plan` requests realtime2 first, then archive files,
   so within one run archive values (`ndbc_archive_qc`) overwrite realtime ones
   (`realtime_unqc`). Realtime is requested only when the window end is within 45 days of today;
-  monthly files only for completed months of the current year; annual files for past years. A
-  later `update` touching only recent days re-writes those days from realtime; to promote them
-  to QC values, re-run `backfill` after NDBC publishes the archive (check `quality_flag`).
+  monthly files for completed months of the current year, and from January to March also for last
+  year, whose annual file appears in February; annual files for past years. A later `update`
+  touching only recent days re-writes those days from realtime; the weekly 60-day re-read replaces
+  them with QC values once NDBC has published the archive (check `quality_flag`).
 
 ## 2. Conventions
 
@@ -429,7 +431,7 @@ NULL on every row is dropped, because it means the buoy has no such sensor (e.g.
 | odfw_halibut | NULL for a plain number; `missing` (blank), `not_sampled` ("." — the 2006 page's legend: "no sampling conducted for this fishery"), `not_reported` ("-"), `not_yet_estimated` ("TBD"), `not_available` ("NA") → value NULL, never 0; `footnote` (number printed with "*", value kept); `row_total_mismatch` / `table_total_mismatch` (a listed misprint: the printed row or table total disagrees with the stored values, which are kept as printed; on the 2003 page the summer block's private and total values, whose printed "Season total" is 23 lb short); `preliminary` (2002 port table, headed "* Preliminary estimates"); `erratum_corrected` (a stored cell read through a listed `replace` erratum; none on the 2026-12-20 pages) | `stat_week=NN; period=first/last; dates=<printed>` or `weeks=…; period=…; dates=…` or `start=…; dates=…`, then `table=<printed label>`; plus `footnote=…`, `printed_row_total=…`, `printed_table_total=…` where they apply; South Coast lines `line=<printed line>` (`through=…` when printed); 2002–2004 port rows `period=first/last; dates=<printed>; port=<printed port>; table=All-Depth Landings by Port and Boat Type; subarea_table=<block heading>[; season=<printed label>]; boat_type=all\|charter\|private` (plus `printed_block_total=…`), Washington season line `through=…; row=<printed>; subarea_table=…` |
 | odfw_ocean_salmon | NULL for a plain number. From the legend printed on every report: `not_sampled` (`*`), `closed_salmon` (`**`), `closed_coho` (`***`), `closed_chinook` (`****`) → value NULL, never 0. `closed_salmon_with_count` / `closed_coho_with_count` / `closed_chinook_with_count`: the cell prints the closure mark followed by a number (`***3`); the number is stored because ODFW's own Total row includes it, and `original_value` keeps the cell as printed. `zero_effort`: the port's weekly angler trips are a printed 0 and no weekly fish are printed for it (zeros kept) | `stat_week=NN; period=YYYY-MM-DD/YYYY-MM-DD; preliminary` |
 | odfw_ocean_sport | NULL for a printed number (a printed 0 stays 0). A blank cell → value NULL, `original_value` empty, `quality_flag` `missing`: in 2026 the blanks (Chinook harvested Aug 24-30 and Aug 31-Sep 6, Chinook released Aug 24-30; Oregon table) are red-shaded cells of the closed Chinook fishery in the rendered PDF, but shading is not in the text layer and is not read, so they are not called zero or closed. A week printed with only "NA" has no figures and gives no rows | `period=YYYY-MM-DD/YYYY-MM-DD; table=oregon\|wa_or; through=YYYY-MM-DD; preliminary` |
-| cmop_saturn | `<var>_qc` byte, raw text (NULL if blank): 0 no_qc_performed, 1 good_data, 2 probably_good_data, 3 value_changed, 4 bad_data_that_are_potentially_useful, 5 bad_data, 6 not_used, 7 not_used, 8 interpolated_value, 9 missing_value. Nothing is filtered on it | NULL |
+| cmop_saturn | `<var>_qc` byte, raw text (NULL if blank): 0 no_qc_performed, 1 good_data, 2 probably_good_data, 3 value_changed, 4 bad_data_that_are_potentially_useful, 5 bad_data, 6 not_used, 7 not_used, 8 interpolated_value, 9 missing_value. The store keeps every row whatever its flag; the dashboard leaves out 4 and 5 (`BAD_FLAGS` in `dashboard.py`) | NULL |
 
 `wdfw_creel` `quality_flag` (missing is never treated as zero):
 

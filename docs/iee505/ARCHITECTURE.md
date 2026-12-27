@@ -8,14 +8,14 @@ read-only HTTP API over it, added to an existing Python project that already had
 public environmental data, a SQLite store, and 25 scene record files from open Sentinel-2 data.
 
 **What it is not.** It stores and serves records. The scene features are **unvalidated reflectance
-proxies**; manual review is `pending` on all 25 scene records; no analysis result, pattern or finding
+proxies**; manual review is `pending` on all 30 scene records; no analysis result, pattern or finding
 is produced or claimed anywhere in this system. No real PlanetScope scene has been processed. The
 status of every part is in section 10.
 
 ## 1. System context
 
 The diagram source is `architecture.mmd` (identical to the block below). It was rendered with
-`@mermaid-js/mermaid-cli` 12.2.0 to `architecture.svg` and `architecture.png` on 2026-12-22.
+`@mermaid-js/mermaid-cli` 12.2.0 to `architecture.svg` and `architecture.png` on 2026-12-26.
 
 ![System architecture](architecture.png)
 
@@ -35,7 +35,7 @@ flowchart LR
         RS["run_source()<br/>run lineage, commit per window"]
         IS["insitu.py<br/>station values at the overpass"]
         FS["first_scene.py (Planet)<br/>first_scene_sentinel.py"]
-        REC[/"first_scene_record.json<br/>25 real Sentinel-2 records<br/>results/first_scenes/"/]
+        REC[/"first_scene_record.json<br/>30 real Sentinel-2 records<br/>results/first_scenes/"/]
         F --> RS
         IS --> FS --> REC
     end
@@ -51,10 +51,10 @@ flowchart LR
 
     subgraph PG["4 PostgreSQL, schema cei (new)"]
         direction TB
-        MIG["migrate.py<br/>db/migrations/0001-0006, seed"]
-        T1[("source, variable, station,<br/>ingest_run, raw_file, observation")]
+        MIG["migrate.py<br/>db/migrations/0001-0009, seed"]
+        T1[("source, variable, dataset_range,<br/>station, ingest_run, sqlite_copy,<br/>raw_file, observation")]
         T2[("scene, scene_check, scene_feature,<br/>scene_condition, scene_tide_change,<br/>season")]
-        V["Views<br/>v_scene_conditions<br/>v_scene_nearest_observation<br/>observations_screened"]
+        V["Views<br/>v_scene_conditions<br/>v_scene_nearest_observation<br/>observations_screened<br/>nwfsc_dungeness_per_tow"]
         MIG -. "creates" .-> T1
         T1 --> V
         T2 --> V
@@ -109,15 +109,15 @@ All paths are relative to the repository root; `pg/` is `src/estuary_intelligenc
 | Fetcher | HTTP GET with timeout, bounded retries, pacing, credential redaction; hands each response to the raw archive | `ingest/core.py` (`Fetcher`, `RawArchive`) | `Fetcher.get(Request) -> RawPayload` |
 | Source parsers | One module per provider: plan requests for a window, parse a response into standard rows | `ingest/sources/*.py`, registry `ingest/sources/__init__.py` (16 sources) | `Source.plan(start, end, fetch)`, `Source.parse(payload) -> ParseResult` |
 | Units | Canonical unit per variable, conversions, plausible ranges | `ingest/units.py` | `to_canonical(variable, value, unit)`, `CANONICAL_UNITS`, `PLAUSIBLE_RANGES` |
-| Run driver | Chunk a window, fetch, parse, store, record lineage, commit per window | `ingest/core.py` (`run_source`, `update_window`) | `run_source(source, start, end, store, fetcher)` |
-| SQLite store (existing) | The project's original store; still the default of `python -m estuary_intelligence.ingest` | `ingest/core.py` (`Store`) | `start_run`, `upsert_observations`, `upsert_stations`, `record_raw`, `finish_run`, `latest_timestamp` |
-| PostgreSQL store (new) | Same methods as `Store`, writing to schema `cei` | `pg/store.py` (`PgStore`) | same six methods, plus `ensure_stations`; `connect()`, `redact_text()` |
+| Run driver | Chunk a window, fetch, parse, store, record lineage, commit per window | `ingest/core.py` (`run_source`, `update_window`, `reread_window`) | `run_source(source, start, end, store, fetcher)` |
+| SQLite store (existing) | The project's original store; still the default of `python -m estuary_intelligence.ingest` | `ingest/core.py` (`Store`) | `start_run`, `upsert_observations`, `upsert_stations`, `record_raw`, `finish_run`, `latest_timestamp`, `last_reread` |
+| PostgreSQL store (new) | Same methods as `Store`, writing to schema `cei` | `pg/store.py` (`PgStore`) | same seven methods, plus `ensure_stations`; for copies `copy_observations`, `copy_stations`, `copied_sqlite_runs`, `record_copied_runs`; `connect()`, `redact_text()` |
 | Scene producers (existing) | Select one scene, read station values at the overpass, compute masked features, write one record file | `src/estuary_intelligence/first_scene.py`, `first_scene_sentinel.py`, `insitu.py` | CLI `python -m estuary_intelligence.first_scene`; output `first_scene_record.json` |
 | Scene loader (new) | Parse a record file, convert to canonical units, write scene, checks, features, conditions, tide changes | `pg/scenes.py` | `load_scene_records(paths, store) -> SceneLoadReport`; CLI `load-scenes` |
-| SQLite copy (new) | Copy stations, a window of observations and their raw-file rows from a SQLite store opened read-only | `pg/cli.py` (`copy_sqlite`) | CLI `copy-sqlite --sqlite PATH --source ID --start D --end D` |
-| Migration runner (new) | Apply `db/migrations/*.sql` in name order, once each, recording file hashes; optional synthetic seed | `pg/migrate.py`, `db/migrations/0001…0006`, `db/seeds/synthetic_seed.sql` | CLI `migrate [--status] [--seed]` |
-| Query module (new) | Filtered, paged, read-only queries returning JSON-ready dictionaries | `pg/query.py` | `list_scenes`, `get_scene`, `list_stations`, `list_variables`, `list_observations`, `migration_status` |
-| HTTP API (new) | Route GET/HEAD requests to the query module; validate parameters; JSON errors | `pg/api.py` | `GET /health`, `/scenes`, `/scenes/{provider}/{provider_scene_id}`, `/stations`, `/variables`, `/observations`, `/openapi.json` (`API_REFERENCE.md`) |
+| SQLite copy (new) | Copy stations, a window of observations and their raw-file rows from a SQLite store opened read-only; a repeat reads only the SQLite runs no earlier copy covered | `pg/cli.py` (`copy_sqlite`) | CLI `copy-sqlite --sqlite PATH --source ID --start D --end D` |
+| Migration runner (new) | Apply `db/migrations/*.sql` in name order, once each, recording file hashes; optional synthetic seed | `pg/migrate.py`, `db/migrations/0001…0009`, `db/seeds/synthetic_seed.sql` | CLI `migrate [--status] [--seed]` |
+| Query module (new) | Filtered, paged, read-only queries returning JSON-ready dictionaries | `pg/query.py` | `list_scenes`, `get_scene`, `list_stations`, `list_variables`, `list_series`, `list_observations`, `list_dungeness_tows`, `migration_status` |
+| HTTP API (new) | Route GET/HEAD requests to the query module; validate parameters; JSON errors | `pg/api.py` | `GET /health`, `/scenes`, `/scenes/{provider}/{provider_scene_id}`, `/stations`, `/variables`, `/series`, `/observations`, `/dungeness-tows`, `/openapi.json` (`API_REFERENCE.md`) |
 | Validation command (new) | Count offending rows per data-quality rule; compare the database with the record files | `pg/validate.py` | CLI `validate [--records-dir DIR]`; exit 0, 1 or 2 |
 | Command line (new) | One entry point for the commands above | `pg/cli.py`, `pg/__main__.py` | `python -m estuary_intelligence.pg <command>` |
 | Local database script (new) | Create, start, stop, reset a loopback-only PostgreSQL cluster in `.pgdata/` | `scripts/pg_local.sh` | `start`, `stop`, `status`, `reset`, `url` |
@@ -146,16 +146,23 @@ SQLite `Store`. The 16 parsers were not changed (FR-11).
 
 Two ways reach PostgreSQL: `python -m estuary_intelligence.pg ingest <source>` (live, contacts the
 provider) and `python -m estuary_intelligence.pg copy-sqlite` (offline, from an existing SQLite
-store). **Live ingest into PostgreSQL has not been run**; it is tested offline with recorded
-provider responses only (`tests/pg/test_store.py`, fixtures in `tests/ingest/fixtures/`).
+store). A copy can be repeated as a refresh: it keeps the ingest time of each row and never replaces a row
+that was ingested later (`DATA_MODEL.md` §5.10). Live ingest into PostgreSQL was run by hand once (section 10); the
+automated tests use recorded provider responses (`tests/pg/test_store.py`, fixtures in `tests/ingest/fixtures/`).
+
+`ingest <source> --mode update` without dates runs the usual short window first. For the five sources with
+`reread_days` it then reads the last 60 days again as a run of its own, if no successful fetch of those days
+was recorded in the past week (`reread_window`, the rule of the SQLite command; a copy does not count as a
+fetch). If the usual run fails there is no re-read (`tests/pg/test_weekly_reread.py`).
 
 ### 3.2 Scene path (one record per satellite scene)
 
 1. `first_scene.py --provider sentinel` searches the Earth Search STAC catalog, picks a scene,
    reads CO-OPS and USGS values for the acquisition time through `insitu.py`, reads the AOI window
    of the public band files, computes masked features and writes
-   `first_scene_record.json` (`docs/FIRST_SCENE.md`). The 25 records in `results/first_scenes/`
-   were produced this way on 2026-12-21, before this project (`results/first_scenes/README.md`).
+   `first_scene_record.json` (`docs/FIRST_SCENE.md`). The 30 records in `results/first_scenes/`
+   were produced this way. The first 25 existed before this project; all 30 were processed again on
+   2026-12-26 (record schema 1.2, `results/first_scenes/README.md`).
    The Planet branch of the same command has run only with `--dry-run` on synthetic data.
 2. `load-scenes` finds every record file below the given paths, validates each in Python, and
    writes each in its own transaction: the `scene` row (updated in place if it exists, so
@@ -231,14 +238,15 @@ Three points the diagram encodes:
 - **Upsert.** `INSERT … ON CONFLICT (source_id, dataset, station_id, variable, aggregation,
   timestamp_utc) DO UPDATE`: the latest write wins and a key never has two rows (FR-02, FR-12).
   Repeated keys inside one batch are reduced to the last one before the statement runs
-  (`PgStore.upsert_observations`).
+  (`PgStore.upsert_observations`). `copy-sqlite` does not take this path: it loads each batch with `COPY`
+  and lets the later **ingest** win (`PgStore.copy_observations`, `DATA_MODEL.md` §5.10).
 
 ## 5. Key design decisions
 
 | # | Decision | Reason | Alternatives rejected |
 |---|---|---|---|
 | D1 | PostgreSQL is the primary database of the information system; the SQLite store is kept unchanged as the existing store and the fallback. | The course asks for a database with a real relational model: foreign keys, CHECK constraints, views and row-level security, which the SQLite schema did not have (`DATA_MODEL.md` §6). Keeping SQLite avoids rebuilding tested code and keeps the existing daily job, dashboard and 7.3-million-row store working (NFR-10). | Replace SQLite outright: would break existing commands and tests for no benefit to the term project. SQLite only: no enforced relationships, no Supabase path. |
-| D2 | The API is a standard-library WSGI application (`wsgiref`); the only new dependency is `psycopg`, as the optional extra `pg`. | Six read-only routes do not need a framework. Fewer dependencies means a grader can install and run it, and the base package still imports without PostgreSQL (`pyproject.toml`, `pg/store.py` docstring). | FastAPI or Flask: adds dependencies and a server process for no requirement in `REQUIREMENTS.md`. PostgREST or the Supabase REST layer: needs a hosted project, which is out of scope until approved. |
+| D2 | The API is a standard-library WSGI application (`wsgiref`); the only new dependency is `psycopg`, as the optional extra `pg`. | Eight read-only routes do not need a framework. Fewer dependencies means a grader can install and run it, and the base package still imports without PostgreSQL (`pyproject.toml`, `pg/store.py` docstring). | FastAPI or Flask: adds dependencies and a server process for no requirement in `REQUIREMENTS.md`. PostgREST or the Supabase REST layer: needs a hosted project, which is out of scope until approved. |
 | D3 | Values are stored in one canonical unit per variable; the provider's original value and unit are stored beside them. | One unit per variable makes filters meaningful (FR-20) and a composite foreign key `(variable, unit)` makes drift impossible; keeping the original makes every conversion auditable by a CHECK (`DATA_MODEL.md` §5.3). | Store provider units only: every query would have to convert. Store canonical only: the conversion could not be checked against the source. |
 | D4 | One provider-neutral `scene` table with `provider` restricted to `planetscope` and `sentinel-2-l2a`. | Both record formats describe the same entity; provider-only attributes are nullable columns; a PlanetScope record can be stored later without a schema change (FR-04, `DATA_MODEL.md` §5.4). | A table per provider: duplicates the conditions model and the read layer. A generic JSON document per scene: no constraints, no typed filters. |
 | D5 | Synthetic data is labelled in the row (`data_origin`) and the label is enforced by constraints; the API hides synthetic rows unless `include_synthetic=true`. | The PlanetScope path and the seed are synthetic. A reader must not be able to mistake them for observations (FR-17, risk R2 in `REQUIREMENTS.md`). | A separate schema or database for synthetic rows: the same queries could not be demonstrated on both. A naming convention alone: not enforceable. |
@@ -261,6 +269,8 @@ Three points the diagram encodes:
 | Scene loader | Malformed record, second record for one scene, or a row the database refuses | That record is rejected whole with path and reason; others load; run marked `failed`; exit 1 | `pg/scenes.py` `load_scene_records` |
 | Scene loader | Condition with no observation in tolerance | Stored as `matched = false` with NULL value; nothing filled (FR-16) | `pg/scenes.py`; CHECKs in `db/migrations/0003_scenes.sql` |
 | SQLite copy | Row with unknown `(variable, unit)` or one a CHECK would refuse | Counted per reason in the JSON report; the copy continues | `pg/cli.py` `copy_sqlite` |
+| SQLite copy | The copy fails or is killed | The batches already committed stay, nothing is recorded as covered, and the next copy reads those rows again | `pg/cli.py` `copy_sqlite`; `tests/pg/test_copy_refresh.py` |
+| SQLite copy | Database without migration 0008 | One line that says to run `migrate`; exit 2; nothing written | `pg/store.py` `require_copy_record` |
 | Migration runner | Applied file changed or missing; a migration fails | Refuses to continue; the failing file's transaction is rolled back and not recorded | `pg/migrate.py`; `DATA_MODEL.md` §10 |
 | API | Unknown, repeated, empty or malformed parameter; minimum above maximum; limit above maximum | 400 with a JSON error naming the parameter | `pg/api.py`; `API_REFERENCE.md` §2 |
 | API | Unknown path or scene | 404 | same |
@@ -277,7 +287,7 @@ Three points the diagram encodes:
 | Connection string | Never printed, logged, stored or returned. Messages show `host:port/dbname` only; driver errors are replaced by the error class name. | `pg/store.py` `connect`, `describe`; `pg/migrate.py`; `pg/api.py` `create_app` |
 | Provider credentials | Query parameters named `api_key`, `apikey`, `token`, `key` are replaced by `REDACTED` in the raw-archive sidecar, in `raw_file`, in fetch error text and in `ingest_run.error`. | `ingest/core.py` `SECRET_PARAMS`, `redact_params`, `redact_url`, `redact_text`; `pg/store.py` `redact_text`; `API_ACCESS.md` §14.4 |
 | SQL injection | Every statement in the query module uses bound parameters; no identifier or sort key comes from a request (NFR-08). | `pg/query.py`; `tests/pg/test_api_contract.py` |
-| Write protection | Section 5, D7 and D8. Row-level security does not cover `TRUNCATE`: no role other than the owner is granted it (`DATA_MODEL.md` §7). | `pg/query.py`, `db/migrations/0005_row_level_security.sql`, `db/migrations/0006_revoke_truncate_and_sqlite_copy_mode.sql`; `tests/pg/test_schema_constraints.py` |
+| Write protection | Section 5, D7 and D8. Row-level security does not cover `TRUNCATE`: no role other than the owner is granted it (`DATA_MODEL.md` §7). | `pg/query.py`, `db/migrations/0005_row_level_security.sql`, `db/migrations/0006_revoke_truncate_and_sqlite_copy_mode.sql`, and for the objects they add 0007 and 0008; `tests/pg/test_schema_constraints.py` |
 | Network exposure | The API binds to `127.0.0.1` by default and has **no authentication**. The local cluster listens on loopback only with trust authentication and no password. Neither is meant to be exposed. | `pg/api.py` `DEFAULT_HOST`; `scripts/pg_local.sh` header |
 | Licensed data | No imagery raster and no signed download URL is stored in the database or repository; rasters are git-ignored; the loader reads JSON records only. | `docs/ACCESS_AND_ETHICS.md`; `.gitignore`; `pg/scenes.py` |
 | Standalone `insitu` command | **Fixed on this branch** (it was listed here as a known gap). `insitu._request_json` catches a `requests` error, whose text can contain the request URL, and raises the same exception class with the text passed through `redact_text`, without a chained cause; the new exception keeps `.response` and `.request`. It matters only when `USGS_API_KEY` is set. Those two attributes still hold the URL as sent, so code must print the exception text, not `exc.request.url`. | `insitu.py`; `API_ACCESS.md` §14.4 row 4; `tests/ingest/test_fetcher_redaction.py` |
@@ -314,9 +324,9 @@ flowchart LR
    that owns the tables, kept out of files and browsers.
 3. `python -m estuary_intelligence.pg migrate` against it. The migrations use no extension and no
    superuser-only statement, but this has been verified on local PostgreSQL only.
-4. A decision on whether to expose schema `cei` through Supabase's REST API. Migrations 0005 and
-   0006 are written to limit `anon` and `authenticated` to `SELECT`; those statements have never
-   executed, because the roles do not exist on the local cluster.
+4. A decision on whether to expose schema `cei` through Supabase's REST API. Migrations 0005
+   to 0008 limit `anon` and `authenticated` to `SELECT`. Those statements have run only in a test that
+   creates the two roles on a local server, never on Supabase.
 5. A host for the read API if the project's own API is wanted rather than Supabase's REST layer:
    a production WSGI server instead of `wsgiref`, TLS, and authentication or a rate limit.
 6. A check of the transaction-mode pooler with the migration runner's advisory lock (untested).
@@ -327,7 +337,7 @@ A summary only; the full matrix is `TRACEABILITY.md`.
 
 | Requirements | Component |
 |---|---|
-| FR-01 – FR-10 | `db/migrations/0001…0006`, `pg/migrate.py` |
+| FR-01 – FR-10 | `db/migrations/0001…0009`, `pg/migrate.py` |
 | FR-11, FR-12, FR-18, FR-30 – FR-32 | `pg/store.py`, `ingest/core.py` `run_source` |
 | FR-13 – FR-17, FR-33 | `pg/scenes.py` |
 | FR-19, FR-20, FR-24, FR-25, FR-29 | `pg/query.py` |
@@ -339,15 +349,15 @@ A summary only; the full matrix is `TRACEABILITY.md`.
 
 ## 10. Limitations and status
 
-| Item | Status on 2026-12-22 |
+| Item | Status on 2026-12-22, or on the date given |
 |---|---|
 | Real PlanetScope scene | **None processed.** The Planet path has run on the synthetic session only. No Planet key is on the development machine. Any download needs the owner's approval. |
-| Live provider ingest into PostgreSQL | **Not run.** Tested offline with recorded provider responses. |
-| Real data in PostgreSQL | Loaded on a fresh local database by the lead: the 25 Sentinel-2 record files (0 rejected) and one week (2026-10-18 to 2026-10-24) of NOAA CO-OPS and USGS observations copied from the SQLite store, 20,860 rows. Reproduced for `README.md` (section 5 there). |
-| Full SQLite store (about 7.3 million rows) | **Not copied.** Performance at that size is unmeasured; `DATA_MODEL.md` §5.2 notes the cost of the deferred key for bulk loads. |
+| Live provider ingest into PostgreSQL | Run once by hand, on 2026-12-26: all 16 sources, 58,733 rows, each equal to the SQLite store's value (`TRACEABILITY.md`, note 1). Automated tests use recorded responses. The daily job writes to SQLite. |
+| Real data in PostgreSQL | Loaded on a fresh local database on 2026-12-26: the 30 Sentinel-2 record files (0 rejected) and one week (2026-10-18 to 2026-10-24) of NOAA CO-OPS and USGS observations copied from the SQLite store, 20,860 rows (`README.md` section 5). |
+| Full SQLite store (7,344,345 rows, 16 sources) | Copied once into a local database on 2026-12-26: 10 minutes 20 seconds, 3.9 GB, and 0.7 seconds to repeat it with nothing new. All 5,348 series agree with the SQLite store in count, minimum, maximum, sum and first and last time. `validate` took 8 seconds: 12 checks passed, and one warning lists 3,825 readings outside the plausible range, which are flagged, not removed. Single API requests on it took 0.2 seconds or less, one user at a time. Load from many users is unmeasured. |
 | Supabase | **No project connected.** Portability checked on local PostgreSQL 17.12 only. |
 | Docker | **Not installed, not tested, no container file.** |
-| Scene features | **Unvalidated reflectance proxies.** Manual review is `pending` on all 25 records. No analysis result, pattern or finding is claimed. |
+| Scene features | **Unvalidated reflectance proxies.** Manual review is `pending` on all 30 records. No analysis result, pattern or finding is claimed. |
 | API | Local, single-threaded, unauthenticated, no rate limit. Not a production service. |
 | Scene footprints | Not in either record format, so `scene.footprint_geojson` is NULL for every scene. |
 | Season | A calendar convention (meteorological season of the local month), not a hydrological or fisheries season (`DATA_MODEL.md` §5.5). Open question for the owner in `REQUIREMENTS.md` §9. |

@@ -54,7 +54,8 @@ from datetime import date, datetime, timedelta, timezone
 import io
 from urllib.parse import quote
 
-from ..core import INSTANT, Observation, ParseResult, RawPayload, Request, Station, iso_utc, parse_number
+from ..core import (INSTANT, REREAD_DAYS, Observation, ParseResult, RawPayload, Request, Station, iso_utc,
+                    parse_number)
 from ..units import to_canonical
 
 SERVER = "https://critfcweb.ohsu.edu/erddap"
@@ -146,6 +147,7 @@ class CmopSaturn:
     title = "CMOP SATURN estuary stations: temperature, salinity, dissolved oxygen, turbidity, chlorophyll fluorescence (OHSU/CRITFC ERDDAP)"
     max_chunk_days = 31
     update_overlap_days = 3   # QC can revise recent values
+    reread_days = REREAD_DAYS  # stations go silent for days and deliver late
 
     def __init__(self, datasets: list[str] | None = None):
         unknown = set(datasets or []) - set(DATASETS)

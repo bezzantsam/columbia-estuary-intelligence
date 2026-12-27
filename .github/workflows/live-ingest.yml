@@ -29,6 +29,11 @@ jobs:
       - name: Write summary
         if: always()
         run: cat outputs/live_run/summary.md >> "$GITHUB_STEP_SUMMARY" || true
+      # Artifacts of a public repository can be downloaded by any GitHub user, so the raw files
+      # go through the same filter as the public release: no WDFW or ODFW files.
+      - name: Pack the raw responses that may be published
+        if: always()
+        run: python scripts/store_release.py pack-raw --raw-dir data/raw --out outputs/live_run --label "live-${GITHUB_RUN_ID}"
       - name: Upload store, raw responses and summary
         if: always()
         uses: actions/upload-artifact@v4
@@ -36,7 +41,6 @@ jobs:
           name: live-ingest-${{ github.run_id }}
           path: |
             data/processed/cei.sqlite
-            data/raw/
             outputs/live_run/
           retention-days: 14
           if-no-files-found: warn

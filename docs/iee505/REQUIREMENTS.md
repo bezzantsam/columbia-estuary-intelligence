@@ -56,7 +56,7 @@ Priority: **M** = must (in scope for the term project), **S** = should (build if
 
 | ID | Requirement | Pri |
 |---|---|---|
-| FR-01 | The database shall have a schema named `cei` with separate tables for sources, stations, variables, ingest runs, raw files, observations, scenes, scene features and scene conditions. Supporting tables (scene checks, scene tide changes, the season lookup and the migration record) are allowed; the full list is in `docs/iee505/DATA_MODEL.md`. | M |
+| FR-01 | The database shall have a schema named `cei` with separate tables for sources, stations, variables, ingest runs, raw files, observations, scenes, scene features and scene conditions. Supporting tables (scene checks, scene tide changes, the season lookup, the per-dataset screening ranges and the migration record) are allowed; the full list is in `docs/iee505/DATA_MODEL.md`. | M |
 | FR-02 | The observations table shall enforce uniqueness on source, dataset, station, variable, aggregation and timestamp — the same key the SQLite store uses (`src/estuary_intelligence/ingest/core.py` `KEY_COLUMNS`). | M |
 | FR-03 | Each observation shall store its value in a canonical unit together with the unit, the provider's original value and unit, and the provider's quality flag; the value shall be nullable so a provider blank is stored as NULL. | M |
 | FR-04 | A scene shall be uniquely identified by provider and provider scene ID, and the provider shall be restricted to a controlled list that includes Sentinel-2 L2A and PlanetScope PSScene. | M |
@@ -208,7 +208,7 @@ Each criterion is decided by an automated test unless marked *manual*.
 **Assumptions**
 
 - A1. PostgreSQL is available locally through the provided run script. Docker is not installed on the development machine; PostgreSQL 17 runs from a local cluster (`docs/iee505/STATUS.md`).
-- A2. The scene record JSON layout is the one in `results/first_scenes/*/first_scene_record.json` (record `schema_version` 1.1). A different version is rejected, not guessed at (FR-15).
+- A2. The scene record JSON layout is the one in `results/first_scenes/*/first_scene_record.json` (record `schema_version` 1.2; 1.1 until 2026-12-26). The loader stores the version (FR-33) and reads only the versions it has a mapping for: 1.1 and 1.2 for Sentinel-2, 1.0 for PlanetScope. Any other version is rejected as a whole record, not guessed at (FR-15). *This check was added on 2026-12-26; until then this line claimed it but the loader accepted any version.*
 - A3. The term-project deliverable is the documented system and its evidence, not a hosted service. *Open question for the faculty client — see below.*
 - A4. Every source loaded into the database is a public agency dataset or open Copernicus-derived metadata; nothing licensed is loaded (`docs/DATA_STORE.md` "Not in it, ever").
 
@@ -229,7 +229,7 @@ Each criterion is decided by an automated test unless marked *manual*.
 | R3 | A secret or licensed file is committed to the public repository | Low | High | NFR-03, NFR-04; AC-24, AC-25; existing `.gitignore` rules for keys, rasters and data folders |
 | R4 | SQL that works locally fails on Supabase (extensions, roles, schema exposure) | Medium | Medium | NFR-05; AC-28; stated as untested on hosted Supabase until the owner approves a project |
 | R5 | PostgreSQL and SQLite stores drift apart in key or upsert behaviour | Medium | Medium | FR-02 and FR-12 tie both to one key and one rule; AC-03 |
-| R6 | Scene record layout changes and the loader stores wrong or partial data | Low | High | A2; FR-15 whole-record rejection; FR-28 value comparison; FR-33 record version stored |
+| R6 | Scene record layout changes and the loader stores wrong or partial data | Low | High | A2; FR-15 whole-record rejection, which includes an unknown `schema_version`; FR-28 value comparison; FR-33 record version stored. A field renamed without a new version number is not caught (A2) |
 | R7 | Missing station data (for example no wind for a day) is silently filled | Low | High | FR-16; AC-09; FR-27 checks unmatched rows hold NULL |
 | R8 | Station distance weakens the meaning of a "matched" condition (the discharge gauge is about 56 km upstream of the AOI, `results/first_scenes/README.md`) | Certain | Medium | FR-07 stores the station with every condition; documented in the data dictionary; no interpretation offered |
 | R9 | Only Sentinel-2 records exist, so the PlanetScope path of the model is exercised by synthetic data only | Certain | Medium | Stated in scope and handoff; FR-04 keeps the model provider-neutral; AC-04 tests the provider list |
@@ -243,8 +243,8 @@ For the owner:
 1. Season rule (FR-08): meteorological seasons by UTC month, or a hydrological or fishery-based definition? Until decided, the data architect's documented rule stands.
 2. Should the API exclude synthetic rows unless asked, or return them with the marker? FR-17 and FR-25 hold either way. *Working decision (lead, 2026-12-22): excluded by default, returned with the marker when `include_synthetic=true`; the owner may reverse it.*
 3. Is a hosted Supabase project wanted for the submission? It is out of scope until approved (NFR-05 is checked locally only).
-4. The 25 scene records have no owner review (`results/first_scenes/README.md`). Should a review outcome be recordable in the database in this project, or only the status as loaded?
-5. `README.md` still describes five scenes and 472 tests; `results/first_scenes/README.md` and `docs/iee505/STATUS.md` give 25 records and 488 passed. Should the README be brought up to date on this branch?
+4. The 30 scene records have no owner review (`results/first_scenes/README.md`). Should a review outcome be recordable in the database in this project, or only the status as loaded?
+5. `README.md` still describes five scenes and 472 tests; `results/first_scenes/README.md` and `docs/iee505/STATUS.md` give 25 records and 488 passed. Should the README be brought up to date on this branch? *Done: on 2026-12-26 it names 30 scenes and points to `TEST_RESULTS.md` for test counts.*
 
 For the faculty client (to be raised by the owner; nobody has been contacted):
 

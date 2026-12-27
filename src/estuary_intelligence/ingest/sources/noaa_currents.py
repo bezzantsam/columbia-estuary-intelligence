@@ -11,13 +11,17 @@ observed-current station in the estuary. The default response gives one row per 
 (maximum flood, maximum ebb, slack). ``Velocity_Major`` is cm/s along the principal axis,
 positive on flood and negative on ebb; it is stored in m/s with its sign. The provider limits
 one request to 31 days. Predictions exist for past and future dates (e.g. 2000 verified).
+The answer leaves out an event in the last minute (23:59) of the last day asked for (seen on
+2026-12-26). The daily update reads that day again; a backfill can miss one on the last day of
+each of its chunks.
 """
 from __future__ import annotations
 
 from datetime import date, datetime, timezone
 import json
 
-from ..core import INSTANT, Observation, ParseResult, RawPayload, Request, Station, iso_utc, parse_number
+from ..core import (INSTANT, Observation, ParseResult, RawPayload, Request, Station, iso_utc, parse_number,
+                    require_fields)
 from ..units import to_canonical
 
 URL = "https://api.tidesandcurrents.noaa.gov/api/prod/datagetter"
@@ -43,6 +47,7 @@ STATIONS = {
     "PCT1231": ("Cathlamet Channel, SE of Nassa Point", 46.15617, -123.315),
     "PCT1251": ("Walker Island, south of", 46.14117, -123.04583),
 }
+EVENT_FIELDS = ("Type", "Time", "Velocity_Major", "Depth", "Bin", "meanFloodDir", "meanEbbDir")
 EVENT_AGGREGATION = {"flood": "event_max_flood", "ebb": "event_max_ebb", "slack": "event_slack"}
 
 
@@ -50,7 +55,7 @@ class NoaaCurrents:
     source_id = SOURCE_ID
     title = "NOAA CO-OPS tidal current predictions (flood/ebb/slack events)"
     max_chunk_days = 31
-    update_overlap_days = 1
+    update_overlap_days = 1     # no weekly re-read: predictions are computed, none arrive late
     # 19 stations x one request per month: CO-OPS answered a fast multi-year
     # backfill with HTTP 403 "Forbidden" partway through (2026-12-20), so pace.
     min_request_interval = 2.0
@@ -80,11 +85,12 @@ class NoaaCurrents:
         name, lat, lon = self.stations[req.station_id]
         rows = []
         for ev in events:
-            kind = str(ev.get("Type", "")).lower()
+            require_fields(ev, EVENT_FIELDS, SOURCE_ID, req.dataset)
+            kind = str(ev["Type"]).lower()
             if kind not in EVENT_AGGREGATION:
-                raise ValueError(f"unknown current event type {ev.get('Type')!r}")
+                raise ValueError(f"unknown current event type {ev['Type']!r}")
             stamp = datetime.strptime(ev["Time"], "%Y-%m-%d %H:%M").replace(tzinfo=timezone.utc)
-            raw = ev.get("Velocity_Major")
+            raw = ev["Velocity_Major"]
             value, unit = to_canonical("current_velocity_major_predicted",
                                        parse_number(raw), "cm/s")
             rows.append(Observation(
@@ -93,9 +99,9 @@ class NoaaCurrents:
                 variable="current_velocity_major_predicted", aggregation=EVENT_AGGREGATION[kind],
                 value=value, unit=unit, original_value=None if raw is None else str(raw),
                 original_unit="cm/s", latitude=lat, longitude=lon,
-                depth_m=parse_number(ev.get("Depth")),
-                qualifier=json.dumps({"bin": ev.get("Bin"), "mean_flood_dir_deg": ev.get("meanFloodDir"),
-                                      "mean_ebb_dir_deg": ev.get("meanEbbDir")}, sort_keys=True),
+                depth_m=parse_number(ev["Depth"]),
+                qualifier=json.dumps({"bin": ev["Bin"], "mean_flood_dir_deg": ev["meanFloodDir"],
+                                      "mean_ebb_dir_deg": ev["meanEbbDir"]}, sort_keys=True),
                 raw_sha256=payload.sha256))
         return ParseResult(rows, [Station(SOURCE_ID, req.station_id, name, lat, lon,
                                           extra={"coordinates_from": "CO-OPS mdapi currentpredictions"})])

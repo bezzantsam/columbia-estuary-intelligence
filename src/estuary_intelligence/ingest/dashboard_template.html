@@ -38,6 +38,7 @@
   .tile .value { font-size: 28px; font-weight: 650; margin-top: 2px; letter-spacing: -0.01em; }
   .tile .unit { font-size: 13px; font-weight: 400; color: var(--ink-2); margin-left: 4px; }
   .tile .at { color: var(--ink-2); font-size: 12px; margin-top: 2px; }
+  .tile .late { font-size: 12px; font-weight: 600; margin-top: 2px; }
   .bar-row { display: flex; align-items: center; justify-content: space-between; gap: 12px; flex-wrap: wrap; }
   .bar-row h2 { margin-bottom: 12px; }
   .seg { display: inline-flex; border: 1px solid var(--border); border-radius: 8px; overflow: hidden; background: var(--surface); }
@@ -75,15 +76,22 @@
   th { color: var(--ink-2); font-weight: 500; font-size: 12.5px; position: sticky; top: 0; background: var(--surface); }
   td.num, th.num { text-align: right; font-variant-numeric: tabular-nums; }
   .health { overflow-x: auto; }
+  .health td { vertical-align: top; }
   .health td:first-child { white-space: normal; min-width: 240px; }
-  .health small { color: var(--ink-2); display: block; }
+  .health td:nth-child(2) { white-space: normal; min-width: 270px; }
+  .health small { color: var(--ink-2); display: block; font-size: 12px; }
+  /* On a phone the status must be readable without scrolling the table sideways. */
+  @media (max-width: 520px) {
+    .health td:first-child { min-width: 130px; }
+    .health td:nth-child(2) { min-width: 210px; }
+  }
   .status { display: inline-flex; align-items: center; gap: 6px; }
   .status .ic { width: 16px; height: 16px; border-radius: 50%; display: inline-grid; place-items: center;
                 font-size: 10px; font-weight: 700; color: #fff; }
   .st-current .ic { background: var(--good); }
-  .st-behind .ic { background: var(--warning); color: #0b0b0b; }
-  .st-failed .ic, .st-empty .ic { background: var(--critical); }
-  .st-seasonal .ic { background: transparent; border: 1.5px solid var(--ink-2); color: var(--ink-2); }
+  .st-behind .ic, .st-partial .ic, .st-reread .ic, .st-unknown .ic { background: var(--warning); color: #0b0b0b; }
+  .st-failed .ic, .st-empty .ic, .st-stopped .ic { background: var(--critical); }
+  .st-seasonal .ic, .st-reports .ic, .st-predictions .ic { background: transparent; border: 1.5px solid var(--ink-2); color: var(--ink-2); }
   footer { color: var(--ink-2); font-size: 12.5px; margin-top: 30px; }
 </style>
 </head>
@@ -430,7 +438,8 @@ for (const t of DATA.tiles) {
   el.append(v);
   if (t.at) el.append($('div', { class: 'at' }, t.daily
     ? 'Daily mean, ' + fmtDay(Date.parse(t.at), true)
-    : fmtPT(Date.parse(t.at), { month: 'short', day: 'numeric', hour: 'numeric', minute: '2-digit', timeZoneName: 'short' })));
+    : fmtPT(Date.parse(t.at), { month: 'short', day: 'numeric', year: 'numeric', hour: 'numeric', minute: '2-digit', timeZoneName: 'short' })));
+  if (t.late_days) el.append($('div', { class: 'late' }, `${t.late_days} days old: no newer usable reading`));
   tilesEl.append(el);
 }
 
@@ -452,7 +461,7 @@ function drawTide() {
 function drawDaily() {
   const xMax = DMAX, xMin = STATE.days ? Math.max(DMIN, DMAX - STATE.days * DAY) : DMIN;
   const xTicks = dateTicks(xMin, xMax);
-  daily.forEach((c, i) => lineChart(dailyParts[i], c, { xMin, xMax, xTicks, gapMs: 2.5 * DAY, fmtX: ms => fmtDay(ms, true) }));
+  daily.forEach((c, i) => lineChart(dailyParts[i], c, { xMin, xMax, xTicks, gapMs: 1.5 * DAY, fmtX: ms => fmtDay(ms, true) }));
 }
 function drawAll() { drawTide(); drawDaily(); fish.forEach((c, i) => barChart(fishParts[i], c)); }
 
@@ -466,8 +475,11 @@ rangeEl.addEventListener('click', ev => {
 syncRange();
 
 /* Data sources table */
-const LABEL = { current: ['✓', 'Current'], behind: ['!', 'Behind'], failed: ['✕', 'Last run failed'],
-                empty: ['✕', 'No data'], seasonal: ['', 'Seasonal'] };
+const LABEL = { current: ['✓', 'Current'], partial: ['!', 'Some stations quiet'], behind: ['!', 'Behind'],
+                stopped: ['✕', 'Stopped reporting'], failed: ['✕', 'Last run failed'],
+                reread: ['!', 'Weekly re-read failed'], empty: ['✕', 'No data'],
+                seasonal: ['', 'Seasonal'], reports: ['', 'Past reports'], predictions: ['', 'Predictions only'],
+                unknown: ['?', 'Not judged'] };
 const dateOnly = iso => iso ? fmtDay(Date.parse(iso), true) : '';
 const ht = $('table'), hh = $('thead'), hr = $('tr');
 ['Source', 'Status', 'Latest data', 'First data', 'Rows', 'Last checked'].forEach((h, i) => hr.append($('th', i === 4 ? { class: 'num' } : {}, h)));
@@ -479,7 +491,7 @@ for (const h of DATA.health) {
   name.append($('small', {}, h.source_id));
   const st = $('td'), wrap = $('span', { class: 'status st-' + h.state });
   wrap.append($('span', { class: 'ic', 'aria-hidden': 'true' }, LABEL[h.state][0]), LABEL[h.state][1]);
-  st.append(wrap);
+  st.append(wrap, ...h.notes.map(n => $('small', {}, n)));
   tr.append(name, st, $('td', {}, dateOnly(h.latest)), $('td', {}, dateOnly(h.first)),
     $('td', { class: 'num' }, fmtNum(h.rows, 0)),
     $('td', {}, h.last_run ? fmtPT(Date.parse(h.last_run), { month: 'short', day: 'numeric', hour: 'numeric', minute: '2-digit' }) : ''));
@@ -489,8 +501,10 @@ ht.append(hh, hb);
 document.getElementById('health').append(ht);
 document.getElementById('foot').textContent =
   `Charts show daily means by UTC day and leave gaps where there are no readings. ` +
-  `${fmtNum(DATA.flagged_rows, 0)} readings failed the plausibility screen and are not plotted; they stay in the database unchanged. ` +
-  `"Seasonal" sources report only during a fishing season or survey.`;
+  `A day is also left blank when more than half of its readings, or of the readings from the day before to the day after, are bad. ` +
+  `${fmtNum(DATA.flagged_rows, 0)} readings in the whole database failed the plausibility screen; they stay there unchanged. ` +
+  `A source is "Current" only if every one of its stations has sent a real reading lately; predictions do not count. ` +
+  `"Seasonal" sources report only during a fishing season or survey. "Past reports" come out long after the season they cover.`;
 
 let rz;
 window.addEventListener('resize', () => { clearTimeout(rz); rz = setTimeout(drawAll, 150); });

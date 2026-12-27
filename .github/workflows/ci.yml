@@ -21,10 +21,14 @@ jobs:
         with:
           python-version: ${{ matrix.python-version }}
           cache: pip
-      - name: Install research package
-        run: python -m pip install --upgrade pip && python -m pip install -e . pytest
-      - name: Run synthetic-data unit tests
-        run: python -m pytest -q
+      - name: Install research package with the PDF extra
+        run: python -m pip install --upgrade pip && python -m pip install -e '.[pdf]' pytest
+      - name: Install zsh, which the daily update script and its tests need
+        run: sudo apt-get update -q && sudo apt-get install -y -q zsh
+      - name: Check both, so the PDF and daily-update tests cannot skip silently
+        run: python -c "import pypdf" && zsh --version
+      - name: Run the offline tests
+        run: python -m pytest -q -rs
       - name: Rehearse the first-scene path on synthetic data
         run: python -m estuary_intelligence.first_scene --start 2026-07-01 --end 2026-08-01 --dry-run
 
