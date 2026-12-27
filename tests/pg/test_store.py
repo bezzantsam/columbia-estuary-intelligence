@@ -492,7 +492,7 @@ def _sqlite_store_with_fixtures(path) -> tuple[int, int]:
 def test_copy_sqlite_copies_reports_what_it_cannot_hold_and_is_idempotent(pg_url, tmp_path, capsys):
     path = tmp_path / "cei.sqlite"
     good, stations = _sqlite_store_with_fixtures(path)
-    sqlite_store = Store(path)        # opening with Store rewrites its views, so read before hashing
+    sqlite_store = Store(path)        # opening with Store may write, so read before hashing
     try:
         expected = [r for r in _sqlite_rows(sqlite_store) if r[OBSERVATION_COLUMNS.index("dataset")] != "SYNTHETIC"]
     finally:

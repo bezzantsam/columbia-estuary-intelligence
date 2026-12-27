@@ -367,19 +367,9 @@ def withheld_reason(*names: str) -> str | None:
     return next((why for marks, why in RESTRICTED_AGENCIES if any(m in text for m in marks)), None)
 
 
-def pack_raw(raw_dir: Path, out_dir: Path, label: str, compression: str = "auto",
-             max_bytes: int = DEFAULT_RAW_MAX_BYTES, include_restricted: bool = False) -> dict:
-    """Archive one run's raw responses as ``raw-<label>.tar.<ext>``.
-
-    Returns a small description (also written as ``raw-info.json``). Files that may not be
-    republished are left out and listed under ``withheld`` unless ``include_restricted`` is set,
-    which is for private storage only. When there is nothing to pack, or the files exceed
-    ``max_bytes``, no archive is written and ``status`` says why; the store is unaffected either
-    way (it records each response's SHA-256 and source URL).
-    """
-    raw_dir, out_dir = Path(raw_dir), Path(out_dir)
+def select_raw(raw_dir: Path, include_restricted: bool = False) -> tuple[list[Path], dict, list[str], list[dict]]:
+    """What ``pack_raw`` takes from ``raw_dir``: (files, how many per source, skipped, withheld)."""
     sources = raw_sources()
-    out_dir.mkdir(parents=True, exist_ok=True)
     files, skipped, withheld, packed = [], [], [], {}
     if raw_dir.is_dir():
         for top in sorted(p for p in raw_dir.iterdir() if p.is_dir()):
@@ -395,6 +385,22 @@ def pack_raw(raw_dir: Path, out_dir: Path, label: str, compression: str = "auto"
             skipped += [str(p.relative_to(raw_dir)) for p in blocked]
             files += [p for p in found if p not in blocked]
             packed[top.name] = len(found) - len(blocked)
+    return files, packed, skipped, withheld
+
+
+def pack_raw(raw_dir: Path, out_dir: Path, label: str, compression: str = "auto",
+             max_bytes: int = DEFAULT_RAW_MAX_BYTES, include_restricted: bool = False) -> dict:
+    """Archive one run's raw responses as ``raw-<label>.tar.<ext>``.
+
+    Returns a small description (also written as ``raw-info.json``). Files that may not be
+    republished are left out and listed under ``withheld`` unless ``include_restricted`` is set,
+    which is for private storage only. When there is nothing to pack, or the files exceed
+    ``max_bytes``, no archive is written and ``status`` says why; the store is unaffected either
+    way (it records each response's SHA-256 and source URL).
+    """
+    raw_dir, out_dir = Path(raw_dir), Path(out_dir)
+    out_dir.mkdir(parents=True, exist_ok=True)
+    files, packed, skipped, withheld = select_raw(raw_dir, include_restricted)
     total = sum(p.stat().st_size for p in files)
     info: dict = {"label": label, "files": len(files), "uncompressed_bytes": total, "sources": packed,
                   "skipped": skipped[:50], "withheld": withheld, "max_bytes": max_bytes}

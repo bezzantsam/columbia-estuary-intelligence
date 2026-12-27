@@ -126,6 +126,20 @@ def test_failed_run_is_recorded_and_raised(store):
     assert status == "failed" and "SourceUnavailable" in error
 
 
+def test_failed_run_counts_only_the_rows_that_were_kept(store):
+    class TwoRequests(TinySource):
+        def plan(self, start, end, fetch):
+            return super().plan(start, end, fetch) * 2
+
+    # Two chunks of two requests. The last request fails, which undoes the one before it as well.
+    session = _tiny_session(["2026-01-01", "2026-01-02", "2026-01-03", "no such day"])
+    src = TwoRequests({"2026-01-01": 1.0, "2026-01-02": 1.1, "2026-01-03": 1.2})
+    with pytest.raises(KeyError):
+        run_source(src, date(2026, 1, 1), date(2026, 1, 4), store, Fetcher(None, session=session))
+    assert store.db.execute("SELECT COUNT(*) FROM observations").fetchone() == (2,)
+    assert store.db.execute("SELECT status, requests, observations FROM ingest_runs").fetchone() == ("failed", 4, 2)
+
+
 def test_update_window_starts_from_latest_minus_overlap(store):
     src = TinySource({"2026-01-03": 2.0})
     with pytest.raises(LookupError):

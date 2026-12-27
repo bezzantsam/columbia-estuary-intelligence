@@ -1,6 +1,8 @@
 """A credential in a request URL must not reach the error text of a failed fetch."""
 from __future__ import annotations
 
+import traceback
+
 import pytest
 import requests
 
@@ -11,7 +13,7 @@ FAKE = "SYNTHETIC-NOT-A-KEY-123"  # synthetic test value, not a credential
 
 class _Response:
     status_code = 403
-    content = b"forbidden"
+    content = f"forbidden: /items?api_key={FAKE}".encode()      # a provider that repeats the address
     headers: dict = {}
 
 
@@ -34,6 +36,40 @@ def test_failed_fetch_error_has_no_key(session):
         fetcher.get(request)
     assert FAKE not in str(caught.value)
     assert "api_key=REDACTED" in str(caught.value)
+    # An error nobody catches is printed with everything it was raised from.
+    assert FAKE not in "".join(traceback.format_exception(caught.value))
+
+
+@pytest.mark.parametrize("in_params", [True, False])
+@pytest.mark.parametrize("body", [
+    '{"query": {"api_key": "%s"}}' % FAKE,                       # as JSON
+    "https://example.invalid/login?next=%2Fitems%3Fapi_key%3D" + FAKE,   # an address inside an address
+    "x" * (300 - len(FAKE) // 2 - len("api_key=")) + "api_key=" + FAKE,  # cut in the middle by the length limit
+])
+def test_key_repeated_by_the_provider_in_any_form_is_removed(body, in_params):
+    class Session:
+        def get(self, url, **kwargs):
+            response = _Response()
+            response.content = body.encode()
+            return response
+
+    fetcher = Fetcher(None, session=Session(), retries=0, sleep=lambda s: None)
+    url = "https://example.invalid/items"
+    request = Request(url=url if in_params else f"{url}?api_key={FAKE}",
+                      params={"api_key": FAKE} if in_params else None, dataset="continuous")
+    with pytest.raises(SourceUnavailable) as caught:
+        fetcher.get(request)
+    assert FAKE[:8] not in str(caught.value)
+
+
+def test_refused_usgs_next_link_has_no_key():
+    from estuary_intelligence.ingest.sources import usgs_waterdata
+
+    here = Request(url=usgs_waterdata.BASE + "continuous/items", params=None, dataset="continuous")
+    page = {"links": [{"rel": "next", "href": f"https://example.invalid/items?api_key={FAKE}&offset=1"}]}
+    with pytest.raises(ValueError, match="another host") as caught:
+        usgs_waterdata._next(here, page, [{}])
+    assert FAKE not in str(caught.value) and "api_key=REDACTED" in str(caught.value)
 
 
 def test_redact_text_leaves_other_parameters():

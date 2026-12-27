@@ -19,6 +19,18 @@ How to build the PostgreSQL database, load it, check it and query it from a fres
   with the setup of section 4. Commands that were **not** re-run for this document are marked
   *(not re-run)* with the reason.
 
+## 0. Start it with one command
+
+```bash
+scripts/cei start     # sections 3 to 7 in one go; run it again to bring the data up to date
+scripts/cei status    # exit 0 only when the database and the API are healthy
+scripts/cei stop      # stops both; the data stays
+scripts/cei sample    # optional, before start: the small public sample store (network, needs zstd)
+```
+
+Without a store in `data/processed/cei.sqlite` it loads the scenes alone. Python packages and `sample`
+need the network. Logs are in `outputs/run/`; `CEI_NO_OPEN=1` keeps the browser closed.
+
 ## 1. What needs the network
 
 | Step | Network | Licensed service |
@@ -41,7 +53,7 @@ five sources named in `API_ACCESS.md` §3.2.
 
 | Need | Version | Check |
 |---|---|---|
-| Python | 3.10 or newer (`pyproject.toml`) | `python3 --version` |
+| Python | 3.11 or newer (`pyproject.toml`) | `python3 --version` |
 | PostgreSQL server and client tools: `initdb`, `pg_ctl`, `psql`, `createdb` on `PATH` | 15 or newer; only 17.12 was tested | `psql --version` |
 | `curl` | any | for the API examples |
 
