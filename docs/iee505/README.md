@@ -15,8 +15,8 @@ database, the programs that fill and check it, a read-only API, and a page to lo
 | see the last full test run | [TEST_RESULTS.md](TEST_RESULTS.md) |
 | read the report, a draft for the owner | [REPORT_DRAFT.md](REPORT_DRAFT.md) |
 
-**What it does not do.** The scene features are **unvalidated reflectance proxies**, no person had reviewed
-a scene on 2026-12-27, and nothing here is a finding. No real PlanetScope scene has been processed; the only rows of that kind are synthetic.
+**What it does not do.** Nothing here is a finding: the scene features are **unvalidated reflectance proxies**. What has been
+tried and what has not is in one place, [ARCHITECTURE.md](ARCHITECTURE.md) section 10.
 
 ## 0. Start it with one command
 
@@ -29,20 +29,16 @@ scripts/cei stop      # stops both; the data stays
 
 `start` opens **the page to browse the data, <http://127.0.0.1:8765/app>**, in your browser. Without a store in
 `data/processed/cei.sqlite` it loads the scenes alone. The full output is in `outputs/run/`. `CEI_PG_PORT` and
-`CEI_API_PORT` choose other ports; `CEI_NO_OPEN=1` keeps the browser closed. Sections 3 to 7 do the same step by step.
+`CEI_API_PORT` choose other ports; `CEI_NO_OPEN=1` keeps the browser closed.
 
 ## 1. What needs the network
 
-| Step | Network | Licensed service |
-|---|---|---|
-| installing the packages (section 3), `scripts/cei sample` | yes | no |
-| everything else in sections 4 to 9 | **no** | no |
-| `python -m estuary_intelligence.pg ingest <source> …` | yes: NOAA, USGS or another public provider | no |
-| `python -m estuary_intelligence.first_scene --provider sentinel …` | yes: Earth Search, open data | no |
-| `python -m estuary_intelligence.first_scene …` **without** `--dry-run` | yes: Planet | **yes: it downloads one PlanetScope scene and uses the quota of the account** |
+Installing the packages, `scripts/cei sample`, `python -m estuary_intelligence.pg ingest <source>` (public agencies) and
+`python -m estuary_intelligence.first_scene --provider sentinel` (Earth Search, open data) need it. Everything else in sections 4 to 9 does not.
 
-**Do not run the last one unless the owner has approved it.** It needs `PLANET_API_KEY` (or `PL_API_KEY`) and has never
-been run against Planet (`docs/FIRST_SCENE.md`).
+**Do not run `python -m estuary_intelligence.first_scene` without `--dry-run` or `--provider sentinel` unless the owner has
+approved it.** It downloads one licensed PlanetScope scene and uses the quota of the account. It needs `PLANET_API_KEY` (or
+`PL_API_KEY`) and has never been run against Planet (`docs/FIRST_SCENE.md`).
 
 ## 2. Prerequisites
 
@@ -53,8 +49,8 @@ been run against Planet (`docs/FIRST_SCENE.md`).
 | `curl` | any | `curl --version` |
 | `zstd`, only for `scripts/cei sample` | any | `zstd --version` |
 
-On a Mac: `brew install postgresql@17 zstd && brew link postgresql@17`. The PostgreSQL service of Homebrew need not run:
-`scripts/pg_local.sh` starts a cluster of its own. Docker is not used, and there is no container file.
+On a Mac: `brew install postgresql@17 zstd && brew link postgresql@17`. The PostgreSQL service of Homebrew need not run.
+Docker is not used.
 
 ## 3. Install
 
@@ -63,8 +59,7 @@ python3 -m venv .venv
 .venv/bin/python -m pip install -e ".[pg,pdf]" -r requirements.txt
 ```
 
-`pg` adds `psycopg`, the only package this project needs beyond the older ones. `pdf` adds `pypdf`, which reads the PDF
-reports of ODFW and WDFW. `scripts/cei start` installs the same.
+`pg` adds `psycopg`, the driver for PostgreSQL. `pdf` adds `pypdf`, which reads the PDF reports of two sources.
 
 ## 4. Start the local database
 
@@ -79,9 +74,8 @@ into a file.
 
 ## 5. Build and load
 
-Every command is `python -m estuary_intelligence.pg <command>` and takes `--help`. Each reads `CEI_DATABASE_URL` and
-prints at most `host:port/dbname` of it. The outputs below are from 2026-12-27, on a new database, with the public
-sample; `…` marks what was cut.
+Every command is `python -m estuary_intelligence.pg <command>`, reads `CEI_DATABASE_URL` and takes `--help`. The outputs
+are from 2026-12-27, on a new database, with the public sample; `…` marks what was cut.
 
 ### 5.1 Migrate
 
@@ -96,7 +90,7 @@ sample; `…` marks what was cut.
 11 migration(s) applied, 0 already applied; schema is up to date
 ```
 
-A second run says `nothing to do: all 11 migration(s) already applied`. `migrate --status` only lists them.
+A second run says `nothing to do`. `migrate --status` only lists them.
 
 ### 5.2 Synthetic seed (optional)
 
@@ -104,8 +98,8 @@ A second run says `nothing to do: all 11 migration(s) already applied`. `migrate
 .venv/bin/python -m estuary_intelligence.pg migrate --seed
 ```
 
-Four made-up scenes and 2,004 made-up readings for trying things out (`DATA_MODEL.md` §9). They are labelled
-`synthetic`, and the API hides them unless `include_synthetic=true` is given.
+Made-up scenes and readings for trying things out (`DATA_MODEL.md` §9). The API hides them unless `include_synthetic=true` is
+given.
 
 ### 5.3 Load the real Sentinel-2 scene records
 
@@ -118,30 +112,26 @@ run e313b81780fd4892aa5644b33a45ea4c: 30 record file(s) read, 30 scene(s) loaded
 ```
 
 With no path it reads `results/first_scenes/`. A second run leaves 30 scenes. A record it cannot use is named with the
-reason (`REJECTED <path>: <reason>`), the others are loaded, and the exit status is 1.
+reason, the others are loaded, and the exit status is 1.
 
-**Record a review** after looking at a scene's preview image. A person does this; on 2026-12-27 no
-scene of this repository had been reviewed. A note is required for `accepted` and `rejected`. The API returns it, so
-put no name or email address in it.
+**Record a review** after looking at a scene's preview image. A person does this. A note is required for `accepted` and
+`rejected`. The API returns it, so put no name or email address in it.
 
 ```bash
 .venv/bin/python -m estuary_intelligence.pg review sentinel-2-l2a <provider_scene_id> \
     --status accepted --note "what you saw"
 ```
 
-It prints the review as it was and as it is now, with the start of the record's hash and the time it was
-loaded. If the record file on disk is newer than the loaded one, it stops and asks for `load-scenes` first.
-`load-scenes` keeps a review as long as the record file is the same. If the record changed, the scene is
-`pending` again, the earlier review stays in the note, and `load-scenes` and `scripts/cei start` name the
-scene (`DATA_MODEL.md` §3.8). `--status pending` takes a review back.
+It prints the review as it was and as it is now. If the record file on disk is newer than the loaded one, it stops and asks
+for `load-scenes` first. `--status pending` takes a review back. When a record changes, its review lapses, and `load-scenes`
+names the scene (`DATA_MODEL.md` §3.8).
 
-**Commit `results/scene_reviews.jsonl` after a review.** A review is a person's work and cannot be made again
-from other files, so `review` also writes it there, and `load-scenes` reads it. Without that commit it exists
-on this computer only. This repository is public, so the notes are public from then on.
+**Commit `results/scene_reviews.jsonl` after a review.** `review` also writes it there; without that commit it exists on this
+computer only. This repository is public, so the notes are public from then on.
 
 To try the command without touching your own reviews, use a scratch database and give both `load-scenes` and
-`review` a file of their own, for example `--reviews-file outputs/trial_reviews.jsonl` (first `mkdir -p outputs`,
-which a fresh checkout does not have): without that option a review of any database goes into the file above.
+`review` a file of their own, for example `--reviews-file outputs/trial_reviews.jsonl` (first `mkdir -p outputs`): without
+that option a review of any database goes into the file above.
 
 ### 5.4 Copy a week of station observations from the SQLite store (optional)
 
@@ -159,16 +149,9 @@ noaa_coops: 11760/11760 rows read, 11760 written
     "rows_skipped_invalid": 0, "raw_files_copied": 5, … } ]
 ```
 
-Without `--source` and dates it copies everything, which is what `scripts/cei start` does: 65,728 readings from the
-sample.
-
-**Run it again to refresh.** It then reads only what new SQLite runs wrote, and a row that was ingested later stays:
-
-```text
-noaa_coops: nothing new: no SQLite run since earlier copies wrote to this selection; observations were not read or compared
-```
-
-It compares lists of runs, not rows. `DATA_MODEL.md` §5.10 gives the rules, the limits and the way out.
+Without `--source` and dates it copies everything, as `scripts/cei start` does. **Run it again to refresh:** it then reads
+only what new SQLite runs wrote, and says `nothing new` if there are none. `DATA_MODEL.md` §5.10 gives the rules, the limits
+and the way out.
 
 ### 5.5 Row counts after `scripts/cei sample` and `scripts/cei start`
 
@@ -183,8 +166,6 @@ It compares lists of runs, not rows. `DATA_MODEL.md` §5.10 gives the rules, the
 | `raw_file` | 36 | |
 | `variable`, `dataset_range` | 88 and 6 | from the migrations |
 
-These are counts of what was loaded. They are not results about the estuary.
-
 ## 6. Validate
 
 ```bash
@@ -198,9 +179,9 @@ PASS  record_condition_values                        offending=0      stored con
 19 checks: 19 passed, 0 warning(s), 0 failed
 ```
 
-15 checks look at the database; the other 4 compare it with the record files and need `--records-dir`. Exit 1 means that
-a check failed, exit 2 that it could not run. `API_REFERENCE.md` §5 explains each check. "Passed" means that the rows
-follow the rules and equal the files. It says nothing about what the values mean.
+15 checks look at the database; the other 4 compare it with the record files and need `--records-dir`. `API_REFERENCE.md` §5
+explains each check. "Passed" means that the rows follow the rules and equal the files. It says nothing about what the values
+mean.
 
 ## 7. Serve and query
 
@@ -212,27 +193,22 @@ follow the rules and equal the files. It says nothing about what the values mean
 CEI read API on http://127.0.0.1:8765/ (read-only; Ctrl-C to stop). Page to browse it: http://127.0.0.1:8765/app
 ```
 
-**Open <http://127.0.0.1:8765/app> in a browser** to look at the scenes, the readings and the crab survey. The server is for
-this computer only: it has **no login**, so do not expose the port. The same data without the page, in a second terminal:
+The server has **no login**: do not expose the port. In a second terminal:
 
 ```bash
 curl -s http://127.0.0.1:8765/health
 curl -s "http://127.0.0.1:8765/scenes?tide_direction=falling&usable=true&discharge_tidally_filtered_min=5000"
-curl -s "http://127.0.0.1:8765/observations?station_id=9439040&variable=water_level&start=2026-12-10T19:00:00Z&end=2026-12-10T19:18:00Z"
 curl -s "http://127.0.0.1:8765/scenes?provider=landsat"      # HTTP 400
 ```
 
 ```json
 {"status":"ok","api_version":"1.2.0","read_only":true,"database":{"reachable":true,"migrations_applied":11,"latest_migration":"0011_observation_series_index.sql"}}
 {"total":2, …}
-{"station_id":"9439040","variable":"water_level","unit":"m", …,"total":3,"items":[{"timestamp_utc":"2026-12-10T19:00:00Z","value":2.562,"unit":"m",
-  "original_value":"2.562","original_unit":"m","vertical_datum":"MLLW","quality_flag":"p","run_id":"afb3…","raw_sha256":"7430…", …}, …]}
 {"error":{"code":"invalid_parameter","message":"expected one of: planetscope, sentinel-2-l2a","parameter":"provider"}}
 ```
 
-Totals to compare with: `/scenes` 30, `?usable=true` 18, `?usable=false` 12, `?manual_review_status=pending` 30
-as long as no person has reviewed a scene,
-`?provider=planetscope` 0. All routes and parameters are in `API_REFERENCE.md` and at `/openapi.json`.
+Totals to compare with: `/scenes` 30, `?usable=true` 18, `?usable=false` 12, `?provider=planetscope` 0. All routes are in
+`API_REFERENCE.md`.
 
 ## 8. Optional: a synthetic PlanetScope record
 
@@ -243,9 +219,8 @@ This rehearses the PlanetScope path with made-up answers and images: no key, no 
 .venv/bin/python -m estuary_intelligence.pg load-scenes outputs/first_scene_dry_run
 ```
 
-It adds one scene, `SYNTHETIC_20260701_B`, labelled `synthetic`. After that, `validate --records-dir
-results/first_scenes` fails on `record_files_vs_scenes`, because the file of this scene is in another folder. That is the
-check doing its work. Plain `validate` passes.
+It adds one scene, `SYNTHETIC_20260701_B`. After that, `validate --records-dir results/first_scenes` fails on
+`record_files_vs_scenes`, because the file of this scene is in another folder. That is the check doing its work.
 
 ## 9. Run the tests
 
@@ -255,8 +230,8 @@ check doing its work. Plain `validate` passes.
 
 The database tests make and drop databases of their own on the server named by `CEI_TEST_DATABASE_URL` (default
 `postgresql://cei@127.0.0.1:55432/postgres`) and never touch `cei`. If your cluster is on another port, set that variable
-too. Without a server or without `psycopg` they are skipped with the reason. No test uses the network. The counts of the
-last full run are in [TEST_RESULTS.md](TEST_RESULTS.md) and nowhere else.
+too. Without a server they are skipped with the reason. No test uses the network. The counts of the last full run are in
+[TEST_RESULTS.md](TEST_RESULTS.md) and nowhere else.
 
 ## 10. Stop and reset
 
@@ -270,8 +245,8 @@ that `load-scenes` called "only in this database" does not, so run `review` for 
 
 ## 11. Without PostgreSQL: the SQLite fallback
 
-The SQLite store and its commands (`python -m estuary_intelligence.ingest …`) work as before, and so does the older test
-suite. The scene tables, their constraints, the API and the page need PostgreSQL; there is no SQLite version of them.
+The SQLite store and its commands (`python -m estuary_intelligence.ingest …`) work as before. The scene tables, the API and
+the page need PostgreSQL.
 
 ## 12. Troubleshooting
 
@@ -290,12 +265,7 @@ suite. The scene tables, their constraints, the API and the page need PostgreSQL
 
 ## 13. Map of the code
 
-| Part | Where |
-|---|---|
-| Migrations and synthetic seed | `db/migrations/`, `db/seeds/synthetic_seed.sql` |
-| Store, scene loader, copy, migrations, checks, query module, API | `src/estuary_intelligence/pg/` |
-| The page at `/app` | `src/estuary_intelligence/pg/explorer_template.html` |
-| Start script, local database script | `scripts/cei`, `scripts/pg_local.sh` |
-| Tests | `tests/pg/`, `tests/ingest/`, `tests/test_cei_script.py` |
-| Diagrams | `docs/iee505/er_*.mmd` (made by `scripts/iee505_er_diagrams.py`), `docs/iee505/architecture.mmd` |
-| Data dictionary: every column, as of 2026-12-27 | [working-papers/COLUMN_DICTIONARY.md](working-papers/COLUMN_DICTIONARY.md) |
+[ARCHITECTURE.md](ARCHITECTURE.md) section 2 names the file of every part. The tests are in `tests/pg/`, `tests/ingest/` and
+`tests/test_cei_script.py`. The diagrams are the `.mmd` files in this folder. The appendix of the data model, a dictionary of
+every column, is [working-papers/COLUMN_DICTIONARY.md](working-papers/COLUMN_DICTIONARY.md). The dated notes of the first
+version are in `docs/history/`, outside this folder.
