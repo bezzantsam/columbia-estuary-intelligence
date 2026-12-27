@@ -670,7 +670,6 @@ def review_scene(store: PgStore, provider: str, provider_scene_id: str, status: 
     ``accepted`` and ``rejected`` need a note; ``pending`` takes a review back. The time is stored,
     the person is not.
     """
-    import psycopg
     from psycopg.rows import dict_row
 
     if status not in REVIEW_STATES:
@@ -678,20 +677,17 @@ def review_scene(store: PgStore, provider: str, provider_scene_id: str, status: 
     note = (note or "").strip() or None
     if note is None and status != "pending":
         raise PgStoreError(f"--note is required with --status {status}: say what you saw in the image")
+    store.require_review_time()
     columns = "manual_review_status, manual_review_note, manual_reviewed_at_utc"
-    try:
-        with store.db.transaction(), store.db.cursor(row_factory=dict_row) as cur:
-            before = cur.execute(f"SELECT {columns} FROM cei.scene WHERE provider = %s AND provider_scene_id = %s "
-                                 "FOR UPDATE", (provider, provider_scene_id)).fetchone()
-            if before is None:
-                raise PgStoreError(f"no scene {provider}/{provider_scene_id} in this database")
-            after = cur.execute(
-                "UPDATE cei.scene SET manual_review_status = %s, manual_review_note = %s, manual_reviewed_at_utc = "
-                f"clock_timestamp() WHERE provider = %s AND provider_scene_id = %s RETURNING {columns}",
-                (status, note, provider, provider_scene_id)).fetchone()
-    except psycopg.errors.UndefinedColumn:
-        raise PgStoreError("this database lacks migration 0010, which review needs; "
-                           "run `python -m estuary_intelligence.pg migrate` first") from None
+    with store.db.cursor(row_factory=dict_row) as cur:
+        before = cur.execute(f"SELECT {columns} FROM cei.scene WHERE provider = %s AND provider_scene_id = %s "
+                             "FOR UPDATE", (provider, provider_scene_id)).fetchone()
+        if before is None:
+            raise PgStoreError(f"no scene {provider}/{provider_scene_id} in this database")
+        after = cur.execute(
+            "UPDATE cei.scene SET manual_review_status = %s, manual_review_note = %s, manual_reviewed_at_utc = "
+            f"clock_timestamp() WHERE provider = %s AND provider_scene_id = %s RETURNING {columns}",
+            (status, note, provider, provider_scene_id)).fetchone()
     store.commit()
     return before, after
 
@@ -719,6 +715,7 @@ def load_scene_records(paths: Iterable[str | Path] | str | Path, store_or_conn, 
     import psycopg
 
     store = store_or_conn if isinstance(store_or_conn, PgStore) else PgStore(conn=store_or_conn)
+    store.require_review_time()
     repo_root = Path(repo_root)
     files = find_record_files(paths)
     report = SceneLoadReport(run_id=None, status="running", files_read=len(files))

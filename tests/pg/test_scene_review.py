@@ -141,6 +141,24 @@ def test_a_wrong_command_says_so_in_one_line_and_changes_nothing(pg_url, pg_stor
     assert _stored(pg_store.db) == before
 
 
+def test_a_database_without_migration_0010_is_named_as_the_cause(database_factory, tmp_path, capsys):
+    """Not the records: load-scenes would refuse all 30 of them, one by one."""
+    from estuary_intelligence.pg.migrate import connect, migrate
+
+    record = _copy_scene(WIND_MATCHED, tmp_path / "records")
+    pg_url = database_factory()                     # its own database: pg_url is shared, and this one is altered
+    migrate(pg_url, out=lambda text: None)
+    conn = connect(pg_url)
+    conn.execute("ALTER TABLE cei.scene DROP COLUMN manual_reviewed_at_utc")
+    conn.commit()
+    conn.close()
+    for command in (["load-scenes", str(record)], ["review", PROVIDER, WIND_MATCHED, "--status", "pending"]):
+        assert cli.main([*command, "--database-url", pg_url]) == 2
+        captured = capsys.readouterr()
+        assert len(captured.err.splitlines()) == 1 and "migration 0010" in captured.err and "migrate" in captured.err
+        assert "REJECTED" not in captured.err
+
+
 def test_validate_accepts_a_recorded_review_but_not_a_status_without_a_time(pg_url, pg_store, record):
     """The record always says pending. Only a review made with the command may differ from it."""
     def result():

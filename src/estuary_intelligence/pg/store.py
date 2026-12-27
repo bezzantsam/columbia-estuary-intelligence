@@ -407,6 +407,13 @@ class PgStore:
     def count_observations(self, source_id: str) -> int:
         return self.db.execute("SELECT count(*) FROM cei.observation WHERE source_id = %s", (source_id,)).fetchone()[0]
 
+    def require_review_time(self) -> None:
+        """Refuse a database whose scenes cannot hold a review yet, with the command that changes that."""
+        if self.db.execute("SELECT 1 FROM pg_attribute WHERE attrelid = to_regclass('cei.scene')"
+                           " AND attname = 'manual_reviewed_at_utc'").fetchone() is None:
+            raise PgStoreError("this database lacks migration 0010, which load-scenes and review need; "
+                               "run `python -m estuary_intelligence.pg migrate` first")
+
     # -- what earlier copies from a SQLite store covered (cei.sqlite_copy) ---
     def require_copy_record(self) -> None:
         """Refuse a database that has no ``cei.sqlite_copy`` yet, with the command that adds it."""
