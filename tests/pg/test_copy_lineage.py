@@ -123,6 +123,32 @@ def test_second_copy_adds_no_raw_file_rows(sqlite_path, pg_url, capsys):
     assert fourth["noaa_coops"]["raw_files_copied"] == 0 and len(_raw_rows(pg_url)) == 4
 
 
+def _record_again(path, observations: str) -> None:
+    """The fetch of the wind file is in the SQLite store once more: same second, `observations` rows stored from it."""
+    _edit(path, "INSERT INTO raw_files SELECT sha256, source_id, dataset, station_id, request_url, request_params_json,"
+                f" http_status, retrieved_at_utc, archive_path, bytes, run_id, {observations}, note FROM raw_files"
+                " WHERE sha256 = ? ORDER BY rowid LIMIT 1", (WIND_SHA,))
+
+
+def test_fetches_of_one_second_that_stored_different_numbers_of_rows_are_all_copied(sqlite_path, pg_url, capsys):
+    """One file, fetched in one second, read for two seasons: the row count is the only difference between the fetches."""
+    first = _copy(sqlite_path, pg_url, capsys)["noaa_coops"]["raw_files_copied"]
+    _record_again(sqlite_path, "observations + 7")
+    _record_again(sqlite_path, "observations")            # the same fetch, recorded twice: still one row
+    # PostgreSQL now holds what a copy with the earlier rule left there: one of the two fetches.
+    second = _copy(sqlite_path, pg_url, capsys)["noaa_coops"]
+    assert (second["raw_files_copied"], second["raw_files_already_present"]) == (1, first + 1)
+    counts = [row[10] for row in _raw_rows(pg_url) if row[0] == WIND_SHA]
+    assert len(counts) == 2 and abs(counts[0] - counts[1]) == 7
+    assert _copy(sqlite_path, pg_url, capsys)["noaa_coops"]["raw_files_copied"] == 0 and len(_raw_rows(pg_url)) == 4
+
+
+def test_a_first_copy_brings_every_fetch_of_one_second(sqlite_path, pg_url, capsys):
+    _record_again(sqlite_path, "observations + 7")
+    assert _copy(sqlite_path, pg_url, capsys)["noaa_coops"]["raw_files_copied"] == 3
+    assert _copy(sqlite_path, pg_url, capsys)["noaa_coops"]["raw_files_copied"] == 0 and len(_raw_rows(pg_url)) == 4
+
+
 def test_credentials_in_url_and_params_are_stored_redacted(sqlite_path, pg_url, capsys):
     # SYNTHETIC: an old store row that still holds a key, as if written before redaction existed.
     _edit(sqlite_path, "UPDATE raw_files SET request_url = request_url || ?, request_params_json = ? WHERE sha256 = ?",

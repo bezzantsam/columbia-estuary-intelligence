@@ -434,8 +434,9 @@ def _copy_raw_files(lite: sqlite3.Connection, store, source_id: str, run_id: str
     ``sha_rows`` maps each ``raw_sha256`` of the observations read now to how many of them carry it.
     Bodies that earlier copies brought are looked up again, because a later fetch that returned the
     same body is one more ``raw_files`` row. ``cei.raw_file`` has no unique key, so a row is skipped
-    when a row with the same ``(sha256, source_id, dataset, request_url, retrieved_at_utc)`` is
-    already there.
+    when a row with the same ``(sha256, source_id, dataset, request_url, retrieved_at_utc, observations)``
+    is already there. ``observations`` tells apart two fetches of one second: a file that is read once per
+    season is fetched for each, and only the number of rows stored from it differs.
     """
     from psycopg.types.json import Jsonb
 
@@ -444,7 +445,7 @@ def _copy_raw_files(lite: sqlite3.Connection, store, source_id: str, run_id: str
 
     report.raw_sha256_distinct = len(sha_rows)
     existing = set(store.db.execute(
-        "SELECT sha256, source_id, dataset, request_url, retrieved_at_utc FROM cei.raw_file "
+        "SELECT sha256, source_id, dataset, request_url, retrieved_at_utc, observations FROM cei.raw_file "
         "WHERE source_id = %s", (source_id,)).fetchall())
     shas = sorted(sha_rows.keys() | {row[0] for row in existing})
     found: set[str] = set()
@@ -470,7 +471,7 @@ def _copy_raw_files(lite: sqlite3.Connection, store, source_id: str, run_id: str
                 report.raw_files_skipped_invalid += 1
                 continue
             archive_path, dropped = _relative_archive_path(r["archive_path"])
-            key = (r["sha256"], source_id, r["dataset"], url, retrieved)
+            key = (r["sha256"], source_id, r["dataset"], url, retrieved, int(r["observations"]))
             if key in candidates:               # the same fetch recorded twice in SQLite: one row is enough
                 report.raw_files_already_present += 1
                 continue
@@ -637,7 +638,7 @@ def copy_sqlite(sqlite_path: str | Path, store, *, sources: list[str] | None = N
     ``sha256`` is the ``raw_sha256`` of a copied observation is inserted into ``cei.raw_file``,
     so the hash resolves there. ``cei.raw_file`` is append-only with no unique key; a row is
     skipped when one with the same ``(sha256, source_id, dataset, request_url,
-    retrieved_at_utc)`` already exists, so a second run appends nothing. Credential parameters
+    retrieved_at_utc, observations)`` already exists, so a second run appends nothing. Credential parameters
     in ``request_url`` and ``request_params`` are replaced before writing. ``archive_path`` is
     kept only when it is a relative path; an absolute path is stored as NULL and counted in
     ``raw_archive_paths_not_stored``. Observations whose hash has no ``raw_files`` row in SQLite
