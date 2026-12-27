@@ -121,6 +121,7 @@
   /* The list stays beside the chosen scene, which can be taller than the window. */
   .split { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); gap: 14px; align-items: start; }
   #sceneList { position: sticky; top: 14px; max-height: calc(100vh - 28px); }
+  #sceneList th { white-space: normal; vertical-align: bottom; }      /* so that six columns fit beside the scene */
   #sceneBack { display: none; }
   #sceneDetail .reqs { margin: 10px 0 0; }
   .tight td:first-child, .tight th:first-child { padding-left: 0; }
@@ -130,7 +131,9 @@
   .checks { list-style: none; margin: 0; padding: 0; }
   .checks li { display: flex; gap: 8px; padding: 5px 0; }
   .checks .ic { margin-top: 2px; }
-  .caveat { margin: 6px 0 0; padding: 10px 12px; background: var(--wash); border-radius: 6px; }
+  .caveat { margin: 6px 0 0; padding: 10px 12px; background: var(--wash); border-radius: 6px; overflow-wrap: anywhere; }
+  .command { font: 12.5px/1.5 ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; white-space: pre-wrap; overflow-wrap: anywhere;
+             -webkit-user-select: all; user-select: all; }          /* one click selects all of it */
 
   .legend { display: flex; flex-wrap: wrap; gap: 4px 16px; font-size: 12.5px; color: var(--ink-2); margin: 6px 0; }
   .legend span { display: inline-flex; align-items: center; gap: 6px; }
@@ -270,9 +273,9 @@
       <div class="tiles" id="crabTotals"></div>
       <div class="bar" id="crabPager"></div>
       <div class="card tablewrap" id="crabTable" tabindex="0" role="region" aria-label="Tows table"></div>
-      <p class="note">"No crab" is a real zero: the survey's catches of that year are stored and hold none for the tow. "Not known" means no
-        catch of that year is stored, which is not zero. An average has to count the zeros and leave out the unknown tows. The rating is the
-        survey's own; no tow is left out for it.</p>
+      <p class="note">"No crab" is a real zero: the survey's catches of that day are stored and hold none for the tow. "Not known" means the
+        catches of that day are not known to be stored, which is not zero. An average has to count the zeros and leave out the unknown tows.
+        The rating is the survey's own; no tow is left out for it.</p>
     </div>
   </section>
 </main>
@@ -480,7 +483,7 @@ function loadScenes(offset = 0) {
       newest.detail = (newest.detail || 0) + 1;                 // drop a scene that is still loading
       pager(byId('scenePager'), page, 'scene', loadScenes);
       byId('sceneList').replaceChildren(page.items.length ? table(
-        [['Image taken (UTC)'], ['Checks'], ['Tide'], ['Tidally filtered discharge (m³/s)', 'num'], ['Season']], page.items.map(sceneRow))
+        [['Image taken (UTC)'], ['Checks'], ['Review'], ['Tide'], ['Tidally filtered discharge (m³/s)', 'num'], ['Season']], page.items.map(sceneRow))
         : el('p', { class: 'pad' }, 'No scene matches every filter. Clear one, or widen a range.'));
       byId('sceneDetail').hidden = !page.items.length;
       byId('sceneDetail').replaceChildren(el('p', { class: 'sub' }, 'Choose a scene to see the station readings matched to it and the checks it passed or failed.'));
@@ -493,6 +496,7 @@ function sceneRow(scene) {
   const tide = scene.tide_changes.find(t => t.station_id === matched(scene, 'water_level')?.station_id) || scene.tide_changes[0];
   const pick = el('button', { class: 'pickbtn', type: 'button' }, minute(scene.acquired_utc));
   const row = el('tr', { class: 'pick', 'aria-selected': 'false' }, el('td', {}, pick, synthetic(scene)), el('td', {}, verdict(scene)),
+    el('td', {}, { accepted: 'Accepted', rejected: 'Rejected' }[scene.manual_review_status] || (reviewedBefore(scene) ? 'Due again' : 'Not yet')),
     el('td', {}, tide?.direction ? words(tide.direction) : 'Not recorded'),
     el('td', { class: 'num' }, flow ? reading(flow.value) : 'no match'), el('td', {}, words(scene.season)));
   row.addEventListener('click', () => showScene(scene, row));
@@ -504,6 +508,42 @@ function verdict(scene) {
   if (scene.usable_by_automated_criteria === null) return el('span', { class: 'status' }, icon('open', '?'), 'No result');
   return failed ? el('span', { class: 'status' }, icon('bad', '✕'), `${failed} of ${scene.checks_recorded} failed`)
     : el('span', { class: 'status' }, icon('', '✓'), `All ${scene.checks_recorded} passed`);
+}
+
+/* How the note begins when the record changed after a review: the server writes REVIEW_OUTDATED of pg/scenes.py here. */
+const REVIEW_OUTDATED = __REVIEW_OUTDATED__;
+const recordChanged = scene => scene.manual_review_status === 'pending' && (scene.manual_review_note || '').startsWith(REVIEW_OUTDATED);
+const reviewedBefore = scene => scene.manual_reviewed_at_utc !== null || recordChanged(scene);
+
+/* What a person decided about the image, in their words. A pending scene is one of three: never reviewed, reviewed before its
+   record changed, or set back by a person. */
+function reviewLines(scene) {
+  const at = scene.manual_reviewed_at_utc ? `on ${minute(scene.manual_reviewed_at_utc)} UTC` : 'at a time that is not recorded';
+  const quote = (whose, note) => note ? el('p', { class: 'caveat' }, `${whose} note: ${note}`) : null;
+  if (scene.manual_review_status !== 'pending')
+    return [el('p', {}, `A person reviewed this image and ${scene.manual_review_status} it, ${at}.`), quote('Their', scene.manual_review_note)];
+  if (recordChanged(scene)) {
+    const [, decision, words] = scene.manual_review_note.slice(REVIEW_OUTDATED.length).match(/^: (\w+), [^,]*, of record sha256 \w*: ([^]*)$/) || [];
+    return [el('p', {}, 'This image needs a new review: its record changed after a person reviewed it.'),
+      el('p', {}, decision ? `The earlier review: ${decision}, ${at}.` : `The earlier review was ${at}.`),
+      quote('Its', words || scene.manual_review_note)];
+  }
+  if (reviewedBefore(scene)) return [el('p', {}, `This image waits for a new review: a person set it to pending ${at}, which takes an earlier review back.`),
+    quote('Their', scene.manual_review_note)];
+  return [el('p', {}, 'No person has reviewed this image yet.')];
+}
+
+/* The two commands that record a review of this scene, as text. The note is left empty: the command refuses that, so
+   nothing is recorded by a copy that was not filled in. */
+function reviewCommands(scene) {
+  if (!scene.provenance.record_sha256) return [el('p', {}, 'This scene has no record file, so there is nothing to review.')];
+  const word = s => /^\w[\w.-]*$/.test(s) ? s : `'${s.replaceAll("'", "'\\''")}'`;
+  const command = status => el('pre', { class: 'caveat command' }, 'CEI_DATABASE_URL="$(scripts/pg_local.sh url)" .venv/bin/python -m ' +
+    `estuary_intelligence.pg review ${word(scene.provider)} ${word(scene.provider_scene_id)} --status ${status} --note ""`);
+  return [el('p', {}, 'Copy one of these into a terminal in the project folder, write what you saw between the last two quotation marks, and run it. Then reload this page.'),
+    command('accepted'), command('rejected'),
+    el('p', { class: 'note' }, 'The review is also written to results/scene_reviews.jsonl. Commit that file to keep it. The note is public from then on, ' +
+      'so leave out names and email addresses.')];
 }
 
 async function showScene(summary, row) {
@@ -525,8 +565,6 @@ async function showScene(summary, row) {
 }
 
 function sceneDetail(scene) {
-  const review = { pending: 'No person has reviewed this image yet.', accepted: 'A person reviewed this image and accepted it.',
-    rejected: 'A person reviewed this image and rejected it.' }[scene.manual_review_status] || '';
   const checks = [...scene.checks].sort((a, b) => a.passed - b.passed);
   return [
     el('h4', {}, 'Pictures made from the image'),
@@ -546,11 +584,15 @@ function sceneDetail(scene) {
       const [title, why] = checkText(c.check_name, c.passed, scene);
       return el('li', {}, c.passed ? icon('', '✓') : icon('bad', '✕'), el('div', {}, `${c.passed ? 'Passed' : 'Failed'}: ${title}`, el('small', {}, why)));
     })),
-    el('p', { class: 'note' }, 'These are minimum checks run by a program. ' + review),
+    el('p', { class: 'note' }, 'These are minimum checks run by a program. They are not a review.'),
+    el('h4', {}, 'Review by a person'),
+    el('div', { id: 'sceneReview' }, ...reviewLines(scene)),
     el('h4', {}, 'Caveat stored with the scene'),
     el('p', { class: 'caveat' }, scene.scientific_caveat || 'None is stored.'),
     el('p', { class: 'note' }, 'The record also holds reflectance values. They are unvalidated proxies, so this page does not put them next to station readings; the JSON has them under "features". ',
       scene.attribution),
+    el('h4', {}, 'Record a review of this image'),
+    ...reviewCommands(scene),
   ];
 }
 

@@ -48,6 +48,7 @@ from urllib.parse import parse_qsl
 from . import DATABASE_URL_ENV
 from . import query
 from .query import QueryConnectionError, QueryParameterError
+from .scenes import REVIEW_OUTDATED
 from ..ingest.dashboard import BAD_FLAGS
 
 API_VERSION = "1.2.0"
@@ -59,6 +60,7 @@ HTML_TYPE = "text/html; charset=utf-8"
 PNG_TYPE = "image/png"
 EXPLORER_TEMPLATE = Path(__file__).with_name("explorer_template.html")
 BAD_FLAGS_MARKER = "__BAD_FLAGS__"       # replaced by the dashboard's list, so the two pages mark the same readings
+REVIEW_OUTDATED_MARKER = "__REVIEW_OUTDATED__"      # replaced by the words that load-scenes puts before an earlier review
 DEFAULT_PAGES_DIR = Path("outputs")
 DEFAULT_SCENES_DIR = Path("results/first_scenes")
 
@@ -494,10 +496,15 @@ def openapi_document() -> dict:
 
 # --------------------------------------------------------------------------- HTML pages and scene pictures
 
-# Route -> (file under the pages folder, command that writes it). A request only ever picks a key.
+# Route -> (file under the pages folder, command that writes it, what else to know). A request only ever picks a
+# key. The commands use the Python that scripts/cei sets up: outside it there may be none, and not this package.
 _BUILT_PAGES = {
-    "/app/dashboard": ("dashboard/index.html", "python -m estuary_intelligence.ingest dashboard"),
-    "/app/plume": ("plume/index.html", "python -m estuary_intelligence.plume_view"),
+    "/app/dashboard": ("dashboard/index.html", ".venv/bin/python -m estuary_intelligence.ingest dashboard",
+                       ("It is made from the station readings. If there are none on this computer yet, run "
+                        "<code>scripts/cei sample</code> and then <code>scripts/cei start</code>, which also builds "
+                        "this page.")),
+    "/app/plume": ("plume/index.html", ".venv/bin/python -m estuary_intelligence.plume_view",
+                   "It downloads public satellite images, so it needs the internet and some minutes."),
 }
 # Route -> file name in the folder of one scene record.
 _PICTURES = {"/app/scene-preview": "scene_preview.png", "/app/scene-mask": "quality_mask.png"}
@@ -516,6 +523,7 @@ _NOT_BUILT = """<!DOCTYPE html>
 <h1>This page has not been built yet</h1>
 <p>Run this command in the project folder, then reload:</p>
 <pre>{command}</pre>
+<p>{more}</p>
 <p><a href="/app">Back to the database explorer</a></p>
 </body>
 </html>
@@ -541,13 +549,13 @@ def _own_code_only(html: str) -> _Page:
 
 def _built_page(route: str, pages_dir: Path):
     """``(status, page)`` for one of the two pages that other commands write."""
-    name, command = _BUILT_PAGES[route]
+    name, command, more = _BUILT_PAGES[route]
     try:
         html = (pages_dir / name).read_bytes()
     except (FileNotFoundError, NotADirectoryError):
-        return 404, _own_code_only(_NOT_BUILT.format(command=command))
+        return 404, _own_code_only(_NOT_BUILT.format(command=command, more=more))
     # On disk the two pages link to each other's file; here each has a route instead.
-    for other, (file, _) in _BUILT_PAGES.items():
+    for other, (file, *_) in _BUILT_PAGES.items():
         html = html.replace(f'href="../{file}"'.encode(), f'href="{other}"'.encode())
     # They hold their data and pictures themselves and use style attributes, which a hash cannot name.
     return 200, _Page(html, _POLICY + "script-src 'unsafe-inline'; style-src 'unsafe-inline'; img-src data:")
@@ -605,7 +613,8 @@ def create_app(database_url: str | None = None, pages_dir: str | Path = DEFAULT_
     if not url:
         raise ApiConfigError(f"no database URL: set the {DATABASE_URL_ENV} environment variable")
     explorer = _own_code_only(EXPLORER_TEMPLATE.read_text(encoding="utf-8")
-                              .replace(BAD_FLAGS_MARKER, json.dumps(BAD_FLAGS)))
+                              .replace(BAD_FLAGS_MARKER, json.dumps(BAD_FLAGS))
+                              .replace(REVIEW_OUTDATED_MARKER, json.dumps(REVIEW_OUTDATED)))
     pages_dir, scenes_dir = Path(pages_dir), Path(scenes_dir)
 
     def with_connection(handler):
