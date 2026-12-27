@@ -24,7 +24,7 @@ one thread for each request and no login. Do not expose the port.
 
 | Topic | Rule |
 |---|---|
-| Methods | `GET` and `HEAD` only. Anything else is `405`. Each request uses a connection whose transactions are `READ ONLY`. |
+| Methods | `GET` and `HEAD` only. Anything else on a path that exists is `405`. Each request uses a connection whose transactions are `READ ONLY`. |
 | Content type | JSON for every response, errors included, except the pages of §3.11 and the pictures of §3.12. |
 | Time | Instants are ISO-8601 UTC ending in `Z`. |
 | Depth | `depth_m` is in metres, positive down. `null` means that the provider states no depth, not the surface (`DATA_MODEL.md` §3.6). |
@@ -43,7 +43,7 @@ one thread for each request and no login. Do not expose the port.
 |---|---|---|
 | 400 | `invalid_parameter` | A parameter is unknown, repeated, empty, malformed or outside a limit below, or a minimum is above its maximum. `parameter` names it. |
 | 404 | `not_found` | Unknown path, or no such scene. A synthetic scene without `include_synthetic=true` counts as none. |
-| 405 | `method_not_allowed` | Any method other than `GET` and `HEAD`. |
+| 405 | `method_not_allowed` | Any method other than `GET` and `HEAD` on a path that exists. |
 | 500 | `internal_error` | Unexpected failure. The message is always the same and has no SQL, driver text or address. |
 | 503 | `database_unavailable` | The database cannot be reached. `/health` then says `"reachable": false`. |
 

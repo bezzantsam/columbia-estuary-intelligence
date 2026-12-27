@@ -72,7 +72,7 @@ features and matched conditions.
 
 `DATA_MODEL.md` section 5 has every design decision. The ones that matter most:
 
-- A reading has a natural key, so a repeated load changes nothing (5.1).
+- A reading has a natural key, so a repeated load makes no second row (5.1).
 - A value can only be stored in the unit of its variable (5.3).
 - A condition without a reading near enough is stored as not matched, never filled (3.11).
 - Synthetic rows are labelled, and constraints enforce the label (5.8).

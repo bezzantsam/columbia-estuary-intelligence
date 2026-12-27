@@ -32,7 +32,8 @@ them.
 
 ![ER diagram of the scenes](er_scenes.svg)
 
-PK, FK and UK mark primary, foreign and other unique keys. Only the main columns are drawn. The largest gaps are in
+PK, FK and UK mark primary, foreign and other unique keys. UK marks in one table belong together: the combination is
+unique, not each column alone (section 2 lists the keys). Only the main columns are drawn. The largest gaps are in
 `scene` (11 of 48 columns), `scene_feature` (6 of 24), `scene_condition` (10 of 19) and `scene_tide_change` (7 of 14).
 [er_diagram.svg](er_diagram.svg) has every column; it is a reference and too large for a page. All diagrams are generated
 from the catalog of a migrated database (`scripts/iee505_er_diagrams.py`), and a test fails when one no longer matches it.
@@ -345,7 +346,7 @@ The test for each table: does every column outside the key depend on the whole k
 | `raw_file` | second, apart from a JSON column | `source_id` also follows from `run_id`, and `bytes` from `sha256` |
 | `scene`, `scene_feature` | second, apart from JSON columns | some columns can be computed from others in the row |
 | `scene_condition`, `scene_tide_change` | **first only** | `unit` or `record_key` depends on part of the key |
-| `observation` | **first only** | seven columns depend on part of the key or on the run, and `value` on the original value and unit (below) |
+| `observation` | **first only** | seven columns depend on part of the key or on the run, and `value`, for most sources, on the original value and unit (below) |
 
 **Arrays and JSON.** By the textbook a column holds one value, so a table with a list in a column is not in the first
 normal form.
@@ -358,6 +359,7 @@ normal form.
   two. The textbook form is one row for each month.
 - Eight JSON columns (`station.extra`, `raw_file.request_params`, four in `scene`, two in `scene_feature`) keep parts of
   an answer or a record as they came. No query looks inside; a part that a query needs has a column of its own.
+  Read strictly, they break the first normal form too; the table above judges the other columns.
 
 **The choice for observations.** The key without the time names a *series*: source, dataset, station, variable and
 aggregation. Left: the table as it was built, with the columns that repeat on every reading of a series. Right: a more
@@ -377,8 +379,9 @@ The exceptions were counted over all 7,344,345 rows of the owner's SQLite store 
 dependencies hold in this data, not that a provider will never move a sensor or change a unit under the same name.
 
 **The design on the right is not in the third normal form either.** `depth_m` depends on source, dataset and station only,
-which is part of the key of a series. `vertical_datum` and `time_basis` may depend on less than the whole series too. And
-`value` can be computed from the original value and unit, so a view would compute it.
+which is part of the key of a series. `vertical_datum` and `time_basis` may depend on less than the whole series too. In
+the public sample `original_unit` follows from the series too, and `value` from the original value and unit. The second does
+not hold for every source: in the Buoy 10 reports a printed catch of 0 on a day without anglers is stored as NULL.
 
 **Why the wide table was chosen:**
 
