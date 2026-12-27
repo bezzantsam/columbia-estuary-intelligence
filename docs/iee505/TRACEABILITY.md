@@ -116,7 +116,7 @@ The one check that tells most; two where one would leave a part without a test.
 | AC-34 | Copies | `tests/pg/test_copy_refresh.py::test_a_repeat_copy_reads_no_observation_and_is_recorded` |
 | AC-35 | Page | `tests/pg/test_explorer_page.py::test_the_page_is_served_without_a_database` |
 | AC-36 | Review survives | `tests/pg/test_scene_review.py::test_a_review_comes_back_on_a_new_database` |
-| AC-37 | Start command | `tests/test_cei_script.py::test_start_stops_at_the_first_failure_with_one_plain_line`, `tests/test_cei_script.py::test_a_second_start_refreshes_the_data_and_leaves_a_healthy_server_alone` |
+| AC-37 | Start command | `tests/test_cei_script.py::test_start_stops_at_the_first_failure_with_one_plain_line`, `tests/test_cei_script.py::test_a_second_start_refreshes_the_data_and_leaves_a_healthy_server_alone`, `tests/pg/test_scene_review.py::test_scripts_cei_start_shows_why_a_migration_stops_and_what_to_do` |
 
 ## 4. Gaps
 
