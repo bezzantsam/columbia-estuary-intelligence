@@ -57,6 +57,8 @@ class Element extends Node {
     for (let e = this; e; e = e.parentNode) if (e.inert) return;
     if (!this.disabled) this.fire('click');
   }
+  closest(tag) { for (let e = this; e; e = e.parentNode) if (e.tag === tag) return e; return null; }
+  querySelectorAll(tag) { return this.all.filter(e => e.tag === tag); }
   querySelector(tag) { return this.all.find(e => e.tag === tag) || null; }
   getBoundingClientRect() { return { left: 0, top: 0 }; }
   reportValidity() { return true; }
@@ -80,7 +82,8 @@ const build = ([tag, attrs, children]) => {
 /* `n` readings six minutes apart; `each` changes the ones a case is about. */
 const rows = (n, each) => Array.from({ length: n }, (_, i) => ({ timestamp_utc: new Date(Date.UTC(2030, 0, 1) + i * 360000).toISOString().replace('.000', ''),
   time_basis: 'instant_utc', value: 1 + i % 3, unit: 'm', original_value: '1', original_unit: 'm', aggregation: 'instantaneous', vertical_datum: null,
-  depth_m: null, quality_flag: null, qualifier: null, screen_flag: 'pass', data_origin: 'real', ...each?.(i) }));
+  depth_m: null, quality_flag: null, qualifier: null, screen_flag: 'pass', data_origin: 'real', run_id: 'run-1', raw_sha256: 'c'.repeat(64),
+  ingested_at_utc: '2030-02-02T12:00:05Z', ...each?.(i) }));
 const store = {
   sources: { tides: ['T1', 'T2'], sensors: ['S1', 'S2'], cmop_saturn: ['C1'] },
   series: { T1: ['tides', 'water_level', 't1_level'], T2: ['tides', 'water_level', 't2_level'], S1: ['sensors', 'salinity', 's1_salt'],
@@ -94,6 +97,10 @@ const store = {
   tows: [2030, 2031].flatMap(year => Array.from({ length: year - 2028 }, (_, i) => ({ trawl_id: `${year}-${i}`, tow_date: `${year}-05-0${i + 1}`,
     catch_status: 'zero_inferred', crab_count_filled: 0, crab_weight_kg_filled: 0, crab_cpue_kg_per_ha_filled: 0, depth_m: 50, performance: 'made up',
     data_origin: 'real' }))),
+  runs: [{ run_id: 'run-1', source_id: 'tides', mode: 'update', status: 'succeeded', started_at_utc: '2030-02-02T12:00:00Z', finished_at_utc: '2030-02-02T12:01:00Z' }],
+  /* Newest first, as the API gives them. */
+  files: [{ sha256: 'c'.repeat(64), dataset: 't1_level', request_url: 'https://made.up/data', request_params: { station: 'T1', days: 2 }, http_status: 200,
+    retrieved_at_utc: '2030-02-02T12:00:04Z', bytes: 1234, observations: 10, run_id: 'run-1' }],
 };
 function answer(url) {
   const { pathname, searchParams: q } = new URL(url, 'http://made.up'), path = decodeURIComponent(pathname);
@@ -121,7 +128,9 @@ function answer(url) {
     const tows = store.tows.filter(t => t.tow_date.startsWith(q.get('year') || ''));
     return paged(tows, { tows_by_catch_status: { zero_inferred: tows.length } });
   }
-  if (path === '/scenes') return paged(store.scenes);
+  if (path === '/runs') return paged(store.runs.filter(r => r.run_id === q.get('run_id')));
+  if (path === '/raw-files') return paged(store.files.filter(f => f.sha256 === q.get('sha256')));
+  if (path === '/scenes') return paged(store.scenes.filter(s => !q.get('manual_review_status') || s.manual_review_status === q.get('manual_review_status')));
   const scene = store.scenes.find(s => path === `/scenes/${s.provider}/${s.provider_scene_id}`);
   return { ...scene, provenance: { record_sha256: 'a'.repeat(64) }, scientific_caveat: `Caveat of ${scene.provider_scene_id}`, attribution: '', features: { values: {} },
     clear_water_fraction: { value: 0.7 }, usability_thresholds: { min_clear_water_fraction: { value: 0.05 } },
@@ -380,7 +389,7 @@ test('readings the provider calls bad are marked, left out of the line, counted 
   assert.match(text('obsLegend'), /Outside the plausible range.*Marked bad by the provider/);
   assert.match(text('obsNote'), /3 readings here are marked, left out of the line and kept in the table: 1 outside the plausible range, 3 that the provider's own quality flag calls bad \(flag 4 or 5\), 1 for both reasons\./);
   const table = tableRows('obsTable');
-  assert.deepEqual(table.map(row => row.attrs.class === 'flagged'), [0, 0, 0, 1, 1, 0, 1, 0, 0, 0].map(Boolean));
+  assert.deepEqual(table.map(row => row.classList.contains('flagged')), [0, 0, 0, 1, 1, 0, 1, 0, 0, 0].map(Boolean));
   assert.match(table[3].textContent, /41\.5.*5, bad/);
   assert.ok(!table[2].textContent.includes('bad'));
   button('observations', 'Download').click();
@@ -415,6 +424,68 @@ test('events are points without a line', async () => {
   assert.match(text('obsLegend'), /Event max ebb.*Event max flood.*Event slack/);
 });
 
+const pickRow = n => { tableRows('obsTable')[n].querySelector('button').click(); return settle(); };
+
+test('a chosen row shows the run and the raw file it came from, and the requests for them', async () => {
+  store.rows.T1 = rows(10, () => ({ value: 7.5, unit: 'm3/s', original_value: '265', original_unit: 'ft^3/s' }));
+  await go('observations');
+  assert.match(text('obsOrigin'), /^Choose a row/);
+  await pickRow(3);
+  const shown = text('obsOrigin');
+  assert.match(shown, /^Origin of the row of 2030-01-01 00:18 UTC/);
+  assert.match(shown, /265 ft\^3\/s/);                                       // as sent, beside what is stored
+  assert.match(shown, /7\.5 m³\/s/);
+  assert.match(shown, /run-1.*fetched the newest days.*2030-02-02 12:00.*succeeded/i);
+  assert.match(shown, /https:\/\/made\.up\/data.*station = T1.*days = 2.*2030-02-02 12:00:04 UTC.*200.*c{64}/);
+  assert.ok(!/null|undefined|NaN/.test(shown), shown);
+  assert.match(shown, /GET \/runs\?run_id=run-1.*GET \/raw-files\?sha256=c{64}/);
+  assert.deepEqual(tableRows('obsTable').map(row => row.attrs['aria-selected']), Array.from({ length: 10 }, (_, i) => String(i === 3)));
+});
+
+test('of a file that was received several times, the one before the row was stored is shown', async () => {
+  const at = (time, days) => ({ ...store.files[0], retrieved_at_utc: time, request_params: { days } });
+  store.files = [at('2030-02-05T00:00:00Z', 5), at('2030-02-02T12:00:05Z', 4), at('2030-02-01T00:00:00Z', 3)];
+  await go('observations');
+  await pickRow(0);
+  assert.match(text('obsOrigin'), /days = 4/);
+  assert.ok(!/days = [35]/.test(text('obsOrigin')));
+  assert.match(text('obsOrigin'), /received 3 times/);
+});
+
+test('a row whose raw file is not recorded says so', async () => {
+  store.rows.T1 = rows(3, i => [{ raw_sha256: null }, { raw_sha256: 'd'.repeat(64) }, { original_value: null, value: null }][i]);
+  await go('observations');
+  await pickRow(0);
+  assert.match(text('obsOrigin'), /run-1.*No raw file is recorded for this row\./);
+  assert.ok(!asked.some(url => url.startsWith('/raw-files')), 'there is nothing to ask for');
+  await pickRow(1);
+  assert.match(text('obsOrigin'), /d{64}.*not recorded in this database/);
+  await pickRow(2);
+  assert.match(text('obsOrigin'), /As the provider sent itNo value/);
+});
+
+test('the origin is that of the row chosen last, and new rows take it away', async () => {
+  store.rows.T1 = rows(3, i => ({ run_id: `run-${i}` }));
+  store.runs = [0, 1, 2].map(i => ({ ...store.runs[0], run_id: `run-${i}` }));
+  await go('observations');
+  hold = url => url.includes('run-0');
+  await pickRow(0);
+  await pickRow(1);
+  await release();
+  assert.match(text('obsOrigin'), /run-1/);
+  assert.ok(!text('obsOrigin').includes('run-0'));
+  hold = url => url.includes('run-2');
+  await pickRow(2);
+  await choose('oLimit', '5000');
+  const before = scrolled;
+  await release();
+  assert.match(text('obsOrigin'), /^Choose a row/);
+  assert.equal(scrolled, before, 'the page does not jump to an origin that was dropped');
+  fail = url => url.startsWith('/raw-files') ? 500 : 0;
+  await pickRow(0);
+  assert.match(text('obsOrigin'), FAILED);
+});
+
 test('synthetic rows are named in the title and beside the pointer', async () => {
   await go('observations');
   assert.ok(!/synthetic/i.test(text('obsTitle') + pointAt()));
@@ -430,6 +501,44 @@ test('the scene view names the filtered discharge and calls no water clear', asy
   tableRows('sceneList')[0].querySelector('button').click(); await settle();
   assert.match(text('sceneDetail'), /Passed: enough of the area is water seen without cloud.*Cloud-free water fraction 0\.7, minimum 0\.05\./);
   assert.ok(!/clear(er)? (offshore )?water/i.test(text('scenes')));
+});
+
+const lastScenes = () => Object.fromEntries(new URLSearchParams(asked.filter(url => url.startsWith('/scenes?')).pop().split('?')[1]));
+const field = name => byId('sceneForm').all.find(e => e.name === name);
+const setField = (name, value) => { field(name).value = value; field(name).fire('change'); return settle(); };
+
+test('scenes can be chosen by their review', async () => {
+  store.scenes[1].manual_review_status = 'accepted';
+  await go('scenes');
+  assert.deepEqual(field('manual_review_status').options.map(o => o.value), ['', 'pending', 'accepted', 'rejected']);
+  await setField('manual_review_status', 'accepted');
+  assert.equal(lastScenes().manual_review_status, 'accepted');
+  assert.equal(tableRows('sceneList').length, 1);
+});
+
+test('the folded filters reach the request, and the fold says how many are set', async () => {
+  await go('scenes');
+  const more = byId('moreFilters'), names = ['max_cloud_cover_fraction', 'wind_speed_min', 'wind_speed_max', 'water_level_min', 'water_level_max',
+    'discharge_min', 'discharge_max'];
+  assert.deepEqual(more.all.filter(e => e.name).map(e => e.name).sort(), [...names].sort());
+  assert.ok(!('open' in more.attrs));
+  assert.equal(more.querySelector('summary').textContent, 'More filters');
+  for (const [i, name] of names.entries()) await setField(name, String(i / 10));
+  assert.deepEqual(names.map(name => lastScenes()[name]), names.map((_, i) => String(i / 10)));
+  assert.equal(more.querySelector('summary').textContent, 'More filters (7 set)');
+  field('wind_speed_min').fire('invalid');                                  // the browser cannot show its message on a folded field
+  assert.ok('open' in more.attrs);
+});
+
+test('the overview counts the scenes that a person has reviewed', async () => {
+  await reload();
+  assert.match(text('counts'), /Scenes reviewed0 of 2by a person/);
+  store.scenes[1].manual_review_status = 'rejected';
+  await reload();
+  assert.match(text('counts'), /Scenes reviewed1 of 2by a person/);
+  fail = url => url.includes('manual_review_status') ? 500 : 0;
+  await reload();
+  assert.match(text('counts'), /Satellite scenes2.*Scenes reviewedNot available/);
 });
 
 const OUTDATED = 'pending: the record changed after this review: ', SHA = 'b'.repeat(64);
@@ -460,6 +569,10 @@ test('a review of a record that changed later does not count, and its words stay
   shown = await outdated(`rejected, time not recorded, of record sha256 ${SHA}: Made up`, null);          // set by hand, before the time was kept
   assert.equal(shown.list, 'Due again');
   assert.equal(shown.detail, again + 'The earlier review: rejected, at a time that is not recorded.' + 'Its note: Made up');
+  shown = await outdated(`pending, 2030-03-04T05:06:07Z, of record sha256 ${SHA}: Made up: look again`);   // it had been taken back
+  assert.equal(shown.list, 'Due again');
+  assert.equal(shown.detail, 'This image waits for a new review: a person set it to pending on 2030-03-04 05:06 UTC, which takes an earlier review back. '
+    + 'Its record changed after that.' + 'Their note: Made up: look again');
   shown = await outdated('in words that this page does not know');                                        // then as it is stored
   assert.equal(shown.detail, again + 'The earlier review was on 2030-03-04 05:06 UTC.' + `Its note: ${OUTDATED}in words that this page does not know`);
 });
@@ -475,11 +588,11 @@ test('a review that was taken back is not called a changed record, nor a scene t
 });
 
 test('under a scene stand the two commands that record a review of it', async () => {
-  const command = status => 'CEI_DATABASE_URL="$(scripts/pg_local.sh url)" .venv/bin/python -m estuary_intelligence.pg review '
-    + `made-up TWO --status ${status} --note ""`;
+  const command = status => `CEI_DATABASE_URL="$(scripts/pg_local.sh url)" .venv/bin/python -m estuary_intelligence.pg review made-up TWO --status ${status}`;
   assert.deepEqual((await reviewOf(store.scenes[1], NOBODY)).commands, [command('accepted'), command('rejected')]);
+  assert.match(text('sceneDetail'), /It asks what you saw/);
   store.scenes[1].provider_scene_id = "T'WO $(x)";                        // a shell must read it as one word
-  assert.match((await reviewOf(store.scenes[1], NOBODY)).commands[0], / review made-up 'T'\\''WO \$\(x\)' --status accepted /);
+  assert.match((await reviewOf(store.scenes[1], NOBODY)).commands[0], / review made-up 'T'\\''WO \$\(x\)' --status accepted$/);
 });
 
 test('a scene without a record file gets no command, because the command would refuse', async () => {

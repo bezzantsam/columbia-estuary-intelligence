@@ -16,6 +16,7 @@ whose comments say what each column means. This page says how the parts fit toge
 | `db/migrations/0009_sentinel_medians_at_or_below_zero.sql` | lets a Sentinel-2 median red be at or just below 0 |
 | `db/migrations/0010_review_time_finite_numbers_and_origins.sql` | the time of a person's review; refuses NaN and Infinity everywhere; keeps real and synthetic readings apart |
 | `db/migrations/0011_observation_series_index.sql` | an index for `/sources` and `/series` |
+| `db/migrations/0012_decisions_runs_positions_and_units.sql` | rules that only the Python code kept before: a decision needs a note and a time; a row names a run of its own source; a position is whole; a failed run says why; a conversion needs a rule |
 
 Scene features are **unvalidated reflectance proxies**; no table, view or column of this schema says anything else about
 them.
@@ -45,11 +46,11 @@ from the catalog of a migrated database (`scripts/iee505_er_diagrams.py`), and a
 | `source` | `source_id` | | |
 | `variable` | `variable` | `(variable, canonical_unit)` | |
 | `dataset_range` | `(source_id, dataset, variable)` | | `source_id` → `source`; `variable` → `variable` |
-| `ingest_run` | `run_id` | `(run_id, data_origin)` | `source_id` → `source` |
+| `ingest_run` | `run_id` | `(run_id, source_id, data_origin)`; `(run_id, source_id)` | `source_id` → `source` |
 | `sqlite_copy` | `run_id` | | `run_id` → `ingest_run` |
 | `station` | `(source_id, station_id)` | | `source_id` → `source` |
-| `raw_file` | `raw_file_id` (identity) | | `source_id` → `source`; `run_id` → `ingest_run` |
-| `observation` | `(source_id, dataset, station_id, variable, aggregation, timestamp_utc)` | | `source_id` → `source`; `(source_id, station_id)` → `station` **deferred**; `(variable, unit)` → `variable (variable, canonical_unit)`; `(run_id, data_origin)` → `ingest_run (run_id, data_origin)` |
+| `raw_file` | `raw_file_id` (identity) | | `source_id` → `source`; `(run_id, source_id)` → `ingest_run (run_id, source_id)` |
+| `observation` | `(source_id, dataset, station_id, variable, aggregation, timestamp_utc)` | | `source_id` → `source`; `(source_id, station_id)` → `station` **deferred**; `(variable, unit)` → `variable (variable, canonical_unit)`; `(run_id, source_id, data_origin)` → `ingest_run (run_id, source_id, data_origin)` |
 | `season` | `season` | `sort_order` | |
 | `scene` | `scene_id` (identity) | `(provider, provider_scene_id)` | `season` → `season`; `load_run_id` → `ingest_run` |
 | `scene_check` | `(scene_id, check_name)` | | `scene_id` → `scene` ON DELETE CASCADE |
@@ -95,7 +96,9 @@ out of the water.
 
 One row per execution. `mode` says which kind: `backfill`, `update` and `catalog` are fetches, `scene_load` reads record
 files, `sqlite_copy` copies from the SQLite store. The row is written before any data and finished in every outcome, so a
-failed run stays visible with its error.
+failed run stays visible with its error, which it must have. Observations and raw files can only name a run of their own
+source. `run_id` alone is the key; the two wider unique indexes are there because a foreign key needs one on exactly its
+columns.
 
 #### `sqlite_copy` — what a copy from the SQLite store covered
 
@@ -118,6 +121,8 @@ One row per reading. `value` is in the canonical unit; `original_value` and `ori
 in `value` means that the provider sent a blank. NULL in `depth_m` means that the provider states no depth, not that the
 reading is from the surface; the zero level of a depth differs by mounting (`docs/DATA_DICTIONARY.md` §1.2).
 
+`latitude` and `longitude` are both given or both NULL.
+
 > **Rows whose `time_basis` begins with `local_` are labelled with a date.** Their `timestamp_utc` is midnight UTC of a local
 > calendar date. Never join them to a scene time. Only `instant_utc` is an instant, and only those rows are matched to
 > scenes (`docs/DATA_DICTIONARY.md` §2.1).
@@ -136,9 +141,10 @@ record give the cloud cover in different units (section 5.4); the appendix has t
 mapping for (`RECORD_SCHEMA_VERSIONS` in `pg/scenes.py`).
 
 **A person's review** is three columns: `manual_review_status` (`pending`, `accepted` or `rejected`),
-`manual_review_note` and `manual_reviewed_at_utc`. Who it was is not stored. **A review lapses when the record changes:** loading
-a record with another SHA-256 sets the scene back to `pending` and keeps the earlier review in the note; loading the same
-record keeps the review. Because a review cannot be made again from other files, `review` also appends it to
+`manual_review_note` and `manual_reviewed_at_utc`, which is NULL until a person has reviewed the scene. Who it was is not
+stored. The database refuses `accepted` and `rejected` without a note or without a time. **A review lapses when the record
+changes:** loading a record with another SHA-256 sets the scene back to `pending` and keeps the earlier review in the note;
+loading the same record keeps the review. Because a review cannot be made again from other files, `review` also appends it to
 `results/scene_reviews.jsonl`, and `load-scenes` reads it from there. The appendix (its section 3.8) says case by case what
 happens when that file and the database differ.
 
@@ -174,7 +180,9 @@ Rules enforced by CHECK constraints:
 - `discharge` may be negative, because the tide can turn the river around. The tidally filtered discharge, wind speed
   and gust may not.
 - `value` = `original_value` × 0.028316846592 for ft³/s to m³/s. `degrees true` in a record and `deg_true` here are two
-  names of one unit.
+  names of one unit. The other pairs with a rule are ft to m and cm/s to m/s, which the loader could convert and no record
+  has. Any other pair is refused, and so is an original value without its unit. A new unit needs its factor in
+  `ingest/units.py` and in a migration.
 
 **Why there is no foreign key to `observation`.** The matched value is a copy from the scene's own record file. A scene
 can be loaded before any station reading, and the record keeps what was known when the scene was processed, even if the
@@ -208,8 +216,8 @@ so a synthetic reading is never matched to a real scene.
 
 ### 4.3 `cei.v_scene_conditions` (view) — one row per scene
 
-The scene, its checks, conditions, tide change and proxies: what `/scenes` filters on. NULL in a `…_matched` column means
-that nothing was recorded; `false` means that a match was tried and not found.
+The scene, its checks, conditions, tide change, the review with its time, and proxies: what `/scenes` filters on. NULL in a
+`…_matched` column means that nothing was recorded; `false` means that a match was tried and not found.
 
 ### 4.4 `cei.v_scene_nearest_observation` (view) — one row per recorded condition
 
@@ -343,7 +351,7 @@ The test for each table: does every column outside the key depend on the whole k
 | `source`, `variable`, `dataset_range`, `ingest_run`, `scene_check` | third | each column describes exactly what the key names |
 | `season`, `sqlite_copy` | **not even first** | `months`, `variables` and `sqlite_run_ids` are arrays (below) |
 | `station` | third, apart from a JSON column | `extra` (below); that a survey tow is a "station" is another matter (section 5.13) |
-| `raw_file` | second, apart from a JSON column | `source_id` also follows from `run_id`, and `bytes` from `sha256` |
+| `raw_file` | second, apart from a JSON column | `source_id` also follows from `run_id` (a foreign key keeps the two together), and `bytes` from `sha256` |
 | `scene`, `scene_feature` | second, apart from JSON columns | some columns can be computed from others in the row |
 | `scene_condition`, `scene_tide_change` | **first only** | `unit` or `record_key` depends on part of the key |
 | `observation` | **first only** | seven columns depend on part of the key or on the run, and `value`, for most sources, on the original value and unit (below) |
@@ -371,6 +379,7 @@ normalized design, which was **not** built: one row for each series and one for 
 |---|---|---|---|
 | `unit` | `variable` | 0 of 87 variables | refused by a foreign key (section 5.3) |
 | `data_origin` | `run_id` | not in the SQLite store | refused by a foreign key |
+| `source_id`, itself part of the key | `run_id` | none, by the foreign key of migration 0012 | refused by that key |
 | `latitude`, `longitude` | `source_id`, `station_id` | 0 of 1,086 stations | **not caught** |
 | `depth_m` | `source_id`, `dataset`, `station_id` | 0 of 1,835 pairs of dataset and station | **not caught** |
 | `vertical_datum`, `time_basis` | the series | 0 of 5,405 series | **not caught** |
@@ -382,6 +391,8 @@ dependencies hold in this data, not that a provider will never move a sensor or 
 which is part of the key of a series. `vertical_datum` and `time_basis` may depend on less than the whole series too. In
 the public sample `original_unit` follows from the series too, and `value` from the original value and unit. The second does
 not hold for every source: in the Buoy 10 reports a printed catch of 0 on a day without anglers is stored as NULL.
+It would also lose a rule: with the source in `series` and the run in `reading`, no foreign key could say that a reading names
+a run of its own source, unless `reading` repeated the source.
 
 **Why the wide table was chosen:**
 
@@ -455,6 +466,10 @@ The schema is written so that it could run on a hosted Supabase project. **Nothi
 
 The runner applies the files in the order of their names, each in one transaction with its row in `schema_migrations`. It
 refuses to go on if an applied file has changed or is missing. The commands are in `README.md` section 5.
+
+**A migration that adds rules can stop at old rows.** Migration 0012 checks every stored row first. If one breaks a rule it
+stops, names the row and changes nothing. With 7.35 million generated observations it took 14 and 18 seconds on one Mac (2 runs,
+2026-12-27). Nobody could write observations for the last 9 to 12 of them, or read them for the last 3.5.
 
 ## 9. Synthetic seed
 

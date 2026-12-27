@@ -37,7 +37,7 @@ the only licensed path, and it has run on synthetic data only. The source of the
 | Validation | `validate`: counts the rows that break a rule; compares the database with the record files | `pg/validate.py` |
 | Query module | Filtered, paged, read-only queries that return plain dictionaries | `pg/query.py` |
 | HTTP API | `serve`: checks parameters, calls the query module, answers in JSON | `pg/api.py` |
-| Page | Scenes, observations, survey tows and sources, with the requests behind each view | `pg/explorer_template.html` |
+| Page | Scenes, observations with the origin of each row, survey tows and sources, with the requests behind each view | `pg/explorer_template.html` |
 | Database script | Makes, starts, stops and resets a PostgreSQL cluster of its own in `.pgdata/` | `scripts/pg_local.sh` |
 | Start script | Installs what is missing, then runs database, migrations, scenes, copy, checks and API in this order; stops them again | `scripts/cei` |
 
@@ -155,7 +155,7 @@ The errors of the API are in `API_REFERENCE.md` section 2.
 |---|---|
 | Secrets | Only from environment variables: `CEI_DATABASE_URL`, `CEI_TEST_DATABASE_URL` (tests), `PLANET_API_KEY` or `PL_API_KEY`, `USGS_API_KEY` (optional). No value is in the repository |
 | Connection string | Never printed, logged, stored or returned. Messages show `host:port/dbname` at most, and a driver error is replaced by its class name |
-| Provider credentials | The parameters `api_key`, `apikey`, `token` and `key` become `REDACTED` in the raw archive, in `raw_file`, in error text and in `ingest_run.error` (`tests/ingest/test_fetcher_redaction.py`). An exception object of `requests` in `insitu.py` still holds the address as sent, so code must print its text only; this matters only when `USGS_API_KEY` is set |
+| Provider credentials | The parameters `api_key`, `apikey`, `token` and `key` become `REDACTED` in the raw archive and in error text (`tests/ingest/test_fetcher_redaction.py`). In `raw_file` and `ingest_run.error` so does every parameter whose name ends in key, token, secret, password, passwd or signature, and the API applies that rule again when it returns a raw file (`tests/pg/test_store.py`, `tests/pg/test_api_contract.py`). An exception object of `requests` in `insitu.py` still holds the address as sent, so code must print its text only; this matters only when `USGS_API_KEY` is set |
 | SQL injection | Bound parameters everywhere; no identifier or sort key comes from a request (NFR-08) |
 | Write protection | D3 and D4 |
 | Network | The API binds to `127.0.0.1` and has **no login**. The local cluster listens on loopback only, with trust authentication and no password. Neither may be exposed |

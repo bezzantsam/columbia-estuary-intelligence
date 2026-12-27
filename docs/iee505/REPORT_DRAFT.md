@@ -93,8 +93,8 @@ answers, PlanetScope. `docs/history/API_ACCESS.md` has notes on endpoints, limit
 
 ### 4.4 The system's own API
 
-Read-only JSON routes give scenes, stations, variables, series, observations, runs, sources and survey tows, with a health
-check and an OpenAPI description (`API_REFERENCE.md`). Every scene carries its automated checks, its review status, its
+Read-only JSON routes give scenes, stations, variables, series, observations, runs, raw files, sources and survey tows, with a
+health check and an OpenAPI description (`API_REFERENCE.md`). Every scene carries its automated checks, its review status, its
 origin label, the attribution and the caveat. A page at `/app` shows the same data in a browser and names the requests it made.
 
 ## 5. Implementation
@@ -114,9 +114,11 @@ of the features, which has not been done.
   records in four ways, read independently of the loader (`API_REFERENCE.md` section 5).
 - **Requirement coverage.** `TRACEABILITY.md` maps each requirement to its design element and test, and lists the gaps.
 - **Independent re-run of an early version, 2026-12-22.** An AI agent that had not built the system cloned commit `c80ee9f` and
-  followed the README. That also passed with network access denied, apart from DNS. It judged 42 of the 45 requirements met and three partly met,
-  and reported no blocker, seven should-fix defects and nine minor ones (`docs/history/VERIFICATION.md`). All but two
-  minor items were then fixed. What was built since has tests but no such check. This was not a review by a person.
+  followed the README. That also passed with network access denied, apart from DNS. It judged 42 of the 45 requirements met
+  and three partly met, and reported no blocker, seven should-fix defects and nine minor ones (`docs/history/VERIFICATION.md`).
+  All but two minor items were then fixed. One of the three was FR-11: only 2 of the 16 parsers had a test against both stores.
+  Now all 16 have one, on short recordings. What was built since has tests but no such check. This was not a review by a
+  person.
 
 ## 7. Results
 
@@ -125,7 +127,7 @@ sample of station readings.
 
 | Fact | Value |
 |---|---|
-| Migrations applied from empty; second run | 11; "nothing to do" |
+| Migrations applied from empty; second run | 12; "nothing to do" |
 | Scene record files loaded / rejected | 30 / 0; a second load left 30 scenes |
 | Station readings copied from the public sample | 65,728 from 3 sources; 0 skipped; a second copy read 0 |
 | Scene condition rows | 180: 161 matched, 19 not matched and stored without a value |

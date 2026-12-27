@@ -7,6 +7,7 @@ from __future__ import annotations
 
 from datetime import date, datetime, timedelta, timezone
 import inspect
+import json
 from pathlib import Path
 import re
 import sys
@@ -40,6 +41,7 @@ CONCRETE = {
     "/stations": ("/stations", "include_synthetic=true"),
     "/variables": ("/variables", ""),
     "/runs": ("/runs", "include_synthetic=true"),
+    "/raw-files": ("/raw-files", "run_id=SYNTHETIC_SEED_RUN_tide_met&include_synthetic=true"),
     "/series": ("/series", SERIES),
     "/observations": ("/observations", OBSERVATIONS),
     "/dungeness-tows": ("/dungeness-tows", "include_synthetic=true"),
@@ -250,6 +252,9 @@ def test_an_observation_can_be_followed_to_its_run_and_its_raw_file(app, seeded_
             assert (item["run_id"], item["raw_sha256"]) == (run_id, sha) and sha
             assert datetime.fromisoformat(item["ingested_at_utc"].replace("Z", "+00:00")) == ingested
             assert runs[item["run_id"]]["source_id"] == item["source_id"]
+            assert get(app, "/runs", run_id=item["run_id"], include_synthetic="true").json()["items"] == [runs[run_id]]
+            (file,) = get(app, "/raw-files", sha256=sha, include_synthetic="true").json()["items"]
+            assert (file["sha256"], file["run_id"], file["source_id"]) == (sha, run_id, item["source_id"])
     documented = api.openapi_document()["components"]["schemas"]
     assert set(items[0]) == set(documented["Observation"]["properties"])
 
@@ -281,6 +286,7 @@ def test_runs_come_newest_first_with_filters_and_pages(scratch_url):
     assert ids(include_synthetic="true") == ["SYNTHETIC_e", "b", "c", "d", "a"]
     assert ids(source_id="noaa_coops") == ["b", "a"] and ids(status="succeeded") == ["d", "a"]
     assert ids(source_id="noaa_coops", status="failed") == ["b"] and ids(source_id="nobody") == []
+    assert ids(run_id="c") == ["c"] and ids(run_id="C") == [] and ids(run_id="SYNTHETIC_e") == []
     page = get(app, "/runs", limit=2, offset=1).json()
     assert [r["run_id"] for r in page.pop("items")] == ["c", "d"] and page == {"total": 4, "limit": 2, "offset": 1}
     failed = get(app, "/runs", status="failed").json()["items"][0]
@@ -291,6 +297,64 @@ def test_runs_come_newest_first_with_filters_and_pages(scratch_url):
                       "data_origin": "real"}
     assert get(app, "/runs", status="running").json()["items"][0]["finished_at_utc"] is None
     assert set(failed) == set(api.openapi_document()["components"]["schemas"]["Run"]["properties"])
+
+
+@pytest.fixture
+def raw_files(scratch_url):
+    """``(app, add)``: one real and one synthetic run without files; ``add`` stores the row of one."""
+    import psycopg
+
+    conn = psycopg.connect(scratch_url, autocommit=True)
+    for run_id, origin in (("one", "real"), ("two", "real"), ("SYNTHETIC_run", "synthetic")):
+        conn.execute("INSERT INTO cei.ingest_run (run_id, source_id, mode, window_start, window_end, started_at_utc, status,"
+                     " requests, observations, schema_version, data_origin) VALUES (%s, 'noaa_coops', 'update', '2026-07-01',"
+                     " '2026-07-02', '2026-07-03T00:00:00Z', 'running', 0, 0, '1.3', %s)", (run_id, origin))
+
+    def add(sha, run_id, hour, url="https://example.invalid/data", params=None):
+        conn.execute("INSERT INTO cei.raw_file (sha256, source_id, dataset, station_id, request_url, request_params, http_status,"
+                     " retrieved_at_utc, archive_path, bytes, run_id, observations, note) VALUES (%s, 'noaa_coops', 'water_level',"
+                     " 'S1', %s, %s::jsonb, 200, %s, '/Users/someone/private/file.json', 12, %s, 3, NULL)",
+                     (sha, url, None if params is None else json.dumps(params), f"2026-07-03T0{hour}:00:00Z", run_id))
+
+    yield api.create_app(scratch_url), add
+    conn.close()
+
+
+def test_raw_files_of_a_hash_or_a_run_come_newest_first_with_pages(raw_files):
+    app, add = raw_files
+    a, b = "a" * 64, "b" * 64
+    for sha, run_id, hour in ((a, "one", 1), (b, "one", 2), (a, "two", 3), (a, "SYNTHETIC_run", 4)):
+        add(sha, run_id, hour, params={"station": "S1", "days": 2})
+
+    def found(**params):
+        return [(f["sha256"][0], f["run_id"]) for f in get(app, "/raw-files", **params).json()["items"]]
+
+    assert found(sha256=a) == [("a", "two"), ("a", "one")]                       # received twice: two rows
+    assert found(run_id="one") == [("b", "one"), ("a", "one")] and found(run_id="one", sha256=b) == [("b", "one")]
+    assert found(sha256=a, include_synthetic="true")[0] == ("a", "SYNTHETIC_run") and found(run_id="SYNTHETIC_run") == []
+    assert found(sha256="c" * 64) == found(run_id="nobody") == []
+    page = get(app, "/raw-files", sha256=a, limit=1, offset=1).json()
+    (last,) = page.pop("items")
+    assert page == {"total": 2, "limit": 1, "offset": 1}
+    assert last == {"sha256": a, "source_id": "noaa_coops", "dataset": "water_level", "station_id": "S1",
+                    "request_url": "https://example.invalid/data", "request_params": {"station": "S1", "days": 2},
+                    "http_status": 200, "retrieved_at_utc": "2026-07-03T01:00:00Z", "bytes": 12, "observations": 3,
+                    "note": None, "run_id": "one", "data_origin": "real"}
+    assert set(last) == set(api.openapi_document()["components"]["schemas"]["RawFile"]["properties"])
+
+
+@pytest.mark.parametrize("name", ["api_key", "apikey", "token", "key", "KEY", "access_token", "$$app_token", "X-Amz-Signature",
+                                  "client_secret", "password"])
+def test_no_address_and_no_parameter_of_a_raw_file_shows_a_key(raw_files, name):
+    """Keys are taken out before a row is stored. A row that came in another way must not show one either."""
+    app, add = raw_files
+    add("a" * 64, "one", 1, "https://user:SYNTHETIC-MARKER@example.invalid/data?" + urlencode({"station": "S1", name: "SYNTHETIC-MARKER"}),
+        {"station": "S1", name: "SYNTHETIC-MARKER"})
+    response = get(app, "/raw-files", run_id="one")
+    (file,) = response.json()["items"]
+    assert "SYNTHETIC-MARKER" not in response.text and "/Users/" not in response.text
+    assert file["request_params"] == {"station": "S1", name: "REDACTED"}
+    assert "station=S1" in file["request_url"] and "REDACTED" in file["request_url"]
 
 
 # ----------------------------------------------------------------- read-only (AC-16)
@@ -334,6 +398,14 @@ BAD_REQUESTS = [
     ("/runs", "limit=201", "limit"),
     ("/runs", "source_id=", "source_id"),
     ("/runs", "mode=update", "mode"),
+    ("/runs", "run_id=", "run_id"),
+    ("/raw-files", "", "sha256"),
+    ("/raw-files", "include_synthetic=true", "sha256"),
+    ("/raw-files", "sha256=abc", "sha256"),
+    ("/raw-files", "sha256=" + "A" * 64, "sha256"),
+    ("/raw-files", "run_id=", "run_id"),
+    ("/raw-files", "run_id=x&limit=201", "limit"),
+    ("/raw-files", "source_id=noaa_coops&run_id=x", "source_id"),
     ("/scenes", "sort=acquired_utc", "sort"),
     ("/scenes", "provider=planetscope&provider=sentinel-2-l2a", "provider"),
     ("/scenes", "provider=", "provider"),
@@ -528,6 +600,7 @@ def test_openapi_lists_exactly_the_routed_paths(app):
 @pytest.mark.parametrize("path, table", [
     ("/scenes", api.SCENE_PARAMETERS), ("/stations", api.STATION_PARAMETERS), ("/sources", api.SOURCE_PARAMETERS),
     ("/observations", api.OBSERVATION_PARAMETERS), ("/series", api.SERIES_PARAMETERS), ("/runs", api.RUN_PARAMETERS),
+    ("/raw-files", api.RAW_FILE_PARAMETERS),
     ("/dungeness-tows", api.TOW_PARAMETERS),
     ("/app/scene-preview", api.PICTURE_PARAMETERS), ("/app/scene-mask", api.PICTURE_PARAMETERS),
     ("/scenes/{provider}/{provider_scene_id}", api.SCENE_DETAIL_PARAMETERS), ("/variables", ()),

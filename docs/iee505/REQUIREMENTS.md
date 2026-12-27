@@ -184,7 +184,7 @@ Each is decided by an automated test unless marked *manual*.
 | AC-28 | *Manual.* NFR-05 holds for every migration file. | NFR-05 |
 | AC-29 | *Manual.* NFR-11 holds for the matrix, and every cited test exists. | NFR-11 |
 | AC-30 | Observations for a station, variable and window are only those rows, with units. | FR-26 |
-| AC-31 | The parsers, run on recorded responses of NOAA CO-OPS and USGS, give the same rows in both stores. | FR-11 |
+| AC-31 | The parsers of all 16 sources, run on recorded responses, give the same rows in both stores. | FR-11 |
 | AC-32 | A variable at two depths of a station is two series. A filter on one depth returns only that depth. A row without a stated depth has NULL, not zero. | FR-34 |
 | AC-33 | Each tow has the status the SQLite store gives it. Where the catches of a day were never copied, its tows are `unknown` and their numbers NULL. | FR-35 |
 | AC-34 | Copying a store again reads and changes no observation. Copying an older store replaces no newer value. The copy after a failed one completes it. | FR-36 |
