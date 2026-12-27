@@ -37,10 +37,10 @@ CONCRETE = {
     "/scenes/{provider}/{provider_scene_id}": (DETAIL_D, "include_synthetic=true"),
     "/stations": ("/stations", "include_synthetic=true"),
     "/variables": ("/variables", ""),
+    "/runs": ("/runs", "include_synthetic=true"),
     "/series": ("/series", SERIES),
     "/observations": ("/observations", OBSERVATIONS),
     "/dungeness-tows": ("/dungeness-tows", "include_synthetic=true"),
-    "/runs": ("/runs", "include_synthetic=true"),
 }
 UTC_Z = re.compile(r"^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(\.\d+)?Z$")
 
@@ -507,8 +507,8 @@ def test_openapi_lists_exactly_the_routed_paths(app):
 
 @pytest.mark.parametrize("path, table", [
     ("/scenes", api.SCENE_PARAMETERS), ("/stations", api.STATION_PARAMETERS),
-    ("/observations", api.OBSERVATION_PARAMETERS), ("/series", api.SERIES_PARAMETERS),
-    ("/dungeness-tows", api.TOW_PARAMETERS), ("/runs", api.RUN_PARAMETERS),
+    ("/observations", api.OBSERVATION_PARAMETERS), ("/series", api.SERIES_PARAMETERS), ("/runs", api.RUN_PARAMETERS),
+    ("/dungeness-tows", api.TOW_PARAMETERS),
     ("/scenes/{provider}/{provider_scene_id}", api.SCENE_DETAIL_PARAMETERS), ("/variables", ()),
 ])
 def test_openapi_documents_every_accepted_query_parameter(path, table):

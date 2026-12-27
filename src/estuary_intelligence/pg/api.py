@@ -16,10 +16,10 @@ Endpoints (GET and HEAD only; anything else is 405):
     /scenes/{provider}/{provider_scene_id}
     /stations
     /variables
+    /runs
     /series
     /observations
     /dungeness-tows
-    /runs
 
 Errors are JSON: ``{"error": {"code", "message"[, "parameter"]}}``. Scene features are
 unvalidated reflectance proxies and are labelled so in every response.
@@ -90,6 +90,13 @@ STATION_PARAMETERS = (
     ("limit", "integer", f"Page size, 1 to {query.MAX_LIMIT} (default {query.MAX_LIMIT})."),
     ("offset", "integer", f"Number of rows to skip, 0 to {query.MAX_OFFSET} (default 0)."),
 )
+RUN_PARAMETERS = (
+    ("source_id", "string", "Only runs of this ingestion source."),
+    ("status", ("enum", query.RUN_STATUSES), "Only runs in this state."),
+    _INCLUDE_SYNTHETIC,
+    ("limit", "integer", f"Page size, 1 to {query.MAX_LIMIT} (default {query.DEFAULT_LIMIT})."),
+    ("offset", "integer", f"Number of runs to skip, 0 to {query.MAX_OFFSET} (default 0)."),
+)
 SERIES_PARAMETERS = (
     ("station_id", "string", "Station identifier (required)."),
     ("variable", "string", "Only this variable; a name from /variables."),
@@ -118,13 +125,6 @@ TOW_PARAMETERS = (
     _INCLUDE_SYNTHETIC,
     ("limit", "integer", f"Page size, 1 to {query.MAX_LIMIT} (default {query.MAX_LIMIT})."),
     ("offset", "integer", f"Number of tows to skip, 0 to {query.MAX_OFFSET} (default 0)."),
-)
-RUN_PARAMETERS = (
-    ("source_id", "string", "Only runs of this ingestion source."),
-    ("status", ("enum", query.RUN_STATUSES), "Only runs in this state."),
-    _INCLUDE_SYNTHETIC,
-    ("limit", "integer", f"Page size, 1 to {query.MAX_LIMIT} (default {query.DEFAULT_LIMIT})."),
-    ("offset", "integer", f"Number of runs to skip, 0 to {query.MAX_OFFSET} (default 0)."),
 )
 _REQUIRED = {"/series": ("station_id",), "/observations": ("station_id", "variable", "start", "end")}
 
@@ -306,13 +306,13 @@ def openapi_document() -> dict:
             "/stations": get("Stations", STATION_PARAMETERS, "/stations", "StationPage"),
             "/variables": get("Variable vocabulary with canonical units", (), "/variables", "VariableList",
                               codes=("400", "500", "503")),
+            "/runs": get("Ingest runs, newest first", RUN_PARAMETERS, "/runs", "RunPage"),
             "/series": get("Datasets and depths stored for one station, with their extent in time",
                            SERIES_PARAMETERS, "/series", "SeriesList"),
             "/observations": get("Stored observations for one station and variable in a time window",
                                  OBSERVATION_PARAMETERS, "/observations", "ObservationPage"),
             "/dungeness-tows": get("Bottom-trawl survey tows with their Dungeness crab catch, empty tows included",
                                    TOW_PARAMETERS, "/dungeness-tows", "TowPage"),
-            "/runs": get("Ingest runs, newest first", RUN_PARAMETERS, "/runs", "RunPage"),
         },
         "components": {"schemas": {
             "Error": {"type": "object", "required": ["error"], "properties": {"error": {
@@ -339,6 +339,19 @@ def openapi_document() -> dict:
             "VariableList": {"type": "object", "properties": {
                 "total": {"type": "integer"},
                 "items": {"type": "array", "items": {"$ref": "#/components/schemas/Variable"}}}},
+            "Run": {"type": "object", "properties": {
+                "run_id": {"type": "string"}, "source_id": {"type": "string"},
+                "mode": {"type": "string", "description": "sqlite_copy: rows copied from the SQLite store, "
+                                                          "not fetched from the provider by this run."},
+                "status": {"type": "string", "enum": list(query.RUN_STATUSES)},
+                "window_start": {"type": "string", "format": "date"}, "window_end": {"type": "string", "format": "date"},
+                "started_at_utc": {"type": "string", "format": "date-time"},
+                "finished_at_utc": {"type": "string", "format": "date-time", "nullable": True},
+                "requests": {"type": "integer"},
+                "observations": {"type": "integer", "description": "Rows written; for mode scene_load, scenes."},
+                "error": {"type": "string", "nullable": True}, "schema_version": {"type": "string"},
+                "data_origin": {"type": "string"}}},
+            "RunPage": page("#/components/schemas/Run"),
             "Observation": {"type": "object", "properties": {
                 "timestamp_utc": {"type": "string", "format": "date-time"},
                 "time_basis": {"type": "string", "description": "Only instant_utc rows are instants."},
@@ -389,19 +402,6 @@ def openapi_document() -> dict:
                 "units": {"type": "object", "additionalProperties": {"type": "string"}},
                 "note": {"type": "string", "description": "How to average, and why unknown is not zero."},
                 "items": {"type": "array", "items": {"$ref": "#/components/schemas/Tow"}}}},
-            "Run": {"type": "object", "properties": {
-                "run_id": {"type": "string"}, "source_id": {"type": "string"},
-                "mode": {"type": "string", "description": "sqlite_copy: rows copied from the SQLite store, "
-                                                          "not fetched from the provider by this run."},
-                "status": {"type": "string", "enum": list(query.RUN_STATUSES)},
-                "window_start": {"type": "string", "format": "date"}, "window_end": {"type": "string", "format": "date"},
-                "started_at_utc": {"type": "string", "format": "date-time"},
-                "finished_at_utc": {"type": "string", "format": "date-time", "nullable": True},
-                "requests": {"type": "integer"},
-                "observations": {"type": "integer", "description": "Rows written; for mode scene_load, scenes."},
-                "error": {"type": "string", "nullable": True}, "schema_version": {"type": "string"},
-                "data_origin": {"type": "string"}}},
-            "RunPage": page("#/components/schemas/Run"),
             "ObservationPage": {"type": "object", "properties": {
                 "station_id": {"type": "string"}, "variable": {"type": "string"}, "unit": {"type": "string"},
                 "start": {"type": "string", "format": "date-time"}, "end": {"type": "string", "format": "date-time"},
@@ -420,6 +420,10 @@ def openapi_document() -> dict:
 
 # --------------------------------------------------------------------------- application
 
+def _encode(body: dict) -> bytes:
+    return json.dumps(body, ensure_ascii=False, allow_nan=False, separators=(",", ":")).encode("utf-8")
+
+
 def _error(status: int, code: str, message: str, parameter: str | None = None):
     body = {"code": code, "message": message}
     if parameter is not None:
@@ -435,10 +439,6 @@ def _match(path: str):
     if len(parts) == 4 and parts[0] == "" and parts[1] == "scenes" and parts[2] and parts[3]:
         return "/scenes/{provider}/{provider_scene_id}", {"provider": parts[2], "provider_scene_id": parts[3]}
     return None, {}
-
-
-def _encode(body: dict) -> bytes:
-    return json.dumps(body, ensure_ascii=False, allow_nan=False, separators=(",", ":")).encode("utf-8")
 
 
 def create_app(database_url: str | None = None):
@@ -488,15 +488,15 @@ def create_app(database_url: str | None = None):
         if route == "/stations":
             args = _parse_query(environ, STATION_PARAMETERS)
             return 200, with_connection(lambda conn: query.list_stations(conn, **args))
+        if route == "/runs":
+            args = _parse_query(environ, RUN_PARAMETERS)
+            return 200, with_connection(lambda conn: query.list_runs(conn, **args))
         if route == "/variables":
             _parse_query(environ, ())
             return 200, with_connection(query.list_variables)
         if route == "/dungeness-tows":
             args = _parse_query(environ, TOW_PARAMETERS)
             return 200, with_connection(lambda conn: query.list_dungeness_tows(conn, **args))
-        if route == "/runs":
-            args = _parse_query(environ, RUN_PARAMETERS)
-            return 200, with_connection(lambda conn: query.list_runs(conn, **args))
         table, read = ((SERIES_PARAMETERS, query.list_series) if route == "/series"
                        else (OBSERVATION_PARAMETERS, query.list_observations))
         args = _parse_query(environ, table)

@@ -279,7 +279,7 @@ several depths share an instant. An unknown station gives an empty list. Values 
 `screen_flag: "null_value"`. Only rows with `time_basis: "instant_utc"` are instants; any other
 basis is a date label stored at 00:00:00Z.
 
-Each row says where it comes from: `run_id` is the run that stored it (`/runs`, §3.10), `ingested_at_utc` when
+Each row says where it comes from: `run_id` is the run that stored it (`/runs`, below), `ingested_at_utc` when
 this version of the value was ingested (a copy keeps the time of the original fetch), and `raw_sha256` the SHA-256 of the archived provider response it was read from (`null`
 when none was named).
 
@@ -305,6 +305,32 @@ when none was named).
     …
   ]
 }
+```
+
+#### `GET /runs`
+
+The ingest runs (`cei.ingest_run`, `DATA_MODEL.md` §3.3): what was fetched, copied or loaded, when, and how it
+ended.
+
+| Parameter | Meaning |
+|---|---|
+| `source_id` | Only runs of this ingestion source. An unknown one gives an empty list. |
+| `status` | `running` \| `succeeded` \| `failed`. |
+| `include_synthetic` | Default `false`. |
+| `limit`, `offset` | 1–200 (default 50); default 0. |
+
+Newest first: ordered by `started_at_utc` descending, then `run_id`. `window_start` and `window_end` are
+inclusive dates. `requests` and `observations` are counts; for `mode: "scene_load"` they are record files read
+and scenes written. A run of `mode: "sqlite_copy"` copied rows from the SQLite store: the run that fetched
+them from the provider is recorded there, not here. `error` had its secrets removed before it was stored.
+
+`GET /runs?include_synthetic=true&limit=2`, second item (SYNTHETIC seed):
+
+```json
+{"run_id": "SYNTHETIC_SEED_RUN_scenes", "source_id": "SYNTHETIC_SEED_scenes", "mode": "scene_load",
+ "status": "succeeded", "window_start": "2026-07-01", "window_end": "2026-12-01",
+ "started_at_utc": "2026-07-04T00:00:02Z", "finished_at_utc": "2026-07-04T00:00:03Z", "requests": 0,
+ "observations": 4, "error": null, "schema_version": "1.3", "data_origin": "synthetic"}
 ```
 
 ### 3.7 `GET /` and `GET /openapi.json`
@@ -400,32 +426,6 @@ Over all 972 tows in the store on 2026-12-26 (657 `caught`, 315 `zero_inferred`,
 mean of `crab_cpue_kg_per_ha_filled` is 11.69 kg/ha, and the mean of `crab_cpue_kg_per_ha`, which leaves
 out the 315 empty tows, is 17.34 kg/ha: 48% higher. Both are plain means over the stored tows. They
 describe these rows and are not an estimate of how many crabs there are.
-
-### 3.10 `GET /runs`
-
-The ingest runs (`cei.ingest_run`, `DATA_MODEL.md` §3.3): what was fetched, copied or loaded, when, and how it
-ended.
-
-| Parameter | Meaning |
-|---|---|
-| `source_id` | Only runs of this ingestion source. An unknown one gives an empty list. |
-| `status` | `running` \| `succeeded` \| `failed`. |
-| `include_synthetic` | Default `false`. |
-| `limit`, `offset` | 1–200 (default 50); default 0. |
-
-Newest first: ordered by `started_at_utc` descending, then `run_id`. `window_start` and `window_end` are
-inclusive dates. `requests` and `observations` are counts; for `mode: "scene_load"` they are record files read
-and scenes written. A run of `mode: "sqlite_copy"` copied rows from the SQLite store: the run that fetched
-them from the provider is recorded there, not here. `error` had its secrets removed before it was stored.
-
-`GET /runs?include_synthetic=true&limit=2`, second item (SYNTHETIC seed):
-
-```json
-{"run_id": "SYNTHETIC_SEED_RUN_scenes", "source_id": "SYNTHETIC_SEED_scenes", "mode": "scene_load",
- "status": "succeeded", "window_start": "2026-07-01", "window_end": "2026-12-01",
- "started_at_utc": "2026-07-04T00:00:02Z", "finished_at_utc": "2026-07-04T00:00:03Z", "requests": 0,
- "observations": 4, "error": null, "schema_version": "1.3", "data_origin": "synthetic"}
-```
 
 ## 4. Python query module
 
