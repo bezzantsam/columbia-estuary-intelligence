@@ -1,8 +1,9 @@
 # Read API reference — Columbia Estuary Intelligence
 
 This is the reference for the system's **own** read-only HTTP API (FR-21 … FR-26) and the Python
-query module behind it, with the page that browses it. Access to the external providers (PlanetScope, NOAA, USGS) is described in
-`API_ACCESS.md`; the tables and views read here are described in `DATA_MODEL.md`.
+query module behind it, with the page that browses it. The tables and views it reads are described in `DATA_MODEL.md`.
+How the external providers are read (NOAA, USGS, Earth Search, Planet) is another matter:
+[working-papers/API_ACCESS.md](working-papers/API_ACCESS.md).
 
 | | |
 |---|---|

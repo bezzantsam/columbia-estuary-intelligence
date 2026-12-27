@@ -283,7 +283,7 @@ No `cei_test_…` database remains. Roles named `cei_test…` remaining
 
 - **Live ingest.** No provider was contacted in these runs. Ingest into PostgreSQL is tested with
   recorded responses for NOAA CO-OPS and USGS Water Data only; one live run of all sources, by hand,
-  is described in `docs/iee505/TRACEABILITY.md`, note 1.
+  is described in `docs/iee505/TRACEABILITY.md`, gap 1.
 - **PlanetScope.** No real PlanetScope scene exists. The PlanetScope path ran only as the existing
   synthetic dry run, and its rows are labelled synthetic.
 - **Supabase.** Not connected. Portability was checked on the local PostgreSQL {out['pg'].split()[1]} only.

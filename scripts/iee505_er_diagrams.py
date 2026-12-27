@@ -2,6 +2,7 @@
 
     CEI_DATABASE_URL=... .venv/bin/python scripts/iee505_er_diagrams.py            # the .mmd sources
     npx -y @mermaid-js/mermaid-cli@12.2.0 -i docs/iee505/er_scenes.mmd -o docs/iee505/er_scenes.svg
+    npx -y @mermaid-js/mermaid-cli@12.2.0 -i docs/iee505/er_scenes.mmd -o docs/iee505/er_scenes.png -s 3
 
 The tables, columns, types, keys and lines come from the catalog of a migrated database. Only two
 things are chosen here: which columns the two printed diagrams show, and the words on the lines.

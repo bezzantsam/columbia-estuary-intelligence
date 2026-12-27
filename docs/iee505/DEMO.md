@@ -1,0 +1,92 @@
+# A 10-minute demonstration
+
+It runs on one computer, on the small public sample, and without a network once step 0 is done. Every step was carried
+out on 2026-12-27 on a fresh copy of the repository; the numbers are from that run. Under each step are three questions
+a professor may ask, with a short answer and where it is written down.
+
+**Step 0, the day before.** Install what [README.md](README.md) section 2 lists. Then, in the folder of the repository:
+
+```bash
+scripts/cei sample     # downloads the public sample once
+scripts/cei start      # first start: also installs the Python packages
+```
+
+## 1. Start the system (1 minute)
+
+**Do:** run `scripts/cei start` again. **Show:** the list of steps, then 30 scenes, 65,728 observations, no warnings.
+**Say:** "One command applies the database migrations, loads the scene records, copies the station readings, runs 15
+checks and starts the API. I ran it before, so this time it found nothing new."
+
+- *Does a second run make duplicates?* No. A reading and a scene each have a natural key. DATA_MODEL.md 5.1 and 5.10.
+- *What if a step fails?* It stops there with one line that says what to do. REQUIREMENTS.md AC-37.
+- *Why PostgreSQL, if there was SQLite?* For enforced relationships and constraints. ARCHITECTURE.md section 5, D1.
+
+## 2. The overview (1 minute)
+
+**Do:** look at the page that opened, `http://127.0.0.1:8765/app`. **Show:** the counts, the table of sources, and the
+requests behind this view. Click "Open the JSON" on one of them. **Say:** "The page has no data of its own. Everything
+comes from the read-only API, and it shows which requests it made."
+
+- *Which other ways in are there?* Any program can use the same routes. API_REFERENCE.md section 3, or `/openapi.json`.
+- *Can a visitor change data?* No: no writing route, and a read-only connection. ARCHITECTURE.md section 5, D7.
+- *Whose data is it?* Public agencies and Copernicus. `docs/SOURCE_INVENTORY.md`, `docs/ACCESS_AND_ETHICS.md`.
+
+## 3. The question the system was built for (3 minutes)
+
+**Do:** open "Scenes" and set three filters, one after the other. **Show:** the number of scenes after each.
+
+| Filter | Scenes left of 30 |
+|---|---:|
+| Tide: Falling | 9 |
+| River discharge, tidally filtered: least 5000 m³/s | 5 |
+| Automated checks: All passed | 2 |
+
+**Say:** "Which scenes were taken on a falling tide with a high river, and are good enough to look at? Before, that
+meant opening 30 files and converting units by hand."
+
+- *How is "falling" decided?* From two readings three hours apart at a tide station. DATA_MODEL.md 3.12.
+- *Why do 12 of the 30 scenes fail the checks?* Haze or sun glint, no wind reading, or both. DATA_MODEL.md 3.9.
+- *How do you know that the filter is right?* A test with known scenes. TRACEABILITY.md AC-13, and gap 11 for its limit.
+
+## 4. One scene (2 minutes)
+
+**Do:** click the scene of 2026-01-24. **Show:** each matched reading with its station and its distance in minutes, the
+two pictures, and the line "No person has reviewed this image yet". **Say:** "The nearest reading is used, never an
+estimate between two. The pictures are maps of a water index, not photographs. The image numbers are unvalidated
+proxies, and I draw no conclusion from them."
+
+- *How close must a reading be?* 10 minutes for water level, 60 for the others. DATA_MODEL.md 3.11.
+- *And if there is none?* It is stored as not matched, with no value. REQUIREMENTS.md FR-16, AC-09.
+- *What do the image numbers mean?* That is not established; the plan for it has not been run. `docs/VALIDATION_TARGET.md`.
+
+## 5. One reading and its origin (2 minutes)
+
+**Do:** open "Observations". It starts with the water level at Astoria. **Show:** the chart, the table, and in "Open the
+JSON" the fields `original_value`, `run_id` and `raw_sha256`. **Say:** "Each value keeps what the provider sent and
+leads back to the run that stored it and to the file it came from."
+
+- *Is this table normalized?* Only to the first normal form, on purpose. DATA_MODEL.md 5.11 shows both designs.
+- *What stops a wrong unit?* A foreign key on variable and unit together. DATA_MODEL.md 5.3.
+- *Does it work with more data?* It was tried once with 7.3 million rows, by one user. ARCHITECTURE.md section 10.
+
+## 6. The database refuses a bad value (1 minute)
+
+**Do:** try to store a cloud cover of 150 %, then stop the system.
+
+```bash
+psql "$(scripts/pg_local.sh url)" -c "UPDATE cei.scene SET cloud_cover_fraction = 1.5"
+scripts/cei stop
+```
+
+**Show:** `violates check constraint "scene_cloud_cover_conversion"`; nothing was changed. **Say:** "The rule is in the
+database, so it holds for every program, also for one with a mistake in it."
+
+- *Which rules are there?* Keys, units, ranges, labels for synthetic data. DATA_MODEL.md sections 2, 3.11 and 5.8.
+- *How do you know that they work?* Each bad row in a list must be refused by the named rule. TRACEABILITY.md FR-09.
+- *Could this go on the internet?* Not as it is: it has no login. ARCHITECTURE.md sections 7 and 8.
+
+## Good to know
+
+- The sample has no crab survey, so that view says "No survey tows are stored". The link "Satellite images" leads to
+  a page that has not been built. Leave both out.
+- If something does not work: `scripts/cei status` says what runs, and `scripts/cei start` can always be run again.
