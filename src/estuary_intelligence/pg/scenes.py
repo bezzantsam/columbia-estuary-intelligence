@@ -16,6 +16,8 @@ Rules:
 * a person's review (``pg review``) is of the record stored at that time. The same record again
   keeps it. A record with another SHA-256 makes the scene ``pending``, and the earlier review stays
   in ``manual_review_note`` until a person reviews the scene again (``_REVIEW_RULE``);
+* ``REVIEWS_FILE`` keeps every review outside the database. ``review`` writes there first, and a load
+  brings the newest line of a scene in, by the same rule, unless the database holds a later review;
 * a condition with no observation inside its tolerance is stored unmatched with NULL
   values. Nothing is filled, interpolated or substituted;
 * ``mode == 'dry_run_synthetic'`` makes the scene ``data_origin = 'synthetic'``;
@@ -34,17 +36,20 @@ from datetime import date, datetime, timezone
 import hashlib
 import json
 import math
+import os
 from pathlib import Path
 from typing import Any, Iterable
 
 from ..ingest.units import to_canonical
-from .store import PgStore, PgStoreError, aware_utc, redact_text
+from .store import PgStore, PgStoreError, aware_utc, iso_z, redact_text, require_review_time
 
 REPO_ROOT = Path(__file__).resolve().parents[3]
 RECORD_FILENAME = "first_scene_record.json"
 SCENE_SOURCE_ID = "scene_records"
 SCENE_LOAD_MODE = "scene_load"
 DEFAULT_SCENE_DIR = REPO_ROOT / "results" / "first_scenes"
+# Every review a person made, one JSON line each. It outlives the database; tests point it elsewhere.
+REVIEWS_FILE = REPO_ROOT / "results" / "scene_reviews.jsonl"
 
 # first_scene_sentinel.TIDE_LOOKBACK_HOURS / TIDE_MATCH_MINUTES: an error entry of
 # tide_context omits them (DATA_MODEL.md 3.12). A test keeps these equal to that module.
@@ -100,7 +105,11 @@ class SceneLoadReport:
     files_read: int = 0
     loaded: list[LoadedScene] = field(default_factory=list)
     rejected: list[RejectedRecord] = field(default_factory=list)
-    reviews_outdated: list[str] = field(default_factory=list)   # scene ids whose record changed after a review
+    # Scene ids: whose record changed after the review; whose review came from REVIEWS_FILE just now;
+    # whose review only the database has.
+    reviews_outdated: list[str] = field(default_factory=list)
+    reviews_from_file: list[str] = field(default_factory=list)
+    reviews_not_in_file: list[str] = field(default_factory=list)
 
     @property
     def ok(self) -> bool:
@@ -110,6 +119,7 @@ class SceneLoadReport:
         return {"run_id": self.run_id, "status": self.status, "files_read": self.files_read,
                 "scenes_loaded": len(self.loaded), "records_rejected": len(self.rejected),
                 "rejected": [vars(r) for r in self.rejected], "reviews_outdated": self.reviews_outdated,
+                "reviews_from_file": self.reviews_from_file, "reviews_not_in_file": self.reviews_not_in_file,
                 "loaded": [vars(s) for s in self.loaded]}
 
 
@@ -620,12 +630,92 @@ _REVIEW_RULE = {
         " WHEN scene.record_sha256 = %(record_sha256)s THEN scene.manual_review_status ELSE 'pending' END",
     "manual_review_note":
         f"CASE WHEN {_NOT_REVIEWED} THEN %(manual_review_note)s"
-        " WHEN scene.record_sha256 = %(record_sha256)s OR scene.manual_review_status = 'pending'"
+        " WHEN scene.record_sha256 = %(record_sha256)s OR scene.manual_review_status = 'pending' AND"
+        f" (scene.manual_review_note IS NULL OR starts_with(scene.manual_review_note, '{REVIEW_OUTDATED}'))"
         " THEN scene.manual_review_note"
         f" ELSE concat('{REVIEW_OUTDATED}: ', scene.manual_review_status, ', ', coalesce(to_char("
         "scene.manual_reviewed_at_utc AT TIME ZONE 'UTC', 'YYYY-MM-DD\"T\"HH24:MI:SS\"Z\"'), 'time not recorded'),"
         " ', of record sha256 ', scene.record_sha256, ': ', scene.manual_review_note) END",
 }
+
+
+_REVIEW_COLUMNS = "manual_review_status, manual_review_note, manual_reviewed_at_utc"
+
+
+def read_reviews() -> dict[tuple[str, str], dict]:
+    """The newest review of each scene in ``REVIEWS_FILE``; empty when there is no file.
+
+    A line that is not a review stops it: it could be the newest one, and an older decision would then
+    count as if it still held.
+    """
+    try:
+        text = REVIEWS_FILE.read_text(encoding="utf-8")
+    except FileNotFoundError:
+        return {}
+    except (OSError, UnicodeDecodeError) as exc:
+        raise PgStoreError(f"cannot read {stored_path(REVIEWS_FILE)} ({type(exc).__name__})") from None
+    newest: dict[tuple[str, str], dict] = {}
+    for number, line in enumerate(text.split("\n"), 1):
+        if not line.strip():
+            continue
+        try:
+            entry = json.loads(line)
+            if not isinstance(entry, dict):
+                _fail("not a JSON object")
+            review = {key: _text(entry, key, "review", required=True)
+                      for key in ("provider", "provider_scene_id", "record_sha256", "status")}
+            review["note"] = _text(entry, "note", "review", required=review["status"] != "pending")
+            review["reviewed_at_utc"] = _stamp(entry, "reviewed_at_utc", "review", required=True)
+            if review["status"] not in REVIEW_STATES:
+                _fail(f"review.status is {review['status']!r}")
+            if len(review["record_sha256"]) != 64 or set(review["record_sha256"]) - set("0123456789abcdef"):
+                _fail("review.record_sha256 is not a SHA-256")
+        except ValueError as exc:                        # also JSONDecodeError and SceneRecordError
+            raise PgStoreError(f"{stored_path(REVIEWS_FILE)} line {number} is not a review ({exc}); "
+                               "correct or delete that line, then repeat the command") from None
+        key = (review["provider"], review["provider_scene_id"])
+        if key not in newest or newest[key]["reviewed_at_utc"] <= review["reviewed_at_utc"]:
+            newest[key] = review
+    return newest
+
+
+def _append_review(review: dict) -> None:
+    line = json.dumps(review, ensure_ascii=False).encode("utf-8") + b"\n"
+    with REVIEWS_FILE.open("ab+") as file:
+        if file.tell():
+            file.seek(-1, os.SEEK_END)
+            if file.read(1) != b"\n":                    # an editor took it off
+                line = b"\n" + line
+        file.write(line)
+        file.flush()
+        os.fsync(file.fileno())
+
+
+def _take_review_from_file(store: PgStore, scene_id: int, scene: dict) -> str | None:
+    """Give a scene that was just written its newest review in ``REVIEWS_FILE``.
+
+    Returns ``file`` when that changed something, ``database`` when only the database has the review
+    it shows, and None when the two agree. The scene is locked here and ``review_scene`` writes the
+    file while it holds that lock, so a review that is committed is in the file by now.
+    """
+    from psycopg.rows import dict_row
+
+    review = read_reviews().get((scene["provider"], scene["provider_scene_id"]))
+    with store.db.cursor(row_factory=dict_row) as cur:
+        before = cur.execute(f"SELECT {_REVIEW_COLUMNS} FROM cei.scene WHERE scene_id = %s", (scene_id,)).fetchone()
+        stored_at = before["manual_reviewed_at_utc"]
+        if review is None or (stored_at is not None and stored_at > review["reviewed_at_utc"]):
+            return None if stored_at is None else "database"
+        # The scene as it was right after that review, and then the rule for the record that is loaded now.
+        cur.execute("UPDATE cei.scene SET record_sha256 = %(record_sha256)s, manual_review_status = %(status)s,"
+                    " manual_review_note = %(note)s, manual_reviewed_at_utc = %(reviewed_at_utc)s"
+                    " WHERE scene_id = %(scene_id)s", {**review, "scene_id": scene_id})
+        after = cur.execute(
+            "UPDATE cei.scene SET record_sha256 = %(record_sha256)s, "
+            + ", ".join(f"{column} = {rule}" for column, rule in _REVIEW_RULE.items())
+            + f" WHERE scene_id = %(scene_id)s RETURNING {_REVIEW_COLUMNS}",
+            {**{c: scene[c] for c in ("record_sha256", *_REVIEW_RULE)}, "scene_id": scene_id}).fetchone()
+    return None if after == before else "file"
 
 
 def write_scene(store: PgStore, parsed: ParsedScene, run_id: str) -> int:
@@ -669,7 +759,11 @@ def review_scene(store: PgStore, provider: str, provider_scene_id: str, status: 
 
     ``accepted`` and ``rejected`` need a note; ``pending`` takes a review back. The time is stored,
     the person is not.
+
+    The review goes to ``REVIEWS_FILE`` first and is then committed. If the file cannot be written, the
+    database stays as it was; if the commit fails, the next load takes the review from the file.
     """
+    import psycopg
     from psycopg.rows import dict_row
 
     if status not in REVIEW_STATES:
@@ -677,19 +771,51 @@ def review_scene(store: PgStore, provider: str, provider_scene_id: str, status: 
     note = (note or "").strip() or None
     if note is None and status != "pending":
         raise PgStoreError(f"--note is required with --status {status}: say what you saw in the image")
-    store.require_review_time()
-    columns = "manual_review_status, manual_review_note, manual_reviewed_at_utc"
-    with store.db.cursor(row_factory=dict_row) as cur:
-        before = cur.execute(f"SELECT {columns} FROM cei.scene WHERE provider = %s AND provider_scene_id = %s "
-                             "FOR UPDATE", (provider, provider_scene_id)).fetchone()
-        if before is None:
-            raise PgStoreError(f"no scene {provider}/{provider_scene_id} in this database")
-        after = cur.execute(
-            "UPDATE cei.scene SET manual_review_status = %s, manual_review_note = %s, manual_reviewed_at_utc = "
-            f"clock_timestamp() WHERE provider = %s AND provider_scene_id = %s RETURNING {columns}",
-            (status, note, provider, provider_scene_id)).fetchone()
-    store.commit()
+    require_review_time(store.db)
+    read_reviews()                                       # a file that no load can read keeps nothing
+    name = f"{provider}/{provider_scene_id}"
+    stored = (f"SELECT {_REVIEW_COLUMNS}, record_path, record_sha256, loaded_at_utc FROM cei.scene"
+              " WHERE provider = %s AND provider_scene_id = %s")
+    try:
+        with store.db.cursor(row_factory=dict_row) as cur:
+            at_start = cur.execute(stored, (provider, provider_scene_id)).fetchone()
+            before = cur.execute(stored + " FOR UPDATE", (provider, provider_scene_id)).fetchone()   # may wait
+            if at_start is None or before is None:
+                raise PgStoreError(f"no scene {name} in this database")
+            _require_the_record_that_was_seen(name, at_start, before)
+            after = cur.execute(
+                "UPDATE cei.scene SET manual_review_status = %s, manual_review_note = %s, manual_reviewed_at_utc = "
+                f"clock_timestamp() WHERE provider = %s AND provider_scene_id = %s RETURNING {_REVIEW_COLUMNS},"
+                " record_sha256, loaded_at_utc", (status, note, provider, provider_scene_id)).fetchone()
+        try:
+            _append_review({"provider": provider, "provider_scene_id": provider_scene_id,
+                            "record_sha256": after["record_sha256"], "status": status, "note": note,
+                            "reviewed_at_utc": iso_z(after["manual_reviewed_at_utc"])})
+        except OSError as exc:
+            raise PgStoreError(f"cannot write {stored_path(REVIEWS_FILE)} ({type(exc).__name__}): "
+                               "the review is not recorded in the database either; repeat it when that works") from None
+    except BaseException:
+        store.db.rollback()
+        raise
+    try:
+        store.commit()
+    except psycopg.Error as exc:
+        raise PgStoreError(f"the review is in {stored_path(REVIEWS_FILE)}, but the database did not confirm it "
+                           f"({type(exc).__name__}): run load-scenes to bring it in") from None
     return before, after
+
+
+def _require_the_record_that_was_seen(name: str, at_start: dict, now: dict) -> None:
+    """A person reviews the files on disk. Refuse when the stored record is known to be another one."""
+    if now["record_sha256"] is None:
+        raise PgStoreError(f"{name} has no record file, so there is nothing to review")
+    if now["record_sha256"] != at_start["record_sha256"]:
+        raise PgStoreError(f"a changed record of {name} was loaded again while this command waited: "
+                           "look at the preview again, then repeat the review")
+    file = REPO_ROOT / now["record_path"]
+    if file.is_file() and hashlib.sha256(file.read_bytes()).hexdigest() != now["record_sha256"]:
+        raise PgStoreError(f"{now['record_path']} is not the record that is in the database: "
+                           "run load-scenes first, then repeat the review")
 
 
 def _database_reason(exc) -> str:
@@ -715,7 +841,8 @@ def load_scene_records(paths: Iterable[str | Path] | str | Path, store_or_conn, 
     import psycopg
 
     store = store_or_conn if isinstance(store_or_conn, PgStore) else PgStore(conn=store_or_conn)
-    store.require_review_time()
+    require_review_time(store.db)
+    read_reviews()                                       # a line that cannot be read stops the load before it starts
     repo_root = Path(repo_root)
     files = find_record_files(paths)
     report = SceneLoadReport(run_id=None, status="running", files_read=len(files))
@@ -752,6 +879,7 @@ def load_scene_records(paths: Iterable[str | Path] | str | Path, store_or_conn, 
             try:
                 with store.db.transaction():
                     scene_id = write_scene(store, item, run_id)
+                    review_from = _take_review_from_file(store, scene_id, item.scene)
             except psycopg.Error as exc:
                 report.rejected.append(RejectedRecord(shown, _database_reason(exc)))
                 continue
@@ -761,6 +889,9 @@ def load_scene_records(paths: Iterable[str | Path] | str | Path, store_or_conn, 
                 record_sha256=item.scene["record_sha256"], conditions=len(item.conditions),
                 conditions_matched=sum(c["matched"] for c in item.conditions),
                 tide_changes=len(item.tide_changes), checks=len(item.checks)))
+            if review_from is not None:
+                (report.reviews_from_file if review_from == "file" else report.reviews_not_in_file).append(
+                    item.scene["provider_scene_id"])
         report.reviews_outdated = [r[0] for r in store.db.execute(
             "SELECT provider_scene_id FROM cei.scene WHERE scene_id = ANY(%s) AND manual_review_status = 'pending'"
             " AND starts_with(manual_review_note, %s) ORDER BY 1", ([s.scene_id for s in report.loaded], REVIEW_OUTDATED))]

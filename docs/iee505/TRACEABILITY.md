@@ -177,6 +177,10 @@ Stated plainly; none of these is hidden behind a "Covered".
     - FR-05: a person's review is recorded with `pg review` and survives `load-scenes`; a changed record makes
       the scene pending again and keeps the earlier review in the note
       (`tests/pg/test_scene_review.py::test_a_changed_record_makes_the_scene_pending_and_keeps_the_earlier_review_in_the_note`).
+      `review` also writes it to `results/scene_reviews.jsonl`, from which `load-scenes` brings it into a new
+      database (`tests/pg/test_scene_review.py::test_a_review_comes_back_on_a_new_database`), and it refuses a
+      record that is not the one on disk
+      (`tests/pg/test_scene_review.py::test_a_record_file_that_is_not_loaded_yet_cannot_be_reviewed`).
       No scene has been reviewed yet.
     - US-09, FR-30 to FR-32: `/observations` returns `run_id`, `raw_sha256` and `ingested_at_utc`, and `/runs`
       lists the runs (`tests/pg/test_api_contract.py::test_an_observation_can_be_followed_to_its_run_and_its_raw_file`,

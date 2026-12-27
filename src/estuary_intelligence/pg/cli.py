@@ -88,6 +88,7 @@ def main(argv: list[str] | None = None) -> int:
     try:
         return int(function(rest) or 0)
     except PgStoreError as exc:
+        sys.stdout.flush()              # in a log the reason comes last, where scripts/cei looks for it
         print(f"ERROR: {exc}", file=sys.stderr)
         return 2
 
@@ -95,7 +96,8 @@ def main(argv: list[str] | None = None) -> int:
 # --- load-scenes -----------------------------------------------------------
 
 def load_scenes_main(argv: list[str] | None = None) -> int:
-    from .scenes import DEFAULT_SCENE_DIR, load_scene_records
+    from . import scenes
+    from .scenes import DEFAULT_SCENE_DIR, load_scene_records, stored_path
     from .store import PgStore, describe
 
     parser = argparse.ArgumentParser(
@@ -115,38 +117,51 @@ def load_scenes_main(argv: list[str] | None = None) -> int:
     synthetic = sum(s.data_origin == "synthetic" for s in report.loaded)
     print(f"run {report.run_id}: {report.files_read} record file(s) read, {len(report.loaded)} scene(s) loaded "
           f"({synthetic} synthetic), {len(report.rejected)} rejected; run status {report.status}")
+    for scene_id in report.reviews_from_file:
+        print(f"review taken from {stored_path(scenes.REVIEWS_FILE)}: {scene_id}")
+    sys.stdout.flush()                  # in a log the reason comes last, where scripts/cei looks for it
+    # One line each, which scripts/cei shows as a warning.
+    if report.reviews_outdated:
+        print(f"NOTE: {len(report.reviews_outdated)} scene(s) need a new review, because the record changed after a "
+              f"person reviewed it: {', '.join(report.reviews_outdated)}.", file=sys.stderr)
+    if report.reviews_not_in_file:
+        print(f"NOTE: {len(report.reviews_not_in_file)} review(s) are only in this database and are lost with it; "
+              f"run review again to write them to {stored_path(scenes.REVIEWS_FILE)}: "
+              f"{', '.join(report.reviews_not_in_file)}.", file=sys.stderr)
     for rejected in report.rejected:
         print(f"REJECTED {rejected.path}: {rejected.reason}", file=sys.stderr)
-    for scene_id in report.reviews_outdated:
-        print(f"needs a new review: {scene_id} (its record changed after a person reviewed it)")
     return 0 if report.ok else 1
 
 
 # --- review ----------------------------------------------------------------
 
 def review_main(argv: list[str] | None = None) -> int:
-    from .scenes import review_scene
+    from . import scenes
     from .store import PgStore, iso_z
 
     parser = argparse.ArgumentParser(
         prog=f"{PROG} review",
         description="Record a person's review of one stored scene, after looking at its preview image. Loading the "
                     "same record again keeps the review; a changed record makes the scene pending again and keeps "
-                    "the earlier review in the note.")
+                    "the earlier review in the note. The review is also written to results/scene_reviews.jsonl, "
+                    "from which load-scenes brings it into a new database.")
     parser.add_argument("provider", help="planetscope or sentinel-2-l2a")
     parser.add_argument("provider_scene_id")
     parser.add_argument("--status", help="accepted, rejected or pending (pending takes a review back)")
-    parser.add_argument("--note", help="what was seen; required for accepted and rejected. The API returns it: "
-                                       "no names or email addresses")
+    parser.add_argument("--note", help="what was seen; required for accepted and rejected. The API returns it and it "
+                                       "is public once the reviews file is committed: no names or email addresses")
     add_database_argument(parser)
     args = parser.parse_args(argv)
     with PgStore(args.database_url) as store:
-        reviews = review_scene(store, args.provider, args.provider_scene_id, args.status, args.note)
-    for word, review in zip(("was", "now"), reviews):
+        before, after = scenes.review_scene(store, args.provider, args.provider_scene_id, args.status, args.note)
+    of_record = f", record {after['record_sha256'][:8]} loaded {iso_z(after['loaded_at_utc'])}"
+    for word, review, record in (("was", before, ""), ("now", after, of_record)):
         when = review["manual_reviewed_at_utc"]
         print(f"{args.provider}/{args.provider_scene_id} {word} {review['manual_review_status']}"
-              + (f", reviewed {iso_z(when)}" if when else "")
+              + (f", reviewed {iso_z(when)}" if when else "") + record
               + (f": {review['manual_review_note']}" if review["manual_review_note"] else ""))
+    print(f"written to {scenes.stored_path(scenes.REVIEWS_FILE)}; commit that file to keep the review "
+          "(its note is then public)")
     return 0
 
 

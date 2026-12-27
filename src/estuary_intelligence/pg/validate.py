@@ -73,6 +73,7 @@ import sys
 
 from . import DATABASE_URL_ENV
 from .query import QueryConnectionError, connect_readonly
+from .store import PgStoreError, require_review_time
 
 FT3S_TO_M3S = 0.028316846592      # exact; ingest/units.py FT3S_TO_M3S, DATA_MODEL.md section 3.11
 NUMERIC_TOLERANCE = 1e-9
@@ -619,7 +620,11 @@ def run(args: argparse.Namespace) -> int:
         print(f"VALIDATION NOT RUN: {exc}", file=sys.stderr)
         return 2
     try:
+        require_review_time(conn)
         results = run_checks(conn, records_dir)
+    except PgStoreError as exc:
+        print(f"VALIDATION NOT RUN: {exc}", file=sys.stderr)
+        return 2
     finally:
         conn.rollback()
         conn.close()

@@ -28,7 +28,7 @@ features are **unvalidated reflectance proxies**; no table, view or column here 
 
 Source: `docs/iee505/er_diagram.mmd` (identical to the block below). Rendered with
 `@mermaid-js/mermaid-cli` 12.2.0 to `docs/iee505/er_diagram.svg` and `docs/iee505/er_diagram.png`.
-The diagram shows every column of ten tables and abridges four: `scene` (28 of 47 columns),
+The diagram shows every column of ten tables and abridges four: `scene` (28 of 48 columns),
 `scene_feature` (12 of 24), `scene_condition` (14 of 19) and `scene_tide_change` (11 of 14), which
 keep their keys and main columns. `schema_migrations` is not drawn. The dictionary in section 3
 lists every column.
@@ -493,14 +493,38 @@ Record paths use `r` for the parsed `first_scene_record.json`.
 |---|---|
 | was never reviewed | takes status and note from the record |
 | was reviewed, and the record has the same SHA-256 | keeps all three |
-| was `accepted` or `rejected`, and the record has another SHA-256 | sets `pending`; the note becomes `pending: the record changed after this review: <status>, <time>, of record sha256 <old hash>: <the person's note>`; the time stays |
-| was set to `pending` by a person, or is waiting for a new review | keeps all three, whatever the record |
+| was `accepted` or `rejected`, or `pending` with a person's note, and the record has another SHA-256 | sets `pending`; the note becomes `pending: the record changed after this review: <status>, <time>, of record sha256 <old hash>: <the person's note>`; the time stays |
+| was set to `pending` without a note, or is waiting for a new review | keeps all three, whatever the record |
 
-So a review is never lost, and an old one never counts for content the person did not see. Any change of the
+So an old review never counts for content the person did not see, and its words stay. Any change of the
 file counts, also one that does not touch the image or the numbers: the loader cannot tell which changes
-matter to a person. `load-scenes` prints `needs a new review: <scene>` for each scene in that state.
-A status set by hand in SQL, without a time, is kept by the same rule and marked `time not recorded`
-when the record changes.
+matter to a person. `load-scenes` names the scenes in that state in a line that starts with `NOTE:`, and
+`scripts/cei start` shows that line as a warning. A status set by hand in SQL, without a time, is kept by
+the same rule and marked `time not recorded` when the record changes; a review in the file below replaces it.
+
+`review` refuses when the record file on disk is not the one that is loaded, or when a changed record is
+loaded while it waits: the person looks at the files, so the stored record has to be the same. It cannot know
+which preview was looked at, so it prints the start of the record's hash and the time it was loaded.
+
+Decisions are made with `pg review`, not in the record file: a decision written into
+`usability.manual_review` by hand is taken once, and later edits of it are ignored.
+
+**Where a review is kept.** Everything else in this database can be made again from the SQLite store and the
+record files. A review cannot, so `review` also appends it to `results/scene_reviews.jsonl`, one JSON object a
+line: `provider`, `provider_scene_id`, `record_sha256`, `status`, `note`, `reviewed_at_utc`. The first review
+creates the file. **Commit it to keep the reviews. The repository is public, and so are the notes from then
+on**: no names and no email addresses in them. `load-scenes` brings the newest line of each scene (by time, not
+by place) into the database and applies the rule above to it, so a new database ends in the same state as the
+old one. The file and the database cannot differ without a word:
+
+| What happens | Result |
+|---|---|
+| the file cannot be written | `review` leaves the database as it was and says so |
+| the file is written, but the database does not confirm | `review` says so; the next `load-scenes` takes the review from the file |
+| the file has a review that is newer than the database's, or that was edited | `load-scenes` takes it and prints `review taken from …` |
+| the database has a review that is newer than the file's, or that the file lacks | the database keeps it; `load-scenes` names the scene in a `NOTE:` line. Run `review` again to write it |
+| a line of the file cannot be read, for example after a merge conflict | `load-scenes` and `review` stop and name the line: it could be the newest decision |
+| the record gets the content back that was reviewed | the review counts again |
 
 ### 3.9 `scene_check` — automated usability checks
 

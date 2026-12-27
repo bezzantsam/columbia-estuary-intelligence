@@ -915,6 +915,16 @@ def test_no_number_column_of_any_table_takes_nan_or_infinity(seeded_pg_url):
     assert not accepted, "\n".join(sorted(accepted))
 
 
+def test_the_data_model_states_the_real_number_of_columns(base):
+    """The sentence under the diagram: "`scene` (28 of 48 columns), ..."."""
+    text = (REPO_ROOT / "docs" / "iee505" / "DATA_MODEL.md").read_text(encoding="utf-8")
+    stated = {table: int(total) for table, total in re.findall(r"`(\w+)`\s+\(\d+ of (\d+)", text)}
+    assert set(stated) == {"scene", "scene_feature", "scene_condition", "scene_tide_change"}
+    conn, _ = base
+    assert stated == dict(conn.execute("SELECT table_name, count(*) FROM information_schema.columns WHERE table_schema"
+                                       " = 'cei' AND table_name = ANY(%s) GROUP BY 1", (list(stated),)).fetchall())
+
+
 def test_migration_0010_applies_to_the_real_records_and_the_seed_and_names_rows_that_break_it(
         database_factory, migrations_copy):
     """The upgrade path: 0001-0009 with the 30 real scene records and the seed, then 0010 alone."""

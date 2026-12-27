@@ -179,10 +179,15 @@ put no name or email address in it.
     --status accepted --note "what you saw"
 ```
 
-It prints the review as it was and as it is now. `load-scenes` keeps it as long as the record file is the
-same. If the record changed, the scene is `pending` again, the earlier review stays in the note, and
-`load-scenes` prints `needs a new review: <scene>` (`DATA_MODEL.md` §3.8). `--status pending` takes a review
-back.
+It prints the review as it was and as it is now, with the start of the record's hash and the time it was
+loaded. If the record file on disk is newer than the loaded one, it stops and asks for `load-scenes` first.
+`load-scenes` keeps a review as long as the record file is the same. If the record changed, the scene is
+`pending` again, the earlier review stays in the note, and `load-scenes` and `scripts/cei start` name the
+scene (`DATA_MODEL.md` §3.8). `--status pending` takes a review back.
+
+**Commit `results/scene_reviews.jsonl` after a review.** A review is a person's work and cannot be made again
+from other files, so `review` also writes it there, and `load-scenes` reads it. Without that commit it exists
+on this computer only. This repository is public, so the notes are public from then on.
 
 ### 5.4 Copy a week of station observations from the SQLite store (optional)
 
@@ -445,7 +450,9 @@ scripts/pg_local.sh reset      # stop, DELETE .pgdata/, start again with an empt
 `stop` on a cluster of its own on another port, `VERIFICATION.md` §1 and §12, and did not run
 `reset`)*; `reset` is the command the data architect
 used for the clean-state checks in `DATA_MODEL.md` §10. `reset` deletes every database in the local
-cluster. After a reset, repeat sections 4–5.
+cluster. After a reset, repeat sections 4–5. The scene reviews come back with `load-scenes` from
+`results/scene_reviews.jsonl`; a review that `load-scenes` called "only in this database" does not, so run
+`review` for it again before the reset.
 
 ## 11. Without PostgreSQL: the SQLite fallback
 
