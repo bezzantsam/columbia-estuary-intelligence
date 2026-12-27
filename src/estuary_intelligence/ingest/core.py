@@ -673,6 +673,7 @@ def run_source(source: Source, start: date, end: date, store: Store, fetcher: Fe
             if not planned:
                 report.notes.append(f"{w_start}..{w_end}: nothing to request, none of the files or datasets "
                                     "this source knows falls in this window")
+            stored = 0
             for request in planned:
                 pages = 0
                 current: Request | None = request
@@ -686,12 +687,13 @@ def run_source(source: Source, start: date, end: date, store: Store, fetcher: Fe
                     n = store.upsert_observations(result.observations, run_id)
                     store.upsert_stations(result.stations)
                     store.record_raw(payload, source.source_id, run_id, n, result.note)
-                    report.observations += n
+                    stored += n
                     if result.note:
                         report.notes.append(f"{current.dataset} {current.station_id or ''} "
                                             f"{w_start}..{w_end}: {result.note}".strip())
                     current = result.next_request
             store.commit()
+            report.observations += stored    # counted once kept: a failure undoes its whole chunk
         if not report.observations:      # off season, or a source that stopped delivering: say it either way
             report.notes.append(f"0 observations stored; data requests made: {report.requests}")
         report.status = "succeeded"
