@@ -161,11 +161,11 @@ def _diagram(tables: dict, schema, layout: str = "elk", direction: str = "TB") -
 
 
 # ``observation`` repeats these on every reading although they do not depend on its time. The words say what
-# fixes them (DATA_MODEL.md section 5.11).
+# fixes them (DATA_MODEL.md section 5.11). ``source_id`` is part of the key; the foreign key to the run fixes it as well.
 SERIES_KEY = ["source_id", "dataset", "station_id", "variable", "aggregation"]
 REPEATED = {"time_basis": "fixed by the series", "vertical_datum": "fixed by the series",
             "depth_m": "fixed by dataset, station", "unit": "fixed by variable", "latitude": "fixed by station",
-            "longitude": "fixed by station", "data_origin": "fixed by ingest_run"}
+            "longitude": "fixed by station", "data_origin": "fixed by ingest_run", "source_id": "also fixed by ingest_run"}
 IN_SERIES = ["time_basis", "vertical_datum", "depth_m"]
 
 
