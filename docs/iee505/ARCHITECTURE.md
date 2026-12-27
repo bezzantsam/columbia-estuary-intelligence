@@ -139,7 +139,7 @@ The errors of the API are in `API_REFERENCE.md` section 2.
 
 | Where | What happens | Then |
 |---|---|---|
-| Fetcher | 429, 500, 502, 503, 504, or ERDDAP's "unknown datasetID" | Up to 5 tries with growing pauses; `Retry-After` is honoured |
+| Fetcher | 429, 500, 502, 503, 504, or ERDDAP's "unknown datasetID" | Tried again up to 5 times, with growing pauses; `Retry-After` is honoured |
 | Fetcher | Any other status, or no try left | `SourceUnavailable`, without credentials in the message |
 | Parser | An error page, a wrong station, unexpected columns or units | The run fails. An empty window is a note, never a zero |
 | Store | No database | The message names `CEI_DATABASE_URL` and the class of the error only; exit 2 |
