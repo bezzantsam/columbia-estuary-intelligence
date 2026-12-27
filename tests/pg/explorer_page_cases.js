@@ -14,6 +14,7 @@ const vm = require('node:vm');
 /* ---------- the piece of a browser ---------- */
 
 let scrolled = 0;                                                    // how often the page moved something into view
+let focused = null;                                                  // what has the keyboard
 
 class Node {
   constructor() { this.childNodes = []; this.parentNode = null; }
@@ -63,7 +64,7 @@ class Element extends Node {
   getBoundingClientRect() { return { left: 0, top: 0 }; }
   reportValidity() { return true; }
   scrollIntoView() { scrolled += 1; }
-  focus() {}
+  focus() { focused = this; }
 }
 for (const [name, attr] of [['id', 'id'], ['className', 'class'], ['name', 'name']])
   Object.defineProperty(Element.prototype, name, { get() { return this.attrs[attr] || ''; }, set(v) { this.attrs[attr] = String(v); } });
@@ -99,7 +100,7 @@ const store = {
     data_origin: 'real' }))),
   runs: [{ run_id: 'run-1', source_id: 'tides', mode: 'update', status: 'succeeded', started_at_utc: '2030-02-02T12:00:00Z', finished_at_utc: '2030-02-02T12:01:00Z' }],
   /* Newest first, as the API gives them. */
-  files: [{ sha256: 'c'.repeat(64), dataset: 't1_level', request_url: 'https://made.up/data', request_params: { station: 'T1', days: 2 }, http_status: 200,
+  files: [{ sha256: 'c'.repeat(64), source_id: 'tides', dataset: 't1_level', request_url: 'https://made.up/data', request_params: { station: 'T1', days: 2 }, http_status: 200,
     retrieved_at_utc: '2030-02-02T12:00:04Z', bytes: 1234, observations: 10, run_id: 'run-1' }],
 };
 function answer(url) {
@@ -452,6 +453,90 @@ test('of a file that was received several times, the one before the row was stor
   assert.match(text('obsOrigin'), /received 3 times/);
 });
 
+/* The row was stored at 12:00:05. A run stores the rows of an answer before it asks again, and a time has whole seconds. */
+const receipt = (time, observations, more) => ({ ...store.files[0], retrieved_at_utc: `2030-02-${time}Z`, observations, ...more });
+
+test('a fetch that the row cannot have come from is never named', async () => {
+  store.runs.push({ ...store.runs[0], run_id: 'run-2' });
+  store.files = [receipt('02T12:00:05', 0, { http_status: 206 }), receipt('02T12:00:04', 7, { source_id: 'sensors' }), receipt('02T12:00:04', 8, { run_id: 'run-2' }),
+    receipt('02T12:00:03', 9)];
+  await go('observations');
+  await pickRow(0);
+  assert.match(text('obsOrigin'), /Received2030-02-02 12:00:03 UTC/);
+  assert.match(text('obsOrigin'), /9 rows read from it/);
+  assert.ok(!/12:00:04|206|[078] rows/.test(text('obsOrigin')));
+});
+
+test('after a copy, whose run is not the one that fetched, the time alone decides', async () => {
+  store.runs[0].mode = 'sqlite_copy';
+  store.files = [receipt('09T12:00:00', 3, { run_id: 'run-9' }), receipt('02T12:00:03', 9, { run_id: 'run-8' }), receipt('01T12:00:03', 3, { run_id: 'run-7' })];
+  await go('observations');
+  await pickRow(0);
+  assert.match(text('obsOrigin'), /Received2030-02-02 12:00:03 UTC.*9 rows read from it.*received 3 times/);
+});
+
+test('fetches that cannot be told apart are said to be several', async () => {
+  store.files = [receipt('02T12:00:05', 6), receipt('02T12:00:05', 5), receipt('02T12:00:04', 4), receipt('02T12:00:03', 3)];
+  await go('observations');
+  await pickRow(0);
+  assert.match(text('obsOrigin'), /Received3 times with the same content; the first at 2030-02-02 12:00:04 UTC, the last at 2030-02-02 12:00:05 UTC\./);
+  assert.match(text('obsOrigin'), /Which of them the row was read from is not recorded\./);
+  assert.ok(!/rows read from it|12:00:03/.test(text('obsOrigin')));
+  assert.equal(text('obsOrigin').match(/https:\/\/made\.up\/data/g).length, 1);
+  store.files[1].request_params = { days: 9 };                                  // the same answer to two questions
+  await pickRow(1);
+  assert.match(text('obsOrigin'), /days = 2.*days = 9/);
+});
+
+test('when no fetch fits the row, no time is claimed', async () => {
+  store.files = [receipt('05T00:00:00', 10), receipt('02T12:00:04', 0), receipt('01T00:00:00', 10)];      // later; empty; a day before
+  await go('observations');
+  await pickRow(0);
+  assert.match(text('obsOrigin'), /https:\/\/made\.up\/data.*station = T1.*ReceivedNot known.*c{64}/);
+  assert.ok(!/2030-02-05|2030-02-01|12:00:04|rows read from it/.test(text('obsOrigin')));
+});
+
+test('the right fetch is found behind hundreds of later ones', async () => {
+  store.files = [...Array.from({ length: 450 }, () => receipt('09T00:00:00', 10)), ...store.files, ...Array.from({ length: 400 }, () => receipt('01T00:00:00', 10))];
+  await go('observations');
+  await pickRow(0);
+  assert.match(text('obsOrigin'), /Received2030-02-02 12:00:04 UTC.*received 851 times/);
+  assert.equal(asked.filter(url => url.startsWith('/raw-files')).length, 3, 'and older ones are not asked for');
+});
+
+test('a stored value is shown as it is stored, not rounded', async () => {
+  store.rows.T1 = rows(2, () => ({ value: 3058.219431936, unit: 'm3/s', original_value: '108000', original_unit: 'ft^3/s' }));
+  await go('observations');
+  await pickRow(0);
+  assert.match(text('obsOrigin'), /As it is stored3058\.219431936 m³\/s/);
+});
+
+test('a synthetic row is not described as fetched, and has no file', async () => {
+  const note = 'SYNTHETIC: no request was made';
+  Object.assign(store.runs[0], { mode: 'backfill', data_origin: 'synthetic' });
+  store.files = [receipt('02T12:00:04', 10, { data_origin: 'synthetic', request_url: 'synthetic://seed/one', note })];
+  store.rows.T1 = rows(2, () => ({ data_origin: 'synthetic' }));
+  await go('observations');
+  await pickRow(0);
+  const shown = text('obsOrigin');
+  assert.match(shown, /Synthetic/);
+  assert.ok(shown.includes(note) && shown.includes('synthetic://seed/one'), shown);
+  assert.ok(!/fetched a|fetched the|data\/raw|provider sent|received|HTTP status/i.test(shown), shown);
+});
+
+test('the keyboard goes to the origin and back to its row', async () => {
+  await go('observations');
+  hold = url => url.startsWith('/runs');
+  await pickRow(4);
+  assert.notEqual(focused?.parentNode?.id, 'obsOrigin', 'only when there is something to read');
+  await release();
+  assert.equal(focused.parentNode.id, 'obsOrigin');
+  assert.match(focused.textContent, /^Origin of the row/);
+  assert.equal(focused.attrs.tabindex, '-1');
+  byId('obsOrigin').all.find(e => e.tag === 'button' && e.textContent === 'Back to the row').click();
+  assert.equal(focused, tableRows('obsTable')[4].querySelector('button'));
+});
+
 test('a row whose raw file is not recorded says so', async () => {
   store.rows.T1 = rows(3, i => [{ raw_sha256: null }, { raw_sha256: 'd'.repeat(64) }, { original_value: null, value: null }][i]);
   await go('observations');
@@ -477,10 +562,10 @@ test('the origin is that of the row chosen last, and new rows take it away', asy
   hold = url => url.includes('run-2');
   await pickRow(2);
   await choose('oLimit', '5000');
-  const before = scrolled;
+  const before = [scrolled, focused];
   await release();
   assert.match(text('obsOrigin'), /^Choose a row/);
-  assert.equal(scrolled, before, 'the page does not jump to an origin that was dropped');
+  assert.deepEqual([scrolled, focused], before, 'the page does not jump to an origin that was dropped');
   fail = url => url.startsWith('/raw-files') ? 500 : 0;
   await pickRow(0);
   assert.match(text('obsOrigin'), FAILED);

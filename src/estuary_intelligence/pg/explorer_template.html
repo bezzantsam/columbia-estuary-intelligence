@@ -142,6 +142,7 @@
 
   #obsOrigin { margin-top: 14px; }
   #obsOrigin .reqs { margin: 10px 0 0; }
+  #obsOrigin h3 { margin-bottom: 10px; }
   .facts { display: grid; grid-template-columns: 180px minmax(0, 1fr); gap: 5px 14px; margin: 0; }
   .facts dt { color: var(--ink-2); }
   .facts dd { margin: 0; overflow-wrap: anywhere; }
@@ -836,42 +837,79 @@ const pickable = (r, row) => { row.addEventListener('click', () => showOrigin(r,
 /* Where one row comes from. A row names its run and, by the hash, the file. */
 async function showOrigin(r, row) {
   const box = byId('obsOrigin'), reqs = el('div', { class: 'card reqs' }), state = el('p', { role: 'status' }), body = el('div');
+  const title = el('h3', { tabindex: '-1' }, `Origin of the row of ${timeOf(r)}${r.time_basis === 'instant_utc' ? ' UTC' : ''}`, synthetic(r));
+  const back = el('button', { class: 'btn', type: 'button' }, 'Back to the row');
+  back.addEventListener('click', () => { row.scrollIntoView({ block: 'center' }); row.querySelector('button').focus({ preventScroll: true }); });
   select(row);
-  box.replaceChildren(el('h3', {}, `Origin of the row of ${timeOf(r)}${r.time_basis === 'instant_utc' ? ' UTC' : ''}`, synthetic(r)), reqs, state, body);
+  box.replaceChildren(title, back, reqs, state, body);
   const done = await load('origin', async ask => {
     const runs = await ask(reqs, '/runs', { run_id: r.run_id });
-    const files = r.raw_sha256 ? await ask(reqs, '/raw-files', { sha256: r.raw_sha256, limit: 200 }, { refill: false }) : null;
+    const files = r.raw_sha256 ? await filesOf(r, ask, reqs) : null;
     return () => body.replaceChildren(...originOf(r, runs.items[0], files));
   }, state, body);
-  if (done) box.scrollIntoView({ block: 'nearest' });
+  if (!done) return;
+  title.focus({ preventScroll: true });
+  box.scrollIntoView({ block: 'nearest' });
+}
+
+/* A row is stored right after the answer it was read from arrived, before its run asks for the next one. So the same content,
+   received at another time, cannot be its source: not later, not an hour before, and not when no row was read from it. */
+const second = iso => iso.slice(0, 19);
+const tooOld = (f, r) => Date.parse(second(f.retrieved_at_utc) + 'Z') < Date.parse(second(r.ingested_at_utc) + 'Z') - HOUR;
+/* The answers with this content, newest first, as far back as one of them can be the source of the row. */
+async function filesOf(r, ask, reqs) {
+  const files = { total: 0, items: [] };
+  do {
+    const page = await ask(reqs, '/raw-files', { sha256: r.raw_sha256, limit: 200, offset: files.items.length || '' }, { refill: false });
+    files.total = page.total;
+    if (!page.items.length) break;
+    files.items.push(...page.items);
+  } while (files.items.length < files.total && !tooOld(files.items.at(-1), r));
+  return files;
+}
+/* Those that fit: the last one before the row, and all of the same second, because the times are whole seconds. */
+function sourcesOf(r, run, files) {
+  const at = f => second(f.retrieved_at_utc), stored = second(r.ingested_at_utc);
+  const fit = files.items.filter(f => f.observations > 0 && f.source_id === r.source_id && !tooOld(f, r)
+    && (run?.mode === 'sqlite_copy' || f.run_id === r.run_id));                    // a copy has a run of its own
+  const before = fit.find(f => at(f) < stored);
+  return fit.filter(f => at(f) === stored || f === before);
 }
 
 const MODES = { backfill: 'Fetched a chosen range of days from the provider.', update: 'Fetched the newest days from the provider.',
   sqlite_copy: 'Copied from the SQLite store. The run that fetched it from the provider is recorded there, not here.' };
+const time = iso => `${when(iso)} UTC`;
 function originOf(r, run, files) {
-  const time = iso => `${when(iso)} UTC`;
+  const made = r.data_origin === 'synthetic';
   const value = (v, unit) => v === null ? 'No value' : `${v} ${unit ?? ''}`;
   return [
     el('h4', {}, 'Value'),
-    facts([['As the provider sent it', value(r.original_value, r.original_unit)], ['As it is stored', value(r.value === null ? null : num(r.value, 4), unitText(r.unit))],
+    facts([[made ? 'As it was made up' : 'As the provider sent it', value(r.original_value, r.original_unit)], ['As it is stored', value(r.value, unitText(r.unit))],
       ['Ingested', time(r.ingested_at_utc)]]),
     el('h4', {}, 'Run that stored it'),
-    run ? facts([['Run', run.run_id], ['What it did', MODES[run.mode] || words(run.mode)],
+    run ? facts([['Run', run.run_id], ['What it did', made ? 'Stored synthetic rows. Nothing was fetched from a provider.' : MODES[run.mode] || words(run.mode)],
       ['Time', `${time(run.started_at_utc)} to ${run.finished_at_utc ? time(run.finished_at_utc) : 'an end that is not recorded'}`], ['Status', words(run.status)]])
       : el('p', {}, `The run ${r.run_id} is not recorded in this database.`),
-    el('h4', {}, 'Raw file it was read from'),
-    ...rawFile(r, files),
+    el('h4', {}, made ? 'Raw file' : 'Raw file it was read from'),
+    ...rawFile(r, run, files),
   ];
 }
-function rawFile(r, files) {
+function rawFile(r, run, files) {
   if (!r.raw_sha256) return [el('p', {}, 'No raw file is recorded for this row.')];
   if (!files.total) return [el('p', { class: 'caveat' }, `The row names a file with the SHA-256 ${r.raw_sha256}, but that file is not recorded in this database.`)];
-  /* The same content can arrive many times. This row was read from the last one that came before it was ingested. */
-  const file = files.items.find(f => Date.parse(f.retrieved_at_utc) <= Date.parse(r.ingested_at_utc)) || files.items[0];
-  const sent = Object.entries(file.request_params || {}).map(([k, v]) => el('div', {}, `${k} = ${typeof v === 'object' ? JSON.stringify(v) : v}`));
-  return [facts([['Address', file.request_url], ['Parameters', ...(sent.length ? sent : ['None beside the address'])], ['Received', `${when(file.retrieved_at_utc)} UTC`],
-    ['HTTP status', file.http_status], ['Content', `${many(file.bytes, 'byte')}, ${many(file.observations, 'row')} read from it`], ['SHA-256', file.sha256]]),
-    files.total > 1 ? el('p', { class: 'note' }, `The same content was received ${num(files.total)} times. This is the last time before the row was ingested; the JSON has them all.`) : null,
+  if (r.data_origin === 'synthetic') return [el('p', {}, 'The row is synthetic: nobody measured it, and there is no file.'),
+    facts([['Recorded as', files.items[0].request_url], ['Note', files.items[0].note || 'None'], ['SHA-256', r.raw_sha256]])];
+  const fit = sourcesOf(r, run, files), only = fit.length === 1 ? fit[0] : null;
+  /* The address and its parameters: once each, because the same answer can come to different questions. */
+  const requests = new Map((fit.length ? fit : files.items).map(f => [JSON.stringify([f.request_url, f.request_params]), f]));
+  const sent = f => Object.entries(f.request_params || {}).map(([k, v]) => el('div', {}, `${k} = ${typeof v === 'object' ? JSON.stringify(v) : v}`));
+  return [facts([...[...requests.values()].flatMap(f => [['Address', f.request_url], ['Parameters', ...(f.request_params ? sent(f) : ['None beside the address'])]]),
+    ['Received', only ? time(only.retrieved_at_utc) : fit.length
+      ? `${num(fit.length)} times with the same content; the first at ${time(fit.at(-1).retrieved_at_utc)}, the last at ${time(fit[0].retrieved_at_utc)}. Which of them the row was read from is not recorded.`
+      : 'Not known. No recorded time fits the time at which the row was stored.'],
+    ...(only ? [['HTTP status', only.http_status]] : []),
+    ['Content', many(files.items[0].bytes, 'byte') + (only ? `, ${many(only.observations, 'row')} read from it` : '')], ['SHA-256', r.raw_sha256]]),
+    files.total > Math.max(1, fit.length) ? el('p', { class: 'note' }, `The same content was received ${num(files.total)} times in all.${only ? ' This is the only time that fits the time at which the row was stored.' : ''}`) : null,
     el('p', { class: 'note' }, 'The file itself is not in the database. On the computer that fetched it, it lies below data/raw and its name begins with this SHA-256.')]
     .filter(Boolean);
 }

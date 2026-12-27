@@ -195,11 +195,18 @@ from the provider is recorded in the SQLite store, not here.
 The recorded answers of the providers (`DATA_MODEL.md` §3.5): which address was asked with which parameters, when, and what
 came back. With `/runs` it answers question Q11: which run wrote a row, and which raw file it came from.
 
-**Required:** `sha256`, the `raw_sha256` of an observation, or `run_id`; with both, a file must match both. Newest first. The
-same content received again is one more row with the same `sha256`; an observation was read from the last one at or before its
-`ingested_at_utc`. `observations` counts the rows read from the answer. The value of a key or password in `request_url` and
-`request_params` is `REDACTED`. `archive_path` is not returned, because it can name folders of the computer, and the API does
-not serve the file.
+**Required:** `sha256`, the `raw_sha256` of an observation, or `run_id`; with both, a file must match both. Newest first.
+`observations` counts the rows read from the answer.
+
+The same content received again is one more row with the same `sha256`. A run stores the rows of an answer before it asks
+again, so an observation was read from the last one that has the same `source_id`, `observations` above 0 and a
+`retrieved_at_utc` at or shortly before its `ingested_at_utc`. In the full store of 2026-12-27 at most 5 seconds lay between
+the two. `retrieved_at_utc` has whole seconds, so an answer of the very second of `ingested_at_utc` cannot be told apart from
+the one before it. `/app` looks one hour back. It shows the address and the hash in every case, and a time only when one fits:
+otherwise it says how many do, or that none is known.
+
+The value of a key or password in `request_url` and `request_params` is `REDACTED`. `archive_path` is not returned, because it
+can name folders of the computer, and the API does not serve the file.
 
 `GET /raw-files?sha256=4ce02d9ce47e302ed29399d141a41b227e1b6361fec1b07edb2fe083918e24cf&include_synthetic=true` (SYNTHETIC seed):
 
