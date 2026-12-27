@@ -72,10 +72,11 @@ JSON" the fields `original_value`, `run_id` and `raw_sha256`. **Say:** "Each val
 sent. It leads back to the run that stored it, and by a hash to the address and time of the provider's file. The files
 are not in the sample; they are kept in archives of their own." (`docs/DATA_STORE.md`)
 
-If asked for the address, put in the `raw_sha256` of the reading:
+If asked for the address, put the `raw_sha256` of the reading into this:
 
 ```bash
-psql "$(scripts/pg_local.sh url)" -c "SELECT request_url, retrieved_at_utc FROM cei.raw_file WHERE sha256 = '<raw_sha256>'"
+psql -x "$(scripts/pg_local.sh url)" -c "SELECT request_url, request_params, retrieved_at_utc
+  FROM cei.raw_file WHERE sha256 = '<raw_sha256>'"
 ```
 
 - *Is this table normalized?* Only to the first normal form, on purpose. DATA_MODEL.md 5.11 shows both designs.
