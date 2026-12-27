@@ -23,4 +23,5 @@ where = ["src"]
 
 [tool.setuptools.package-data]
 "estuary_intelligence.ingest" = ["*.html"]
+"estuary_intelligence.pg" = ["*.html"]
 "estuary_intelligence" = ["*.html"]

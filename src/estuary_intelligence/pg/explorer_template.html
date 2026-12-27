@@ -1,0 +1,950 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<link rel="icon" href="data:,">
+<title>Columbia Estuary Intelligence: database explorer</title>
+<style>
+  /* Colours and type are those of ingest/dashboard_template.html. */
+  :root {
+    color-scheme: light;
+    --page: #f9f9f9; --surface: #ffffff; --ink: #191919; --ink-2: #666666;
+    --grid: #e7e7e7; --axis: #c2c2c2; --border: rgba(11,11,11,0.10);
+    --s1: #257de0; --s2: #f47230; --s3: #00b894; --s4: #f2a600; --link: #1b66bd;
+    --good: #0aac23; --warning: #fbb315; --critical: #dc3c3d; --flag: rgba(220,60,61,0.10);
+    --wash: rgba(11,11,11,0.05);
+  }
+  @media (prefers-color-scheme: dark) {
+    :root {
+      color-scheme: dark;
+      --page: #0b0b0b; --surface: #191919; --ink: #efefef; --ink-2: #9c9c9c;
+      --grid: #303030; --axis: #474747; --border: rgba(255,255,255,0.10);
+      --s1: #338ced; --s2: #e76624; --s3: #00a888; --s4: #d28e05; --link: #63a9f5;
+      --flag: rgba(220,60,61,0.22);
+      --wash: rgba(255,255,255,0.07);
+    }
+  }
+  * { box-sizing: border-box; }
+  [hidden] { display: none !important; }
+  body { margin: 0; background: var(--page); color: var(--ink);
+         font: 14px/1.45 system-ui, -apple-system, "Segoe UI", sans-serif; }
+  main { max-width: 1240px; margin: 0 auto; padding: 28px 20px 60px; }
+  a { color: var(--link); }
+  :focus-visible { outline: 2px solid var(--s1); outline-offset: 2px; }
+  h1 { font-size: 24px; margin: 0 0 4px; font-weight: 650; letter-spacing: -0.01em; }
+  h2 { font-size: 13px; margin: 34px 0 12px; font-weight: 600; color: var(--ink-2);
+       text-transform: uppercase; letter-spacing: 0.06em; }
+  h3 { font-size: 15px; margin: 0; font-weight: 600; }
+  h4 { font-size: 13px; margin: 18px 0 6px; font-weight: 600; }
+  p, figure { margin: 0; }
+  small { color: var(--ink-2); display: block; font-size: 12px; }
+  .sub { color: var(--ink-2); }
+  .sub a { margin-right: 14px; }
+  .lead { max-width: 78ch; margin: 22px 0 0; }
+  .note { color: var(--ink-2); font-size: 12.5px; max-width: 90ch; margin-top: 10px; }
+  .card { background: var(--surface); border: 1px solid var(--border); border-radius: 10px; }
+  .pad { padding: 16px; }
+  .topbar { display: flex; align-items: center; justify-content: space-between; gap: 12px 20px; flex-wrap: wrap; margin-top: 18px; }
+  nav { display: inline-flex; border: 1px solid var(--border); border-radius: 8px; overflow: hidden; background: var(--surface); }
+  nav a { color: var(--ink-2); padding: 8px 14px; text-decoration: none; white-space: nowrap; }
+  nav a:hover { background: var(--wash); }
+  nav a:focus-visible { outline-offset: -2px; }
+  nav a[aria-current] { color: var(--ink); font-weight: 600; background: var(--wash); }
+  .check { display: inline-flex; align-items: center; gap: 7px; color: var(--ink-2); cursor: pointer; }
+  .check input { margin: 0; width: 16px; height: 16px; accent-color: var(--s1); }
+
+  .tiles { display: grid; grid-template-columns: repeat(auto-fit, minmax(150px, 1fr)); gap: 12px; margin-top: 16px; }
+  .tile { padding: 14px 16px; }
+  .tile .label { color: var(--ink-2); font-size: 12.5px; }
+  .tile small { margin-top: 2px; }
+  .tile .value { font-size: 28px; font-weight: 650; margin-top: 2px; letter-spacing: -0.01em; }
+
+  form.card { display: flex; flex-wrap: wrap; gap: 12px 14px; align-items: end; padding: 14px 16px; margin-top: 18px; }
+  .field { display: grid; gap: 4px; min-width: 0; max-width: 420px; }
+  .field label { color: var(--ink-2); font-size: 12.5px; }
+  .pair { display: flex; gap: 6px; align-items: center; color: var(--ink-2); }
+  input, select, button { font: inherit; color: var(--ink); }
+  input[type="date"], input[type="number"], select {
+    background: var(--surface); border: 1px solid var(--axis); border-radius: 6px; padding: 6px 8px; height: 34px; min-width: 0; max-width: 100%; }
+  input[type="number"] { width: 96px; }
+  select { text-overflow: ellipsis; }
+  select:disabled { min-width: 160px; }          /* an emptied list keeps its place in the form */
+  select:disabled, input:disabled { opacity: 0.55; }
+  .btn { border: 1px solid var(--axis); background: var(--surface); border-radius: 6px; padding: 6px 12px; height: 34px; cursor: pointer; white-space: nowrap; }
+  .btn:hover:not(:disabled) { background: var(--wash); }
+  .btn:disabled { color: var(--ink-2); opacity: 0.55; cursor: default; }
+
+  /* The request behind what is on screen. */
+  .reqs { margin-top: 14px; }
+  .reqs:empty { display: none; }
+  .req { display: flex; flex-wrap: wrap; align-items: baseline; gap: 2px 14px; padding: 9px 16px; }
+  .req + .req { border-top: 1px solid var(--grid); }
+  .req code { font: 12.5px/1.5 ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; word-break: break-all; flex: 1 1 320px; min-width: 0; }
+  .req .took { color: var(--ink-2); font-size: 12.5px; font-variant-numeric: tabular-nums; white-space: nowrap; }
+  .req a { white-space: nowrap; font-size: 12.5px; }
+  details.reqs > summary { cursor: pointer; color: var(--ink-2); font-size: 12.5px; padding: 4px 0; }
+
+  .state { color: var(--ink-2); padding: 14px 0 0; }
+  .state:empty { display: none; }
+  .state.error { color: var(--ink); background: var(--flag); border-radius: 10px; padding: 14px 16px; margin-top: 14px; }
+  .state.error .btn { margin-top: 10px; display: block; }
+  .busy { opacity: 0.45; }
+  .wait { color: var(--ink-2); font-size: 14px; font-weight: 400; letter-spacing: 0; }
+  .tablewrap > .wait { display: block; padding: 14px 16px; }
+
+  .bar { display: flex; align-items: center; justify-content: space-between; gap: 8px 14px; flex-wrap: wrap; margin: 16px 0 10px; }
+  .bar .btns { display: flex; gap: 8px; }
+  .tablewrap { overflow: auto; }
+  .tall { max-height: 420px; }
+  table { border-collapse: collapse; width: 100%; font-size: 13px; }
+  th, td { text-align: left; padding: 7px 10px; border-bottom: 1px solid var(--grid); white-space: nowrap; vertical-align: top; }
+  tbody tr:last-child td { border-bottom: 0; }
+  th { color: var(--ink-2); font-weight: 500; font-size: 12.5px; position: sticky; top: 0; background: var(--surface); }
+  td.num, th.num { text-align: right; font-variant-numeric: tabular-nums; }
+  td.time { font-variant-numeric: tabular-nums; }
+  td.wrap { white-space: normal; min-width: 170px; }
+  tr.flagged td { background: var(--flag); }
+  tr.pick { cursor: pointer; }
+  tr.pick:hover td { background: var(--wash); }
+  tr[aria-selected="true"] td { background: var(--wash); }
+  tr[aria-selected="true"] td:first-child { box-shadow: inset 3px 0 0 var(--s1); }
+  .pickbtn { border: 0; background: none; padding: 0; color: var(--link); cursor: pointer; text-decoration: underline; font-variant-numeric: tabular-nums; }
+  .badge { display: inline-block; border: 1px solid var(--ink-2); border-radius: 4px; padding: 0 5px; font-size: 11.5px; color: var(--ink); margin-left: 6px; }
+
+  .status { display: inline-flex; align-items: center; gap: 6px; }
+  .ic { flex: none; width: 16px; height: 16px; border-radius: 50%; display: inline-grid; place-items: center;
+        font-size: 10px; font-weight: 700; color: #fff; background: var(--good); }
+  .ic.bad { background: var(--critical); }
+  .ic.open { background: transparent; border: 1.5px solid var(--ink-2); color: var(--ink-2); }
+
+  /* The list stays beside the chosen scene, which can be taller than the window. */
+  .split { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); gap: 14px; align-items: start; }
+  #sceneList { position: sticky; top: 14px; max-height: calc(100vh - 28px); }
+  #sceneBack { display: none; }
+  #sceneDetail .reqs { margin: 10px 0 0; }
+  .tight td:first-child, .tight th:first-child { padding-left: 0; }
+  .picture { margin: 14px 0 0; }
+  .picture img { display: block; width: 100%; height: auto; border: 1px solid var(--grid); border-radius: 6px; background: #fff; }
+  .picture figcaption { margin-top: 6px; color: var(--ink-2); font-size: 12.5px; }
+  .checks { list-style: none; margin: 0; padding: 0; }
+  .checks li { display: flex; gap: 8px; padding: 5px 0; }
+  .checks .ic { margin-top: 2px; }
+  .caveat { margin: 6px 0 0; padding: 10px 12px; background: var(--wash); border-radius: 6px; }
+
+  .legend { display: flex; flex-wrap: wrap; gap: 4px 16px; font-size: 12.5px; color: var(--ink-2); margin: 6px 0; }
+  .legend span { display: inline-flex; align-items: center; gap: 6px; }
+  .legend svg { width: 14px; height: 10px; }
+  .plot { position: relative; }
+  .plot svg { display: block; width: 100%; overflow: visible; }
+  .plot svg text { fill: var(--ink-2); font-size: 11.5px; font-variant-numeric: tabular-nums; }
+  .tip { position: absolute; pointer-events: none; background: var(--surface); border: 1px solid var(--border);
+         border-radius: 8px; padding: 8px 10px; font-size: 12.5px; box-shadow: 0 4px 14px rgba(0,0,0,0.12); white-space: nowrap; z-index: 5; }
+  .tip b { display: block; font-weight: 600; font-size: 14px; }
+
+  @media (max-width: 980px) {
+    .split { grid-template-columns: minmax(0, 1fr); }
+    #sceneList { position: static; max-height: none; }
+    #sceneBack { display: inline-block; margin-top: 16px; }
+  }
+  @media (max-width: 520px) {
+    main { padding: 20px 14px 40px; }
+    nav { display: flex; width: 100%; }
+    nav a { padding: 9px 4px; flex: 1 1 auto; text-align: center; font-size: 13px; }
+    form.card { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); }
+    form.card .wide { grid-column: 1 / -1; }
+    input, select { width: 100%; max-width: 100%; font-size: 16px !important; }
+    .field { grid-template-columns: minmax(0, 1fr); }
+    .pair input { flex: 1 1 0; width: 0; }
+    .check input { width: 16px; }
+    .tiles { grid-template-columns: 1fr 1fr; }
+    .tile:last-child:nth-child(odd) { grid-column: 1 / -1; }
+    th, td { padding: 7px 8px; }
+    .tight td.wrap { min-width: 0; }
+    .tight th, .tight td { padding: 7px 5px; }
+    .tight th { white-space: normal; }
+    .tight td:last-child, .tight th:last-child { padding-right: 0; }
+  }
+</style>
+</head>
+<body>
+<main>
+  <h1>Columbia Estuary Intelligence</h1>
+  <p class="sub"><a href="/app/dashboard">Dashboard</a> <a href="/app/plume">Satellite images</a> <a href="/openapi.json">API description</a></p>
+  <noscript><p class="state error">This page needs JavaScript to read the API. The API itself does not: open /openapi.json.</p></noscript>
+
+  <div class="topbar">
+    <nav aria-label="Views">
+      <a href="#overview">Overview</a><a href="#scenes">Scenes</a><a href="#observations">Observations</a><a href="#crab">Crab survey</a>
+    </nav>
+    <label class="check"><input type="checkbox" id="synthetic"> Include synthetic rows</label>
+  </div>
+
+  <section id="overview" aria-label="Overview" hidden>
+    <p class="lead">This database keeps public measurements of the Columbia River estuary (water level, river flow, weather, water
+      quality, fishing) together with a record of satellite scenes of the river mouth. Each scene is linked by station and time to the
+      readings taken nearest to it, and this page reads all of it through the project's own read-only API.</p>
+    <div class="state" id="overviewState" role="status"></div>
+    <div id="overviewResults" hidden>
+      <p class="lead" id="health"></p>
+      <div class="tiles" id="counts"></div>
+    </div>
+    <h2>API requests behind this view</h2>
+    <div class="card reqs" id="overviewReqs"></div>
+    <div>
+      <h2>Sources</h2>
+      <div class="card tablewrap" id="sources" tabindex="0" role="region" aria-label="Sources table"></div>
+      <p class="note">Rows include readings the provider left empty. The newest reading leaves those out, and predictions too.
+        Dates are UTC days, or the provider's own day for sources that report by day or week.</p>
+    </div>
+  </section>
+
+  <section id="scenes" aria-label="Scenes" hidden>
+    <p class="lead">Find satellite scenes by the conditions on the river when each image was taken. Every filter runs in the database, and filters add up.</p>
+    <form class="card" id="sceneForm">
+      <div class="field"><label for="fSeason">Season</label><select id="fSeason" name="season">
+        <option value="">Any</option><option value="winter">Winter</option><option value="spring">Spring</option>
+        <option value="summer">Summer</option><option value="autumn">Autumn</option></select></div>
+      <div class="field"><label for="fTide">Tide</label><select id="fTide" name="tide_direction">
+        <option value="">Any</option><option value="rising">Rising</option><option value="falling">Falling</option>
+        <option value="steady">Steady</option></select></div>
+      <div class="field wide"><label for="fUsable">Automated checks</label><select id="fUsable" name="usable">
+        <option value="">Any result</option><option value="true">All passed</option><option value="false">At least one failed</option></select></div>
+      <div class="field wide"><label for="fStart">Image taken, from and to (UTC)</label><div class="pair">
+        <input type="date" id="fStart" name="start"><input type="date" name="end" aria-label="Image taken, to"></div></div>
+      <div class="field wide"><label for="fQmin">River discharge, tidally filtered, least and most (m³/s)</label><div class="pair">
+        <input type="number" step="any" id="fQmin" name="discharge_tidally_filtered_min" placeholder="least">
+        <input type="number" step="any" name="discharge_tidally_filtered_max" placeholder="most" aria-label="River discharge, most"></div></div>
+      <button class="btn" type="reset">Clear filters</button>
+    </form>
+    <div class="card reqs" id="sceneReqs"></div>
+    <div class="state" id="sceneState" role="status"></div>
+    <div id="sceneResults" hidden>
+      <div class="bar" id="scenePager"></div>
+      <div class="split">
+        <div class="card tablewrap" id="sceneList" tabindex="0" role="region" aria-label="Scenes that match"></div>
+        <div class="card pad" id="sceneDetail" role="region" aria-label="The chosen scene"></div>
+      </div>
+    </div>
+  </section>
+
+  <section id="observations" aria-label="Observations" hidden>
+    <p class="lead">Read what is stored for one station, as a chart and as rows. A station can report the same variable at several depths, so the depth picks one series.</p>
+    <form class="card" id="obsForm">
+      <div class="field wide"><label for="oSource">Source</label><select id="oSource"></select></div>
+      <div class="field wide"><label for="oStation">Station</label><select id="oStation"></select></div>
+      <div class="field wide"><label for="oVariable">Variable</label><select id="oVariable"></select></div>
+      <div class="field wide"><label for="oSeries">Depth and dataset</label><select id="oSeries"></select></div>
+      <div class="field wide"><label for="oStart">From and to (UTC days)</label><div class="pair">
+        <input type="date" id="oStart" required><input type="date" id="oEnd" aria-label="To" required></div></div>
+      <div class="field wide"><label for="oLimit">Rows per request</label><select id="oLimit">
+        <option value="1000">1,000</option><option value="5000">5,000</option></select></div>
+    </form>
+    <p class="note" id="obsExtent"></p>
+    <div class="card reqs" id="obsReqs"></div>
+    <details class="reqs"><summary>Requests that filled the lists above</summary><div class="card reqs" id="obsListReqs"></div></details>
+    <div class="state" id="obsState" role="status"></div>
+    <div id="obsResults" hidden>
+      <div class="bar" id="obsPager"></div>
+      <figure class="card pad" id="obsFigure" aria-labelledby="obsTitle">
+        <h3 id="obsTitle"></h3>
+        <p class="note" id="obsNote"></p>
+        <div class="legend" id="obsLegend"></div>
+        <div class="plot" id="obsPlot"></div>
+      </figure>
+      <div class="bar"><h3>Rows in this chart</h3><button class="btn" type="button" id="obsCsv"></button></div>
+      <div class="card tablewrap tall" id="obsTable" tabindex="0" role="region" aria-label="Observations table"></div>
+    </div>
+  </section>
+
+  <section id="crab" aria-label="Crab survey" hidden>
+    <p class="lead">Tows of the NOAA bottom-trawl survey near the river mouth, with the Dungeness crab each one caught.
+      Tows that caught none are listed with a zero.</p>
+    <form class="card" id="crabForm">
+      <div class="field"><label for="cYear">Survey year</label><select id="cYear"></select></div>
+    </form>
+    <div class="card reqs" id="crabReqs"></div>
+    <details class="reqs"><summary>Requests that filled the list of years</summary><div class="card reqs" id="crabListReqs"></div></details>
+    <div class="state" id="crabState" role="status"></div>
+    <div id="crabResults" hidden>
+      <div class="tiles" id="crabTotals"></div>
+      <div class="bar" id="crabPager"></div>
+      <div class="card tablewrap" id="crabTable" tabindex="0" role="region" aria-label="Tows table"></div>
+      <p class="note">"No crab" is a real zero: the survey's catches of that year are stored and hold none for the tow. "Not known" means no
+        catch of that year is stored, which is not zero. An average has to count the zeros and leave out the unknown tows. The rating is the
+        survey's own; no tow is left out for it.</p>
+    </div>
+  </section>
+</main>
+
+<script>
+'use strict';
+/* Everything on this page comes from the API's own JSON routes. Text from the API is only ever added
+   as text (append and textContent), never as HTML. */
+
+const byId = id => document.getElementById(id);
+const el = (tag, attrs = {}, ...children) => {
+  const node = document.createElement(tag);
+  for (const [k, v] of Object.entries(attrs)) if (v !== null && v !== undefined) node.setAttribute(k, v);
+  node.append(...children.filter(c => c !== null && c !== undefined).map(c => c instanceof Node ? c : String(c)));
+  return node;
+};
+const svgEl = (tag, attrs = {}, text) => {
+  const node = document.createElementNS('http://www.w3.org/2000/svg', tag);
+  for (const [k, v] of Object.entries(attrs)) node.setAttribute(k, v);
+  if (text !== undefined) node.textContent = text;
+  return node;
+};
+const num = (v, most = 0) => v.toLocaleString('en-US', { maximumFractionDigits: most });
+const reading = v => num(v, Math.abs(v) >= 100 ? 0 : Math.abs(v) >= 10 ? 1 : 3);
+const many = (n, one, more) => `${num(n)} ${n === 1 ? one : more || one + 's'}`;
+const UNITS = { 'm3/s': 'm³/s', deg_true: '° true', fraction: '' };
+const unitText = u => u in UNITS ? UNITS[u] : u;
+const words = name => { const s = String(name).replaceAll('_', ' '); return s[0].toUpperCase() + s.slice(1); };
+const day = iso => iso ? iso.slice(0, 10) : '';
+/* 2025-08-03 19:21, with seconds only when there are some. */
+const minute = iso => iso.slice(0, 16).replace('T', ' ');
+const when = iso => iso.slice(17, 19) === '00' ? minute(iso) : iso.slice(0, 19).replace('T', ' ');
+const synthetic = row => row.data_origin === 'synthetic' ? el('span', { class: 'badge' }, 'Synthetic') : null;
+const icon = (kind, sign) => el('span', { class: 'ic ' + kind, 'aria-hidden': 'true' }, sign);
+
+function table(heads, rows) {
+  const line = el('tr');
+  for (const [text, cls] of heads) line.append(el('th', { class: cls, scope: 'col' }, text));
+  return el('table', {}, el('thead', {}, line), el('tbody', {}, ...rows));
+}
+const tile = (label, text, note) => el('div', { class: 'card tile' }, el('div', { class: 'label' }, label), el('div', { class: 'value' }, text),
+  note ? el('small', {}, note) : null);
+
+/* ---------- requests ---------- */
+
+class ApiError extends Error {
+  constructor(status, error = {}) { super(error.message || ''); this.status = status; this.parameter = error.parameter; }
+}
+
+/* GET one route, and show the exact request in `box` with a link that opens its JSON. */
+async function get(box, path, params = {}, { refill = true } = {}) {
+  const query = new URLSearchParams();
+  for (const [k, v] of Object.entries(params)) if (v !== '' && v !== null && v !== undefined) query.set(k, v);
+  if (byId('synthetic').checked && path !== '/health' && path !== '/variables') query.set('include_synthetic', 'true');
+  const url = path + (query.size ? '?' + query : '');
+  const took = el('span', { class: 'took' }, 'waiting');
+  const line = el('div', { class: 'req' }, el('code', {}, 'GET ' + url), took,
+    el('a', { href: url, target: '_blank', rel: 'noopener' }, 'Open the JSON'));
+  if (refill) box.replaceChildren(line); else box.append(line);
+  const started = performance.now();
+  let response, body;
+  try {
+    response = await fetch(url);
+    body = await response.json();
+  } catch {
+    took.textContent = 'no answer';
+    throw new ApiError(0);
+  }
+  took.textContent = `${response.status}, ${num(performance.now() - started)} ms`;
+  if (!response.ok) throw new ApiError(response.status, body.error);
+  return body;
+}
+
+function plainError(error) {
+  if (!(error instanceof ApiError)) return 'Something went wrong in this page: ' + error.message;
+  if (error.status === 0) return 'The API did not answer. Check that its server is still running.';
+  if (error.status === 503) return 'The database is not reachable, so there is nothing to show. Start it (for the local one: scripts/pg_local.sh start).';
+  if (error.status === 400) return `The API refused this request${error.parameter ? ` because of "${error.parameter}"` : ''}: ${error.message}.`;
+  if (error.status === 404) return 'The API has no such record.';
+  return 'The API could not complete this request. Its log names the kind of error.';
+}
+
+/* Run one load of a view: `work` asks for what it needs and returns the function that shows it. The newest load wins,
+   and only the one that kept the view to its end returns true.
+   `work` asks only through its own `ask`, which stops it as soon as a newer load has started. So whatever runs after an
+   answer, filling a list included, belongs to the choice that is on the screen, and a late failure is dropped as well. */
+class Superseded extends Error {}
+const newest = {};
+async function load(view, work, state = byId(view + 'State'), results = byId(view + 'Results')) {
+  const turn = newest[view] = (newest[view] || 0) + 1;
+  const ask = async (...request) => {
+    const answer = await get(...request).catch(error => { if (newest[view] === turn) throw error; });
+    if (newest[view] !== turn) throw new Superseded();
+    return answer;
+  };
+  state.className = 'state';
+  state.replaceChildren('Loading…');
+  results.classList.add('busy');
+  results.inert = true;                                 // its buttons belong to the answer before this one
+  try {
+    const show = await work(ask);
+    state.replaceChildren();
+    results.hidden = false;
+    show();
+  } catch (error) {
+    if (error instanceof Superseded) return false;      // the newer load has the view now
+    results.hidden = true;
+    showFailure(state, error, () => load(view, work, state, results));
+  }
+  results.classList.remove('busy');
+  results.inert = false;
+  return true;
+}
+function showFailure(state, error, retry) {
+  const again = el('button', { class: 'btn', type: 'button' }, 'Try again');
+  again.addEventListener('click', retry);
+  state.className = 'state error';
+  state.replaceChildren(plainError(error), ...(error.status === 400 ? [] : [again]));        // the same request is refused again
+}
+
+/* A list that depends on a choice is emptied when that choice changes, and an empty list is one still to be asked for.
+   So a request that failed or was overtaken is made again by the next load, and never passes for "nothing stored". */
+const lastChoice = new Map();
+function empty(select) {
+  if (select.value) lastChoice.set(select, select.value);
+  fill(select, []);
+}
+function fill(select, options, first) {
+  const wanted = lastChoice.get(select) || first;
+  select.replaceChildren(...options.map(([value, text]) => el('option', { value }, text)));
+  if (options.some(([value]) => value === wanted)) select.value = wanted;
+  select.disabled = options.length === 0;
+}
+
+/* "1,000 of 8,640 rows (1 to 1,000)" and, when there is more than one page, the buttons to turn it. */
+function pager(box, page, noun, go) {
+  const last = page.offset + page.items.length;
+  const text = page.items.length === page.total ? many(page.total, noun)
+    : `${num(page.items.length)} of ${many(page.total, noun)} (${num(page.offset + 1)} to ${num(last)})`;
+  box.replaceChildren(el('h3', {}, text));
+  if (page.total <= page.limit && page.offset === 0) return;
+  const back = el('button', { class: 'btn', type: 'button' }, `Previous ${num(page.limit)}`);
+  const next = el('button', { class: 'btn', type: 'button' }, `Next ${num(page.limit)}`);
+  back.disabled = page.offset === 0;
+  next.disabled = last >= page.total;
+  back.addEventListener('click', () => go(Math.max(0, page.offset - page.limit)));
+  next.addEventListener('click', () => go(page.offset + page.limit));
+  box.append(el('div', { class: 'btns' }, back, next));
+}
+
+/* ---------- overview ---------- */
+
+/* Every part is on the screen at once and gets its number with its own answer: counting the rows takes longest. */
+function loadOverview() {
+  const box = byId('overviewReqs'), state = byId('overviewState');
+  box.replaceChildren();
+  return load('overview', async ask => () => {
+    const part = async (path, params, nodes, show) => {
+      const say = text => nodes.forEach(node => node.replaceChildren(el('span', { class: 'wait' }, text)));
+      say('Loading…');
+      try {
+        show(await ask(box, path, params, { refill: false }));
+      } catch (error) {
+        if (error instanceof Superseded) return;
+        say('Not available');
+        showFailure(state, error, loadOverview);
+      }
+    };
+    const numbers = {}, tiles = [['rows', 'Observation rows'], ['stations', 'Stations', 'each survey tow counts as one'], ['tows', 'Survey tows'],
+      ['scenes', 'Satellite scenes'], ['variables', 'Variables']];
+    byId('counts').replaceChildren(...tiles.map(([name, label, note]) => {
+      const card = tile(label, '', note);
+      numbers[name] = card.children[1];
+      return card;
+    }));
+    const total = name => answer => numbers[name].replaceChildren(num(answer.total));
+    part('/health', {}, [byId('health')], health => byId('health').replaceChildren(el('span', { class: 'status' }, icon('', '✓'),
+      `The database is up, with ${many(health.database.migrations_applied, 'schema migration')} applied. The API can only read it.`)));
+    part('/stations', { limit: 1 }, [numbers.stations], total('stations'));
+    part('/dungeness-tows', { limit: 1 }, [numbers.tows], total('tows'));
+    part('/scenes', { limit: 1 }, [numbers.scenes], total('scenes'));
+    part('/variables', {}, [numbers.variables], total('variables'));
+    part('/sources', {}, [numbers.rows, byId('sources')], sources => {
+      numbers.rows.replaceChildren(num(sources.items.reduce((n, s) => n + s.observations, 0)));
+      byId('sources').replaceChildren(table([['Source'], ['Newest reading'], ['Rows', 'num'], ['Stations', 'num']], sources.items.map(s =>
+        el('tr', {}, el('td', { class: 'wrap' }, s.title || s.source_id, synthetic(s), el('small', {}, s.source_id)),
+          el('td', { class: 'time' }, s.newest_reading_utc ? day(s.newest_reading_utc) : s.observations ? 'Predictions only' : 'No observations'),
+          el('td', { class: 'num' }, num(s.observations)), el('td', { class: 'num' }, num(s.stations))))));
+    });
+  });
+}
+
+/* ---------- scenes ---------- */
+
+const CONDITION = { discharge: 'River discharge, instantaneous', discharge_tidally_filtered: 'River discharge, tidally filtered' };
+const matched = (scene, name) => scene.conditions.find(c => c.variable === name && c.matched);
+
+const sceneForm = byId('sceneForm');
+function loadScenes(offset = 0) {
+  if (!sceneForm.reportValidity()) return;
+  const filters = Object.fromEntries(new FormData(sceneForm));
+  return load('scene', async ask => {
+    const page = await ask(byId('sceneReqs'), '/scenes', { ...filters, limit: 50, offset: offset || '' });
+    return () => {
+      newest.detail = (newest.detail || 0) + 1;                 // drop a scene that is still loading
+      pager(byId('scenePager'), page, 'scene', loadScenes);
+      byId('sceneList').replaceChildren(page.items.length ? table(
+        [['Image taken (UTC)'], ['Checks'], ['Tide'], ['Tidally filtered discharge (m³/s)', 'num'], ['Season']], page.items.map(sceneRow))
+        : el('p', { class: 'pad' }, 'No scene matches every filter. Clear one, or widen a range.'));
+      byId('sceneDetail').hidden = !page.items.length;
+      byId('sceneDetail').replaceChildren(el('p', { class: 'sub' }, 'Choose a scene to see the station readings matched to it and the checks it passed or failed.'));
+    };
+  });
+}
+
+function sceneRow(scene) {
+  const flow = matched(scene, 'discharge_tidally_filtered');
+  const tide = scene.tide_changes.find(t => t.station_id === matched(scene, 'water_level')?.station_id) || scene.tide_changes[0];
+  const pick = el('button', { class: 'pickbtn', type: 'button' }, minute(scene.acquired_utc));
+  const row = el('tr', { class: 'pick', 'aria-selected': 'false' }, el('td', {}, pick, synthetic(scene)), el('td', {}, verdict(scene)),
+    el('td', {}, tide?.direction ? words(tide.direction) : 'Not recorded'),
+    el('td', { class: 'num' }, flow ? reading(flow.value) : 'no match'), el('td', {}, words(scene.season)));
+  row.addEventListener('click', () => showScene(scene, row));
+  return row;
+}
+
+function verdict(scene) {
+  const failed = scene.failed_checks.length;
+  if (scene.usable_by_automated_criteria === null) return el('span', { class: 'status' }, icon('open', '?'), 'No result');
+  return failed ? el('span', { class: 'status' }, icon('bad', '✕'), `${failed} of ${scene.checks_recorded} failed`)
+    : el('span', { class: 'status' }, icon('', '✓'), `All ${scene.checks_recorded} passed`);
+}
+
+async function showScene(summary, row) {
+  const box = byId('sceneDetail');
+  for (const other of row.parentNode.children) other.setAttribute('aria-selected', String(other === row));
+  const reqs = el('div', { class: 'card reqs' });
+  const state = el('p', { role: 'status' }), body = el('div');
+  const back = el('button', { class: 'btn', type: 'button', id: 'sceneBack' }, 'Back to the list');
+  back.addEventListener('click', () => { row.scrollIntoView({ block: 'center' }); row.querySelector('button').focus({ preventScroll: true }); });
+  box.replaceChildren(el('h3', {}, `Scene of ${minute(summary.acquired_utc)} UTC`, synthetic(summary)),
+    el('small', {}, `${summary.provider}, ${summary.provider_scene_id}`), reqs, state, body, back);
+  /* In one column the scene is below the list; in two, its top may have been scrolled away. */
+  const reveal = getComputedStyle(back).display !== 'none' || box.getBoundingClientRect().top < 0;
+  const done = await load('detail', async ask => {
+    const scene = await ask(reqs, `/scenes/${encodeURIComponent(summary.provider)}/${encodeURIComponent(summary.provider_scene_id)}`);
+    return () => body.replaceChildren(...sceneDetail(scene));
+  }, state, body);
+  if (done && reveal) box.scrollIntoView({ block: 'start' });     // only now is the page long enough to scroll there
+}
+
+function sceneDetail(scene) {
+  const review = { pending: 'No person has reviewed this image yet.', accepted: 'A person reviewed this image and accepted it.',
+    rejected: 'A person reviewed this image and rejected it.' }[scene.manual_review_status] || '';
+  const checks = [...scene.checks].sort((a, b) => a.passed - b.passed);
+  return [
+    el('h4', {}, 'Pictures made from the image'),
+    picture(scene, '/app/scene-preview', 'Water index map', 'Map of the water index over the river mouth for this scene.',
+      'It is a map of the water index (NDWI), not a photograph. Green: above 0, counted as water, with a black outline. Brown: below 0. ' +
+      'Paler: closer to 0. White: left out by the quality mask, or outside the study area. The index is an unvalidated proxy.'),
+    picture(scene, '/app/scene-mask', 'Quality mask', 'Map of the same area that shows which pixels were kept and which were left out.',
+      'Blue: cloud-free water, by the same index. Tan: cloud-free, not water. Grey: left out (cloud, shadow, dark area, snow or an unusable value). ' +
+      'White: outside the study area. "Clear" in the picture\'s own legend means cloud-free.'),
+    el('h4', {}, 'Station readings matched to the image'),
+    el('div', { class: 'tablewrap tight', tabindex: '0', role: 'region', 'aria-label': 'Matched readings' },
+      table([['Condition and station'], ['Value', 'num'], ['Time from image']], scene.conditions.map(c => conditionRow(c, scene)))),
+    el('h4', {}, 'Tide before the image'),
+    ...(scene.tide_changes.length ? scene.tide_changes.map(tideLine) : [el('p', {}, 'No tide change is recorded.')]),
+    el('h4', {}, 'Automated checks'),
+    el('ul', { class: 'checks' }, ...checks.map(c => {
+      const [title, why] = checkText(c.check_name, c.passed, scene);
+      return el('li', {}, c.passed ? icon('', '✓') : icon('bad', '✕'), el('div', {}, `${c.passed ? 'Passed' : 'Failed'}: ${title}`, el('small', {}, why)));
+    })),
+    el('p', { class: 'note' }, 'These are minimum checks run by a program. ' + review),
+    el('h4', {}, 'Caveat stored with the scene'),
+    el('p', { class: 'caveat' }, scene.scientific_caveat || 'None is stored.'),
+    el('p', { class: 'note' }, 'The record also holds reflectance values. They are unvalidated proxies, so this page does not put them next to station readings; the JSON has them under "features". ',
+      scene.attribution),
+  ];
+}
+
+/* One picture of a scene with its caption, linked to its full size. If it does not load, say why. */
+function picture(scene, route, title, alt, caption) {
+  const query = new URLSearchParams({ provider: scene.provider, provider_scene_id: scene.provider_scene_id });
+  if (byId('synthetic').checked) query.set('include_synthetic', 'true');
+  const url = `${route}?${query}`, img = el('img', { alt, width: 1350, height: 900 });
+  const box = el('figure', { class: 'picture' }, el('a', { href: url, target: '_blank', rel: 'noopener' }, img),
+    el('figcaption', {}, el('b', {}, title + '. '), caption, ' ', el('a', { href: url, target: '_blank', rel: 'noopener' }, 'Open full size')));
+  img.addEventListener('error', async () => {
+    let status = 0;
+    try { status = (await fetch(url, { method: 'HEAD' })).status; } catch { /* no answer: 0 */ }
+    box.replaceChildren(el('p', { class: 'note' }, `${title}: ` + (status === 404 ? 'no picture is stored for this scene.'
+      : status === 200 ? 'the picture could not be shown.' : plainError(new ApiError(status)))));
+  });
+  img.src = url;
+  return box;
+}
+
+function conditionRow(c, scene) {
+  const notes = [`Station ${c.station_id}, ${c.source_id}`];
+  if (c.vertical_datum) notes.push(`height above ${c.vertical_datum}`);
+  if (c.matched && c.variable.startsWith('discharge') && c.value < 0) notes.push('negative: the tide ran upstream');
+  const name = el('td', { class: 'wrap' }, CONDITION[c.variable] || words(c.variable), el('small', {}, notes.join('; ')));
+  if (!c.matched) {
+    const sent = c.records_returned === null ? '' : c.records_returned === 0 ? ' The provider sent no rows.'
+      : ` The provider sent ${many(c.records_returned, 'row')}, ${num(c.non_null_records || 0)} with a value.`;
+    return el('tr', {}, name, el('td', { class: 'num' }, 'No match'), el('td', { class: 'wrap' },
+      el('small', {}, `No reading with a value within ${num(c.tolerance_minutes)} min.${sent}${c.error ? ` Recorded error: ${c.error}.` : ''}`)));
+  }
+  const after = Date.parse(c.matched_timestamp_utc) >= Date.parse(scene.acquired_utc);
+  return el('tr', {}, name, el('td', { class: 'num' }, `${reading(c.value)} ${unitText(c.unit)}`),
+    el('td', {}, `${num(c.offset_minutes, 1)} min ${after ? 'after' : 'before'}`, el('small', {}, `at ${when(c.matched_timestamp_utc).slice(11)} UTC`)));
+}
+
+function tideLine(t) {
+  if (t.change.value === null) return el('p', {}, `Station ${t.station_id}: a reading is missing, so the change is not known.`);
+  const moved = `${num(Math.abs(t.change.value), 2)} ${t.change.unit}`;
+  return el('p', {}, `Station ${t.station_id}: ${t.direction}, ${t.change.value < 0 ? 'down' : 'up'} ${moved} in ${num(t.lookback_hours, 1)} h.`);
+}
+
+/* What each check means, with the numbers the API returns for it. */
+function checkText(name, passed, scene) {
+  const limits = scene.usability_thresholds, values = scene.features?.values || {};
+  const shown = m => m && m.value !== null ? num(m.value, 3) : 'not recorded';
+  const near = (...names) => {
+    const found = scene.conditions.filter(c => names.includes(c.variable));
+    const hits = found.filter(c => c.matched);
+    return hits.length ? `Matched ${hits.map(c => (CONDITION[c.variable] || words(c.variable)).toLowerCase()).join(' and ')}.`
+      : `No reading with a value was close enough in time${found.length ? ` (limit ${num(found[0].tolerance_minutes)} min)` : ''}.`;
+  };
+  switch (name) {
+    case 'clear_water_fraction_at_least_minimum':
+      return ['enough of the area is water seen without cloud', `Cloud-free water fraction ${shown(scene.clear_water_fraction)}, minimum ${shown(limits.min_clear_water_fraction)}.`];
+    case 'water_pixels_at_least_minimum':
+      return ['enough water pixels', `${shown(values.water_pixel_count)} pixels, minimum ${shown(limits.min_water_pixels)}.`];
+    case 'red_and_green_medians_present': return ['red and green values could be computed', passed ? 'Both are stored.' : 'At least one is missing.'];
+    case 'tile_covers_aoi': return ['the image covers the study area', `Fraction covered: ${shown(values.tile_coverage_of_aoi)}.`];
+    case 'water_level_matched': return ['a water level reading at the time of the image', near('water_level')];
+    case 'wind_matched': return ['a wind reading at the time of the image', near('wind_speed')];
+    case 'discharge_matched': return ['a river discharge reading at the time of the image', near('discharge', 'discharge_tidally_filtered')];
+    case 'offshore_haze_measure_within_limit':
+      return ['little haze or glare over the offshore water', passed ? 'The haze measure is within its limit. Some haze or glare can remain.'
+        : 'The haze measure is above its limit, or too little cloud-free offshore water was in view to judge. Haze, thin cloud and sun glint all raise it, and the check cannot tell which. The API stores the result, not the measured value.'];
+    default: return [words(name).toLowerCase(), `Recorded as ${name}.`];
+  }
+}
+
+let typing;
+sceneForm.addEventListener('submit', ev => ev.preventDefault());
+sceneForm.addEventListener('change', () => { clearTimeout(typing); typing = setTimeout(loadScenes, 0); });
+sceneForm.addEventListener('reset', () => setTimeout(loadScenes, 0));                  // after the fields are empty
+
+/* ---------- observations ---------- */
+
+const FLAGS = { out_of_plausible_range: 'Outside plausible range', null_value: 'No value', no_range_defined: 'No range set', pass: 'In range' };
+/* Which of a source's own quality flags mean "bad": the server writes BAD_FLAGS of ingest/dashboard.py here. */
+const BAD_FLAGS = __BAD_FLAGS__;
+const outside = row => row.screen_flag === 'out_of_plausible_range';
+const calledBad = row => (BAD_FLAGS[row.source_id] || []).includes(row.quality_flag);
+const isEvent = kind => kind.startsWith('event_');
+const COLORS = ['var(--s1)', 'var(--s2)', 'var(--s3)', 'var(--s4)'];
+const obs = { source: byId('oSource'), station: byId('oStation'), variable: byId('oVariable'), pick: byId('oSeries'), start: byId('oStart'),
+  end: byId('oEnd'), limit: byId('oLimit'), names: new Map(), series: null, page: null };
+
+/* Each list depends on the one before it: source, then station, then its series. */
+const LISTS = { source: () => empty(obs.source), station: () => empty(obs.station), series: () => { obs.series = null; empty(obs.variable); fillDepths(); } };
+function emptyFrom(first) {
+  const names = Object.keys(LISTS);
+  for (const name of names.slice(names.indexOf(first))) LISTS[name]();
+}
+async function fillSources(ask) {
+  const { items } = await ask(byId('obsListReqs'), '/sources');
+  fill(obs.source, items.filter(s => s.observations).map(s => [s.source_id, s.title || s.source_id]), 'noaa_coops');
+}
+async function fillStations(ask) {
+  const all = [];
+  if (obs.source.value) for (let total = 1; all.length < total;) {
+    const page = await ask(byId('obsListReqs'), '/stations', { source_id: obs.source.value, offset: all.length || '' }, { refill: false });
+    total = page.total;
+    all.push(...page.items);
+    if (!page.items.length) break;
+  }
+  obs.names = new Map(all.map(s => [s.station_id, s.name ? `${s.name} (${s.station_id})` : s.station_id]));
+  fill(obs.station, [...obs.names]);
+}
+async function fillSeries(ask) {
+  const { items } = obs.station.value ? await ask(byId('obsListReqs'), '/series', { station_id: obs.station.value }, { refill: false }) : { items: [] };
+  /* /observations picks by dataset and depth, not by aggregation, so rows that differ only there are one series here. */
+  const found = new Map();
+  for (const s of items.filter(s => s.source_id === obs.source.value)) {
+    const key = JSON.stringify([s.variable, s.dataset, s.depth_m]), seen = found.get(key);
+    if (!seen) { found.set(key, { ...s, key }); continue; }
+    seen.observations += s.observations;
+    if (s.first_timestamp_utc < seen.first_timestamp_utc) seen.first_timestamp_utc = s.first_timestamp_utc;
+    if (s.last_timestamp_utc > seen.last_timestamp_utc) seen.last_timestamp_utc = s.last_timestamp_utc;
+  }
+  obs.series = [...found.values()];
+  fill(obs.variable, [...new Set(obs.series.map(s => s.variable))].map(v => [v, words(v)]), 'water_level');
+  fillDepths();
+}
+function fillDepths() {
+  fill(obs.pick, (obs.series || []).filter(s => s.variable === obs.variable.value).sort((a, b) => a.depth_m - b.depth_m)
+    .map(s => [s.key, `${s.depth_m === null ? 'Depth not stated' : num(s.depth_m, 2) + ' m'} (${s.dataset})`]));
+  firstWindow();
+}
+const extent = s => `Stored for this series: ${many(s.observations, 'row')} from ${day(s.first_timestamp_utc)} to ${day(s.last_timestamp_utc)}.`;
+/* Start at the newest days, with about as many as fit in one request. */
+function firstWindow() {
+  const s = chosen(), DAY = 86400000;
+  byId('obsExtent').textContent = s ? extent(s) : '';
+  for (const field of [obs.start, obs.end]) { field.disabled = !s; field.value = ''; }
+  if (!s) return;
+  const first = Date.parse(day(s.first_timestamp_utc)), last = Date.parse(day(s.last_timestamp_utc));
+  const stored = Math.round((last - first) / DAY) + 1;
+  const days = Math.max(1, Math.min(stored, 366, Math.floor(1000 * stored / s.observations)));
+  obs.start.value = day(new Date(last - (days - 1) * DAY).toISOString());
+  obs.end.value = day(s.last_timestamp_utc);
+}
+const chosen = () => (obs.series || []).find(s => s.key === obs.pick.value);
+
+/* `from` names the first list that the change made out of date; undefined keeps them all. */
+function loadObservations(from, offset = 0) {
+  if (from) emptyFrom(from);
+  else if (!byId('obsForm').reportValidity()) return;
+  byId('obsReqs').replaceChildren();
+  return load('obs', async ask => {
+    if (!obs.source.value) await fillSources(ask);
+    if (!obs.station.value) await fillStations(ask);
+    if (!obs.series) await fillSeries(ask);
+    const s = chosen();
+    if (!s) return () => {
+      byId('obsResults').hidden = true;
+      byId('obsState').replaceChildren(obs.source.value ? 'No observations are stored for this station.' : 'No observations are stored.');
+    };
+    const page = await ask(byId('obsReqs'), '/observations', { station_id: obs.station.value, variable: s.variable, start: obs.start.value,
+      end: obs.end.value, source_id: s.source_id, dataset: s.dataset, depth_min: s.depth_m, depth_max: s.depth_m, limit: obs.limit.value,
+      offset: offset || '' });
+    return () => showObservations(page, s);
+  });
+}
+
+/* `s` is the series that was asked for. All else comes from the answer, never from the lists, which may have moved on. */
+function showObservations(page, s) {
+  obs.page = page;
+  const rows = page.items, far = rows.filter(outside).length, bad = rows.filter(calledBad).length, marked = rows.filter(r => outside(r) || calledBad(r)).length;
+  const missing = rows.filter(r => r.value === null).length, made = rows.filter(r => r.data_origin === 'synthetic').length;
+  const kinds = kindsOf(page), datums = [...new Set(rows.map(r => r.vertical_datum).filter(Boolean))];
+  pager(byId('obsPager'), page, 'row', next => loadObservations(undefined, next));
+  byId('obsFigure').hidden = !rows.length;
+  byId('obsTitle').textContent = `${words(page.variable)} (${unitText(page.unit) || 'fraction'})` + (s.depth_m === null ? '' : ` at ${num(s.depth_m, 2)} m depth`)
+    + `, ${obs.names.get(page.station_id) || page.station_id}` + (made ? made === rows.length ? ', synthetic rows' : ', partly synthetic rows' : '');
+  byId('obsCsv').textContent = `Download these ${many(rows.length, 'row')} as CSV`;
+  byId('obsCsv').disabled = !rows.length;
+  const gap = drawChart(page, kinds);
+  const reasons = [far ? `${num(far)} outside the plausible range` : '',
+    bad ? `${num(bad)} that the provider's own quality flag calls bad (flag ${BAD_FLAGS[page.items[0].source_id].join(' or ')})` : '',
+    far + bad > marked ? `${num(far + bad - marked)} for both reasons` : ''].filter(Boolean);
+  byId('obsNote').textContent = [datums.length ? `Heights are above ${datums.join(', ')}.` : '',
+    kinds.some(isEvent) ? 'Each point is one event. No line joins them, because nothing is stored for the time between.' : '',
+    kinds.every(isEvent) ? '' : `The line breaks where a value is missing${gap ? ` or more than ${gap} pass without a reading` : ''}. Nothing is filled in.`,
+    missing ? `${many(missing, 'row')} here ${missing === 1 ? 'has' : 'have'} no value.` : '',
+    marked ? `${many(marked, 'reading')} here ${marked === 1 ? 'is' : 'are'} marked, left out of the line and kept in the table: ${reasons.join(', ')}.` : ''].filter(Boolean).join(' ');
+  const instants = rows.every(r => r.time_basis === 'instant_utc');
+  byId('obsTable').replaceChildren(rows.length ? table([[instants ? 'Time (UTC)' : 'Date'], [`Value (${unitText(page.unit) || 'fraction'})`, 'num'], ['Plausibility'],
+    ['Provider flag'], ['Qualifier'], ['Aggregation']], rows.map(r => el('tr', { class: outside(r) || calledBad(r) ? 'flagged' : null },
+      el('td', { class: 'time' }, r.time_basis === 'instant_utc' ? when(r.timestamp_utc) : day(r.timestamp_utc), synthetic(r)),
+      el('td', { class: 'num' }, r.value === null ? 'none' : num(r.value, 4)),
+      el('td', {}, outside(r) ? el('span', { class: 'status' }, icon('bad', '✕'), FLAGS[r.screen_flag]) : FLAGS[r.screen_flag] || r.screen_flag),
+      el('td', {}, calledBad(r) ? el('span', { class: 'status' }, icon('bad', '✕'), `${r.quality_flag}, bad`) : r.quality_flag ?? ''), el('td', {}, r.qualifier ?? ''), el('td', {}, words(r.aggregation)))))
+    : el('p', { class: 'pad' }, `Nothing is stored between these dates. ${extent(s)}`));
+}
+const kindsOf = page => [...new Set(page.items.map(r => r.aggregation))].sort();
+
+function niceTicks(lo, hi, n = 4) {
+  if (lo === hi) { lo -= 1; hi += 1; }
+  const raw = (hi - lo) / n, mag = Math.pow(10, Math.floor(Math.log10(raw)));
+  const step = [1, 2, 2.5, 5, 10].map(m => m * mag).find(s => s >= raw * 0.999);
+  const ticks = [];
+  for (let v = Math.floor(lo / step + 1e-9) * step; v < hi + step * 0.999; v += step) ticks.push(+v.toPrecision(12));
+  return ticks;
+}
+const HOUR = 3600000, DAY = 24 * HOUR;
+function timeTicks(lo, hi, room) {
+  const utc = (ms, opts) => new Intl.DateTimeFormat('en-US', { timeZone: 'UTC', ...opts }).format(ms);
+  const step = [HOUR / 6, HOUR / 2, HOUR, 3 * HOUR, 6 * HOUR, 12 * HOUR, DAY, 2 * DAY, 7 * DAY, 14 * DAY].find(s => (hi - lo) / s <= room);
+  const out = [];
+  if (step) {
+    for (let t = Math.ceil(lo / step) * step; t <= hi; t += step)
+      out.push([t, t % DAY === 0 ? utc(t, { month: 'short', day: 'numeric' }) : utc(t, { hour: '2-digit', minute: '2-digit', hourCycle: 'h23' })]);
+    return out;
+  }
+  const every = [1, 2, 3, 6, 12].find(m => (hi - lo) / (30 * DAY * m) <= room) || 12, from = new Date(lo);
+  for (let m = from.getUTCMonth() + 1, t; (t = Date.UTC(from.getUTCFullYear(), m, 1)) <= hi; m++)
+    if (new Date(t).getUTCMonth() % every === 0) out.push([t, utc(t, { month: 'short', year: 'numeric' })]);
+  return out;
+}
+const span = ms => ms >= 2 * DAY ? `${num(ms / DAY, 1)} days` : ms >= 2 * HOUR ? `${num(ms / HOUR, 1)} hours` : `${num(Math.max(1, ms / 60000))} minutes`;
+/* A cross for a reading outside the plausible range, a square around one the provider calls bad; one reading can have both. */
+const cross = (x, y, r = 4) => `M${x - r} ${y - r}L${x + r} ${y + r}M${x - r} ${y + r}L${x + r} ${y - r}`;
+const square = (x, y, r = 4.5) => `M${x - r} ${y - r}h${2 * r}v${2 * r}h${-2 * r}z`;
+const markPath = d => svgEl('path', { d, fill: 'none', stroke: 'var(--critical)', 'stroke-width': 2 });
+
+/* Chart of one page of rows: one line per aggregation, or points alone for events. Returns the longest spacing a line bridges, in words. */
+function drawChart(page, kinds) {
+  const plot = byId('obsPlot'), legend = byId('obsLegend');
+  plot.replaceChildren();
+  legend.replaceChildren();
+  const rows = page.items.map(r => ({ r, t: Date.parse(r.timestamp_utc) }));
+  const drawn = rows.filter(p => p.r.value !== null);
+  const color = kind => COLORS[kinds.indexOf(kind)] || 'var(--ink-2)';
+  const usable = p => p.r.value !== null && !outside(p.r) && !calledBad(p.r);
+  const key = (mark, text) => { const s = svgEl('svg', { viewBox: '0 0 14 10' }); s.append(mark); legend.append(el('span', {}, s, text)); };
+  if (kinds.length > 1) for (const kind of kinds)
+    key(isEvent(kind) ? svgEl('circle', { cx: 7, cy: 5, r: 3, fill: color(kind) }) : svgEl('path', { d: 'M0 5H14', stroke: color(kind), 'stroke-width': 2 }), words(kind));
+  if (drawn.some(p => outside(p.r))) key(markPath(cross(7, 5)), 'Outside the plausible range');
+  if (drawn.some(p => calledBad(p.r))) key(markPath(square(7, 5, 3.5)), 'Marked bad by the provider');
+  if (!drawn.length) { plot.append(el('p', { class: 'state' }, rows.length ? 'Every row here is without a value.' : '')); return ''; }
+
+  const lines = kinds.filter(kind => !isEvent(kind)).map(kind => ({ kind, line: rows.filter(p => p.r.aggregation === kind) }));
+  const steps = lines.flatMap(({ line }) => line.slice(1).map((p, i) => p.t - line[i].t)).filter(s => s > 0).sort((a, b) => a - b);
+  const bridge = steps.length ? 2.5 * steps[steps.length >> 1] : 0;
+
+  /* The whole window when all of it is here, so an empty start or end shows as empty; otherwise this page's rows. */
+  const whole = page.items.length === page.total;
+  let x0 = whole ? Date.parse(page.start) : rows[0].t, x1 = whole ? Date.parse(page.end) : rows[rows.length - 1].t;
+  if (x0 === x1) { x0 -= HOUR; x1 += HOUR; }
+  const W = plot.clientWidth, H = 260, m = { t: 10, r: 14, b: 26, l: 54 }, iw = W - m.l - m.r, ih = H - m.t - m.b;
+  const ticks = niceTicks(Math.min(...drawn.map(p => p.r.value)), Math.max(...drawn.map(p => p.r.value)));
+  const y0 = ticks[0], y1 = ticks[ticks.length - 1];
+  const X = t => m.l + (t - x0) / (x1 - x0) * iw, Y = v => m.t + (1 - (v - y0) / (y1 - y0)) * ih;
+  const svg = svgEl('svg', { viewBox: `0 0 ${W} ${H}`, height: H, role: 'img', tabindex: '0',
+    'aria-label': `Chart: ${byId('obsTitle').textContent}. The left and right arrow keys read one row at a time; the table below has every row.` });
+  for (const v of ticks) {
+    svg.append(svgEl('line', { x1: m.l, x2: m.l + iw, y1: Y(v), y2: Y(v), stroke: v === y0 ? 'var(--axis)' : 'var(--grid)' }),
+      svgEl('text', { x: m.l - 8, y: Y(v) + 4, 'text-anchor': 'end' }, num(v, 4)));
+  }
+  for (const [t, label] of timeTicks(x0, x1, Math.max(2, iw / 64)))
+    svg.append(svgEl('text', { x: X(t), y: H - 6, 'text-anchor': X(t) < m.l + 20 ? 'start' : X(t) > m.l + iw - 20 ? 'end' : 'middle' }, label));
+
+  lines.forEach(({ kind, line }) => {
+    let d = '', open = null;
+    line.forEach((p, k) => {
+      if (!usable(p)) { open = null; return; }
+      const at = `${X(p.t).toFixed(1)} ${Y(p.r.value).toFixed(1)}`, next = line[k + 1];
+      const joined = open !== null && p.t - open <= bridge;
+      d += (joined ? 'L' : 'M') + at;
+      open = p.t;
+      if (!joined && !(next && usable(next) && next.t - p.t <= bridge)) d += 'h0.01';   // a reading on its own is a dot
+    });
+    svg.append(svgEl('path', { d, fill: 'none', stroke: color(kind), 'stroke-width': 2, 'stroke-linejoin': 'round', 'stroke-linecap': 'round' }));
+  });
+  for (const p of drawn) {
+    const x = X(p.t), y = Y(p.r.value);
+    if (outside(p.r)) svg.append(markPath(cross(x, y)));
+    if (calledBad(p.r)) svg.append(markPath(square(x, y)));
+    if (isEvent(p.r.aggregation) && usable(p)) svg.append(svgEl('circle', { cx: x, cy: y, r: 3, fill: color(p.r.aggregation) }));
+  }
+
+  const hair = svgEl('line', { y1: m.t, y2: m.t + ih, stroke: 'var(--axis)', visibility: 'hidden' });
+  const dot = svgEl('circle', { r: 4.5, stroke: 'var(--surface)', 'stroke-width': 2, visibility: 'hidden' });
+  const tip = el('div', { class: 'tip', role: 'status', hidden: '' });
+  svg.append(hair, dot);
+  let at = drawn.length - 1;
+  const point = i => {
+    at = i;
+    const { r, t } = drawn[i];
+    for (const [k, v] of [['x1', X(t)], ['x2', X(t)], ['visibility', 'visible']]) hair.setAttribute(k, v);
+    for (const [k, v] of [['cx', X(t)], ['cy', Y(r.value)], ['fill', usable(drawn[i]) ? color(r.aggregation) : 'var(--critical)'], ['visibility', 'visible']]) dot.setAttribute(k, v);
+    tip.replaceChildren(el('b', {}, `${num(r.value, 4)} ${unitText(r.unit)}`),
+      el('div', {}, r.time_basis === 'instant_utc' ? when(r.timestamp_utc) + ' UTC' : day(r.timestamp_utc)),
+      ...[kinds.length > 1 ? words(r.aggregation) : '', outside(r) ? FLAGS[r.screen_flag] : '', calledBad(r) ? `Marked bad by the provider (flag ${r.quality_flag})` : '',
+        r.data_origin === 'synthetic' ? 'Synthetic' : ''].filter(Boolean).map(line => el('div', {}, line)));
+    tip.hidden = false;
+    const w = tip.offsetWidth;
+    tip.style.left = Math.max(0, X(t) + 14 + w > W ? X(t) - w - 14 : X(t) + 14) + 'px';
+    tip.style.top = m.t + 'px';
+  };
+  const leave = () => { hair.setAttribute('visibility', 'hidden'); dot.setAttribute('visibility', 'hidden'); tip.hidden = true; };
+  svg.addEventListener('pointermove', ev => {
+    const t = x0 + (ev.clientX - svg.getBoundingClientRect().left - m.l) / iw * (x1 - x0);
+    let a = 0, b = drawn.length - 1;
+    while (b - a > 1) { const mid = (a + b) >> 1; if (drawn[mid].t < t) a = mid; else b = mid; }
+    point(Math.abs(drawn[a].t - t) <= Math.abs(drawn[b].t - t) ? a : b);
+  });
+  svg.addEventListener('pointerleave', leave);
+  svg.addEventListener('blur', leave);
+  svg.addEventListener('keydown', ev => {
+    const move = { ArrowLeft: -1, ArrowRight: 1 }[ev.key];
+    if (!move) return;
+    ev.preventDefault();
+    point(tip.hidden ? at : Math.min(drawn.length - 1, Math.max(0, at + move)));
+  });
+  plot.append(svg, tip);
+  return bridge ? span(bridge) : '';
+}
+
+function csvOf(page) {
+  const names = ['station_id', 'variable', ...Object.keys(page.items[0]).filter(k => k !== 'variable')];
+  const cell = v => v === null || v === undefined ? '' : /[",\r\n]/.test(v) ? '"' + String(v).replaceAll('"', '""') + '"' : String(v);
+  return [names, ...page.items.map(r => names.map(n => n === 'station_id' || n === 'variable' ? page[n] : r[n]))]
+    .map(row => row.map(cell).join(',')).join('\r\n') + '\r\n';
+}
+byId('obsCsv').addEventListener('click', () => {
+  const page = obs.page, url = URL.createObjectURL(new Blob([csvOf(page)], { type: 'text/csv' }));
+  const name = [page.station_id, page.variable, page.items[0].dataset, day(page.start), `rows-${page.offset + 1}-${page.offset + page.items.length}`].join('_');
+  el('a', { href: url, download: name.replace(/[^\w.-]+/g, '-') + '.csv' }).click();
+  setTimeout(() => URL.revokeObjectURL(url), 10000);
+});
+byId('obsForm').addEventListener('submit', ev => ev.preventDefault());
+obs.source.addEventListener('change', () => loadObservations('station'));
+obs.station.addEventListener('change', () => loadObservations('series'));
+obs.variable.addEventListener('change', () => { fillDepths(); loadObservations(); });
+obs.pick.addEventListener('change', () => { firstWindow(); loadObservations(); });
+for (const field of [obs.start, obs.end]) field.addEventListener('change', () => { if (obs.start.value && obs.end.value) loadObservations(); });
+obs.limit.addEventListener('change', () => loadObservations());
+let resizing;
+window.addEventListener('resize', () => {
+  clearTimeout(resizing);
+  resizing = setTimeout(() => { if (obs.page && !byId('observations').hidden && !byId('obsResults').hidden) drawChart(obs.page, kindsOf(obs.page)); }, 150);
+});
+
+/* ---------- crab survey ---------- */
+
+const CATCH = { caught: 'Caught crab', zero_inferred: 'No crab', unknown: 'Not known' };
+
+function loadCrab(refill, offset = 0) {
+  const year = byId('cYear');
+  if (refill) empty(year);
+  return load('crab', async ask => {
+    if (!year.value) {
+      /* Tows come in order of date, so the first and the last one give the range of years. */
+      const first = await ask(byId('crabListReqs'), '/dungeness-tows', { limit: 1 });
+      if (first.total === 0) return () => { byId('crabResults').hidden = true; byId('crabState').replaceChildren('No survey tows are stored.'); };
+      const last = await ask(byId('crabListReqs'), '/dungeness-tows', { limit: 1, offset: first.total - 1 }, { refill: false });
+      const years = [];
+      for (let y = +last.items[0].tow_date.slice(0, 4); y >= +first.items[0].tow_date.slice(0, 4); y--) years.push([String(y), String(y)]);
+      fill(year, years);
+    }
+    const page = await ask(byId('crabReqs'), '/dungeness-tows', { year: year.value, offset: offset || '' });
+    return () => {
+      byId('crabTotals').replaceChildren(...Object.entries(page.tows_by_catch_status).map(([status, n]) =>
+        tile({ caught: 'Tows that caught crab', zero_inferred: 'Tows with no crab, counted as zero', unknown: 'Tows whose catch is not known' }[status] || words(status), num(n))));
+      pager(byId('crabPager'), page, 'tow', next => loadCrab(false, next));
+      const amount = (tow, name, most) => el('td', { class: 'num' }, tow[name + '_filled'] !== null ? num(tow[name + '_filled'], most)
+        : tow.catch_status === 'unknown' ? 'not known' : 'not recorded');
+      byId('crabTable').replaceChildren(page.items.length ? table([['Tow date'], ['Catch'], ['Crabs', 'num'], ['Weight (kg)', 'num'], ['Per area (kg/ha)', 'num'],
+        ['Depth (m)', 'num'], ['Survey rating'], ['Tow']], page.items.map(tow =>
+          el('tr', {}, el('td', { class: 'time' }, tow.tow_date, synthetic(tow)), el('td', {}, CATCH[tow.catch_status] || words(tow.catch_status)),
+            amount(tow, 'crab_count', 0), amount(tow, 'crab_weight_kg', 2), amount(tow, 'crab_cpue_kg_per_ha', 2),
+            el('td', { class: 'num' }, tow.depth_m === null ? 'not known' : num(tow.depth_m)), el('td', {}, tow.performance ?? ''), el('td', { class: 'time' }, tow.trawl_id)))) : el('p', { class: 'pad' }, 'No tows are stored for this year.'));
+    };
+  });
+}
+byId('crabForm').addEventListener('submit', ev => ev.preventDefault());
+byId('cYear').addEventListener('change', () => loadCrab(false));
+
+/* ---------- views ---------- */
+
+const VIEWS = { overview: loadOverview, scenes: () => loadScenes(), observations: () => loadObservations('source'), crab: () => loadCrab(true) };
+const loaded = new Set();
+function route() {
+  const id = location.hash.slice(1) in VIEWS ? location.hash.slice(1) : 'overview';
+  for (const name of Object.keys(VIEWS)) byId(name).hidden = name !== id;
+  for (const link of document.querySelectorAll('nav a')) {
+    if (link.getAttribute('href') === '#' + id) link.setAttribute('aria-current', 'page'); else link.removeAttribute('aria-current');
+  }
+  window.scrollTo(0, 0);
+  if (!loaded.has(id)) { loaded.add(id); VIEWS[id](); }
+}
+window.addEventListener('hashchange', route);
+byId('synthetic').addEventListener('change', () => { loaded.clear(); route(); });
+route();
+</script>
+</body>
+</html>

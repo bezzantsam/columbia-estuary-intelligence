@@ -229,7 +229,7 @@ both. Manual review is pending on all 30.
 
 ## 8. Limitations
 
-- The API is local, single-threaded and unauthenticated (`API_REFERENCE.md` §1).
+- The API is local, uses one thread per request and is unauthenticated (`API_REFERENCE.md` §1).
 - The discharge station is about 56 km upstream of the area of interest
   (`results/first_scenes/README.md`); the system stores the station with each value and offers no
   interpretation.

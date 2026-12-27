@@ -1,0 +1,429 @@
+/* The explorer page's own script, run whole under node against an API that these cases control.
+   Called by test_explorer_page_script.py: "node explorer_page_cases.js" lists the cases, and
+   "node explorer_page_cases.js <case>" runs one, with {script, tree} on stdin.
+
+   There is no browser here. The first part is the small piece of one that the page uses; the second is a made-up
+   API (every name and number in it is invented) whose answers can be held back or made to fail; then the cases.
+   They look at what the page shows and asks, not at its functions, so they still hold when the code is rearranged. */
+'use strict';
+const assert = require('node:assert/strict');
+const vm = require('node:vm');
+
+/* ---------- the piece of a browser ---------- */
+
+let scrolled = 0;                                                    // how often the page moved something into view
+
+class Node {
+  constructor() { this.childNodes = []; this.parentNode = null; }
+  remove() { if (this.parentNode) this.parentNode.childNodes = this.parentNode.childNodes.filter(c => c !== this); this.parentNode = null; }
+  append(...nodes) {
+    for (const n of nodes) { const node = n instanceof Node ? n : new Text(String(n)); node.remove(); node.parentNode = this; this.childNodes.push(node); }
+  }
+  replaceChildren(...nodes) { for (const c of [...this.childNodes]) c.remove(); this.append(...nodes); }
+  get textContent() { return this.childNodes.map(c => c.textContent).join(''); }
+  set textContent(text) { this.replaceChildren(...(text === '' ? [] : [String(text)])); }
+}
+class Text extends Node {
+  constructor(text) { super(); this.text = text; }
+  get textContent() { return this.text; }
+}
+class Element extends Node {
+  constructor(tag) {
+    super();
+    Object.assign(this, { tag, attrs: {}, listeners: {}, style: {}, dirty: undefined, checked: false, clientWidth: 900, offsetWidth: 100 });
+    const names = () => (this.attrs.class || '').split(' ').filter(Boolean);
+    this.classList = { contains: n => names().includes(n), add: n => { if (!names().includes(n)) this.attrs.class = [...names(), n].join(' '); },
+      remove: n => { this.attrs.class = names().filter(m => m !== n).join(' '); } };
+  }
+  setAttribute(k, v) { this.attrs[k] = String(v); }
+  getAttribute(k) { return this.attrs[k] ?? null; }
+  removeAttribute(k) { delete this.attrs[k]; }
+  get children() { return this.childNodes.filter(c => c instanceof Element); }
+  get all() { return this.children.flatMap(c => [c, ...c.all]); }
+  get options() { return this.all.filter(e => e.tag === 'option'); }
+  get selectedOptions() { return [this.options.find(o => o.value === this.dirty) || this.options[0]].filter(Boolean); }
+  get value() {
+    if (this.tag === 'select') return this.selectedOptions[0]?.value ?? '';
+    return this.dirty ?? this.attrs.value ?? (this.tag === 'option' ? this.textContent : '');
+  }
+  set value(v) { this.dirty = String(v); }
+  addEventListener(type, f) { (this.listeners[type] ||= []).push(f); }
+  fire(type, event = {}) {                                          // the event goes up through the parents, as in a browser
+    for (let e = this; e; e = e.parentNode) for (const f of e.listeners?.[type] || []) f({ target: this, preventDefault() {}, ...event });
+  }
+  click() {
+    for (let e = this; e; e = e.parentNode) if (e.inert) return;
+    if (!this.disabled) this.fire('click');
+  }
+  querySelector(tag) { return this.all.find(e => e.tag === tag) || null; }
+  getBoundingClientRect() { return { left: 0, top: 0 }; }
+  reportValidity() { return true; }
+  scrollIntoView() { scrolled += 1; }
+  focus() {}
+}
+for (const [name, attr] of [['id', 'id'], ['className', 'class'], ['name', 'name']])
+  Object.defineProperty(Element.prototype, name, { get() { return this.attrs[attr] || ''; }, set(v) { this.attrs[attr] = String(v); } });
+for (const name of ['hidden', 'disabled', 'inert'])
+  Object.defineProperty(Element.prototype, name, { get() { return name in this.attrs; }, set(v) { if (v) this.attrs[name] = ''; else delete this.attrs[name]; } });
+
+const build = ([tag, attrs, children]) => {
+  const e = new Element(tag);
+  for (const [k, v] of Object.entries(attrs)) e.setAttribute(k, v ?? '');
+  e.append(...children.map(c => typeof c === 'string' ? c : build(c)));
+  return e;
+};
+
+/* ---------- the made-up API ---------- */
+
+/* `n` readings six minutes apart; `each` changes the ones a case is about. */
+const rows = (n, each) => Array.from({ length: n }, (_, i) => ({ timestamp_utc: new Date(Date.UTC(2030, 0, 1) + i * 360000).toISOString().replace('.000', ''),
+  time_basis: 'instant_utc', value: 1 + i % 3, unit: 'm', original_value: '1', original_unit: 'm', aggregation: 'instantaneous', vertical_datum: null,
+  depth_m: null, quality_flag: null, qualifier: null, screen_flag: 'pass', data_origin: 'real', ...each?.(i) }));
+const store = {
+  sources: { tides: ['T1', 'T2'], sensors: ['S1', 'S2'], cmop_saturn: ['C1'] },
+  series: { T1: ['tides', 'water_level', 't1_level'], T2: ['tides', 'water_level', 't2_level'], S1: ['sensors', 'salinity', 's1_salt'],
+    S2: ['sensors', 'salinity', 's2_salt'], C1: ['cmop_saturn', 'salinity', 'c1_salt'] },
+  rows: Object.fromEntries(['T1', 'T2', 'S1', 'S2', 'C1'].map(station => [station, rows(10)])),
+  scenes: ['ONE', 'TWO'].map((id, i) => ({ provider: 'made-up', provider_scene_id: id, acquired_utc: `2030-0${i + 1}-01T19:00:00Z`, season: 'winter',
+    data_origin: 'real', failed_checks: [], checks_recorded: 1, usable_by_automated_criteria: true, tide_changes: [],
+    conditions: [{ variable: 'discharge_tidally_filtered', matched: true, value: 1000 * (i + 1), unit: 'm3/s', station_id: 'FLOW', source_id: 'sensors',
+      offset_minutes: 1, matched_timestamp_utc: `2030-0${i + 1}-01T19:01:00Z` }] })),
+  tows: [2030, 2031].flatMap(year => Array.from({ length: year - 2028 }, (_, i) => ({ trawl_id: `${year}-${i}`, tow_date: `${year}-05-0${i + 1}`,
+    catch_status: 'zero_inferred', crab_count_filled: 0, crab_weight_kg_filled: 0, crab_cpue_kg_per_ha_filled: 0, depth_m: 50, performance: 'made up',
+    data_origin: 'real' }))),
+};
+function answer(url) {
+  const { pathname: path, searchParams: q } = new URL(url, 'http://made.up');
+  const paged = (items, more) => {
+    const offset = +(q.get('offset') || 0), limit = +(q.get('limit') || 200);
+    return { total: items.length, limit, offset, items: items.slice(offset, offset + limit), ...more };
+  };
+  const station = q.get('station_id'), [source_id, variable, dataset] = store.series[station] || [];
+  if (path === '/health') return { status: 'ok', database: { migrations_applied: 9 } };
+  if (path === '/variables') return { total: 77, items: [] };
+  if (path === '/sources') return { items: Object.entries(store.sources).map(([source, stations]) => ({ source_id: source, title: `Made-up ${source}`,
+    stations: stations.length, observations: 1234, newest_reading_utc: null, data_origin: 'real' })) };
+  if (path === '/stations') return paged((store.sources[q.get('source_id')] || Object.keys(store.series)).map(id => ({ station_id: id, name: 'Name of ' + id })));
+  if (path === '/series') {
+    const all = store.rows[station];
+    return { items: [{ source_id, dataset, variable, unit: 'm', aggregation: all[0].aggregation, time_basis: 'instant_utc', depth_m: null, observations: all.length,
+      first_timestamp_utc: all[0].timestamp_utc, last_timestamp_utc: all.at(-1).timestamp_utc, data_origin: 'real' }] };
+  }
+  if (path === '/observations') {
+    const start = q.get('start') + 'T00:00:00Z', end = q.get('end') + 'T23:59:59Z';
+    return paged(store.rows[station].filter(r => q.get('dataset') === dataset && q.get('source_id') === source_id && r.timestamp_utc >= start && r.timestamp_utc <= end)
+      .map(r => ({ ...r, dataset, source_id })), { station_id: station, variable, unit: 'm', start, end });
+  }
+  if (path === '/dungeness-tows') {
+    const tows = store.tows.filter(t => t.tow_date.startsWith(q.get('year') || ''));
+    return paged(tows, { tows_by_catch_status: { zero_inferred: tows.length } });
+  }
+  if (path === '/scenes') return paged(store.scenes);
+  const scene = store.scenes.find(s => path === `/scenes/${s.provider}/${s.provider_scene_id}`);
+  return { ...scene, manual_review_status: 'pending', scientific_caveat: `Caveat of ${scene.provider_scene_id}`, attribution: '', features: { values: {} },
+    clear_water_fraction: { value: 0.7 }, usability_thresholds: { min_clear_water_fraction: { value: 0.05 } },
+    checks: [{ check_name: 'clear_water_fraction_at_least_minimum', passed: true }] };
+}
+
+const asked = [], held = [];
+let hold = () => false, fail = () => 0;                              // which requests wait for release(), and which fail with what status
+let instead = url => url;                                            // answer another request than the one that was made
+function fetch(url) {
+  asked.push(url);
+  const status = fail(url), body = status ? { error: { code: 'made_up', message: 'made up' } } : answer(instead(url));
+  const response = { ok: !status, status: status || 200, json: async () => body };
+  return hold(url) ? new Promise(resolve => held.push(() => resolve(response))) : Promise.resolve(response);
+}
+const settle = () => new Promise(resolve => setTimeout(resolve, 15));        // every answer that is not held has been used by then
+const release = () => { hold = () => false; for (const go of held.splice(0)) go(); return settle(); };
+
+/* ---------- the page ---------- */
+
+let body, saved;                                                              // the page, and the text of the last CSV
+const location = { hash: '' }, onWindow = {};
+const byId = id => body.all.find(e => e.id === id);
+Object.assign(globalThis, { Node, location, fetch,
+  document: { getElementById: id => byId(id) || null, createElement: tag => new Element(tag), createElementNS: (_, tag) => new Element(tag),
+    querySelectorAll: () => body.all.filter(e => e.tag === 'nav').flatMap(n => n.children) },
+  getComputedStyle: () => ({ display: 'block' }),
+  FormData: function (form) { return form.all.filter(e => e.name).map(e => [e.name, e.value]); },
+  Blob: function (parts) { saved = parts.join(''); },
+  window: { scrollTo() {}, addEventListener: (type, f) => { onWindow[type] = f; } } });
+URL.createObjectURL = () => 'blob:made-up';
+URL.revokeObjectURL = () => {};
+
+const go = view => { location.hash = '#' + view; onWindow.hashchange(); return settle(); };
+const choose = (id, value) => { byId(id).value = value; byId(id).fire('change'); return settle(); };
+const reload = () => { byId('synthetic').checked = !byId('synthetic').checked; byId('synthetic').fire('change'); return settle(); };      // every view loads again
+const text = id => byId(id).textContent;
+const tableRows = id => byId(id).all.filter(e => e.tag === 'tr').slice(1);
+const button = (id, label) => byId(id).all.find(e => e.tag === 'button' && e.textContent.startsWith(label));
+const drawn = tag => byId('obsPlot').all.filter(e => e.tag === tag && e.attrs.visibility !== 'hidden');
+const lines = () => drawn('path').filter(e => e.attrs.stroke !== 'var(--critical)').map(e => e.attrs.d);
+const marks = () => drawn('path').filter(e => e.attrs.stroke === 'var(--critical)').length;
+const pointAt = () => { drawn('svg')[0].fire('keydown', { key: 'ArrowLeft' }); return byId('obsPlot').all.find(e => e.attrs.class === 'tip').textContent; };
+
+/* Everything in the Observations view is about `station`, and about nothing else. */
+function allAbout(station) {
+  const [source, , dataset] = store.series[station], last = new URLSearchParams(asked.filter(u => u.startsWith('/observations')).pop().split('?')[1]);
+  assert.equal(`${last.get('station_id')} ${last.get('dataset')} ${last.get('source_id')}`, `${station} ${dataset} ${source}`, 'the request');
+  assert.match(text('obsReqs'), new RegExp(`station_id=${station}&`), 'the request shown');
+  assert.equal(byId('oSource').value, source, 'the source chosen');
+  assert.equal(byId('oStation').value, station, 'the station chosen');
+  assert.deepEqual(byId('oStation').options.map(o => o.value), store.sources[source], 'the stations offered');
+  assert.deepEqual(byId('oSeries').options.map(o => o.textContent), [`Depth not stated (${dataset})`], 'the depths offered');
+  assert.ok(text('obsTitle').includes(`Name of ${station} (${station})`), 'the title: ' + text('obsTitle'));
+  assert.equal(byId('obsResults').hidden, false, 'the results are shown');
+  assert.equal(tableRows('obsTable').length, store.rows[station].length, 'the rows');
+  assert.equal(text('obsState'), '', 'no message is left');
+}
+const FAILED = /could not complete this request/;
+
+/* ---------- the cases ---------- */
+
+const cases = {};
+const test = (name, run) => { cases[name] = run; };
+
+for (const late of ['/series', '/observations'])
+  test(`a late ${late} answer for an earlier station changes nothing`, async () => {
+    await go('observations');
+    await choose('oStation', 'T2');
+    hold = url => url.startsWith(late) && url.includes('station_id=T1');
+    await choose('oStation', 'T1');
+    assert.equal(held.length, 1);
+    await choose('oStation', 'T2');
+    allAbout('T2');
+    await release();
+    allAbout('T2');
+  });
+
+test('a late /stations answer for an earlier source changes nothing', async () => {
+  await go('observations');
+  hold = url => url === '/stations?source_id=sensors';
+  await choose('oSource', 'sensors');
+  await choose('oSource', 'cmop_saturn');
+  allAbout('C1');
+  await release();
+  allAbout('C1');
+  assert.ok(!asked.some(url => url.includes('station_id=S1')), 'nothing more is asked for the choice that was left');
+});
+
+test('a late failure for an earlier station changes nothing', async () => {
+  await go('observations');
+  hold = url => url === '/series?station_id=T2';
+  fail = url => hold(url) ? 503 : 0;
+  await choose('oStation', 'T2');
+  await choose('oStation', 'T1');
+  await release();
+  allAbout('T1');
+});
+
+test('while a list is on its way the lists of the earlier choice are gone', async () => {
+  await go('observations');
+  hold = url => url.startsWith('/stations');
+  await choose('oSource', 'sensors');
+  for (const id of ['oStation', 'oVariable', 'oSeries']) assert.equal(`${text(id)} ${byId(id).disabled}`, ' true', id);
+  for (const id of ['oStart', 'oEnd']) assert.equal(`${byId(id).value} ${byId(id).disabled}`, ' true', id);
+  assert.equal(text('obsExtent'), '');
+  await release();
+  allAbout('S1');
+  for (const id of ['oStation', 'oVariable', 'oSeries', 'oStart', 'oEnd']) assert.equal(byId(id).disabled, false, id);
+});
+
+test('the page buttons of the earlier rows do nothing while new rows are on their way', async () => {
+  store.rows.T1 = rows(2500);
+  await go('observations');
+  await choose('oStart', '2030-01-01');
+  hold = url => url.startsWith('/series');
+  await choose('oStation', 'T2');
+  button('obsPager', 'Next').click();
+  await release();
+  allAbout('T2');
+});
+
+for (const [list, field, value, station] of [['/series', 'oStation', 'T2', 'T2'], ['/stations', 'oSource', 'sensors', 'S1'], ['/sources', null, null, 'T1']])
+  test(`a failed ${list} request says so, and the list is asked for again`, async () => {
+    fail = url => url.startsWith(list) ? 500 : 0;
+    if (field) { fail = () => 0; await go('observations'); fail = url => url.startsWith(list) ? 500 : 0; await choose(field, value); } else await go('observations');
+    const failed = () => {
+      assert.match(text('obsState'), FAILED);
+      assert.equal(byId('obsResults').hidden, true);
+      assert.equal(byId('oSeries').disabled, true);
+    };
+    failed();
+    const before = asked.length;
+    await choose('oLimit', '5000');                                         // it fails again: another choice must not hide that
+    failed();
+    assert.ok(asked.length > before && asked.slice(before).every(url => url.startsWith(list)), 'no rows are asked for without the list they come from');
+    fail = () => 0;
+    button('obsState', 'Try again').click(); await settle();
+    allAbout(station);
+  });
+
+test('the title names the station of the answer', async () => {
+  await go('observations');
+  instead = url => url.replace('station_id=T1&', 'station_id=T2&').replace('t1_level', 't2_level');
+  await choose('oLimit', '5000');
+  assert.match(text('obsTitle'), /Name of T2 \(T2\)/);
+});
+
+test('an empty window names the series that was asked for', async () => {
+  await go('observations');
+  await choose('oStation', 'T2');
+  await choose('oEnd', '2031-12-31');
+  await choose('oStart', '2031-01-01');
+  assert.match(text('obsTable'), /^Nothing is stored between these dates\. Stored for this series: 10 rows from 2030-01-01 to 2030-01-01\.$/);
+});
+
+test('the scene detail is the scene chosen last', async () => {
+  await go('scenes');
+  const pick = n => { tableRows('sceneList')[n].querySelector('button').click(); return settle(); };
+  const holdOne = () => { hold = url => url.endsWith('/ONE'); };
+  holdOne();
+  await pick(0);
+  await pick(1);
+  await release();
+  assert.match(text('sceneDetail'), /^Scene of 2030-02-01.*Caveat of TWO/);
+  assert.ok(!text('sceneDetail').includes('ONE'));
+  holdOne();
+  await pick(0);
+  await choose('fSeason', 'winter');                                         // a new list drops the scene that is still on its way
+  const before = scrolled;
+  await release();
+  assert.ok(!text('sceneDetail').includes('ONE'));
+  assert.equal(scrolled, before, 'the page does not jump to a scene that was dropped');
+  fail = url => url.endsWith('/TWO') ? 500 : 0;
+  await pick(1);
+  assert.match(text('sceneDetail'), FAILED);
+});
+
+test('the crab survey shows the year chosen last, and asks again for a failed list of years', async () => {
+  await go('crab');
+  hold = url => url.includes('year=2030');
+  await choose('cYear', '2030');
+  await choose('cYear', '2031');
+  await release();
+  assert.equal(tableRows('crabTable').length, 3);
+  fail = url => url.includes('limit=1') ? 500 : 0;
+  await reload();
+  assert.match(text('crabState'), FAILED);
+  assert.equal(`${text('cYear')} ${byId('cYear').disabled}`, ' true');
+  fail = () => 0;
+  button('crabState', 'Try again').click(); await settle();
+  assert.deepEqual(byId('cYear').options.map(o => o.value), ['2031', '2030']);
+  assert.equal(tableRows('crabTable').length, 3);
+});
+
+test('each part of the overview appears with its own answer', async () => {
+  hold = url => url.startsWith('/sources');
+  await reload();
+  assert.equal(byId('overviewResults').hidden, false);
+  assert.match(text('health'), /The database is up, with 9 schema migrations applied/);
+  assert.match(text('counts'), /Variables77/);
+  assert.match(text('counts'), /Survey tows5/);
+  assert.match(text('counts'), /Observation rowsLoading/);
+  assert.match(text('sources'), /Loading/);
+  await release();
+  assert.match(text('counts'), /Observation rows3,702/);
+  assert.equal(tableRows('sources').length, 3);
+});
+
+test('a failed part of the overview says so, and the others stay', async () => {
+  fail = url => url.startsWith('/sources') ? 500 : 0;
+  await reload();
+  assert.match(text('overviewState'), FAILED);
+  assert.match(text('counts'), /Observation rowsNot available/);
+  assert.match(text('counts'), /Variables77/);
+  assert.match(text('sources'), /Not available/);
+  fail = () => 0;
+  button('overviewState', 'Try again').click(); await settle();
+  assert.equal(text('overviewState'), '');
+  assert.match(text('counts'), /Observation rows3,702/);
+});
+
+test('an answer from before the synthetic box was ticked is not shown', async () => {
+  hold = url => url.startsWith('/sources');
+  await reload();
+  store.sources = { tides: ['T1', 'T2'] };
+  hold = () => false;
+  await reload();
+  await release();
+  assert.match(text('counts'), /Observation rows1,234/);
+  assert.equal(tableRows('sources').length, 1);
+});
+
+test('readings the provider calls bad are marked, left out of the line, counted and kept', async () => {
+  const odd = { 3: { value: 41.5, quality_flag: '5' }, 4: { value: 77.25, quality_flag: '4' }, 6: { value: 88.125, quality_flag: '5', screen_flag: 'out_of_plausible_range' } };
+  store.rows.C1 = rows(10, i => ({ value: 30, quality_flag: '1', ...odd[i] }));
+  await go('observations');
+  await choose('oSource', 'cmop_saturn');
+  assert.deepEqual(lines().join('').split('M').slice(1).map(part => part.split('L').length), [3, 1, 3], 'the line runs 0 to 2, 5, and 7 to 9');
+  assert.equal(marks(), 4, 'one for each reason; the last reading has both');
+  assert.match(text('obsLegend'), /Outside the plausible range.*Marked bad by the provider/);
+  assert.match(text('obsNote'), /3 readings here are marked, left out of the line and kept in the table: 1 outside the plausible range, 3 that the provider's own quality flag calls bad \(flag 4 or 5\), 1 for both reasons\./);
+  const table = tableRows('obsTable');
+  assert.deepEqual(table.map(row => row.attrs.class === 'flagged'), [0, 0, 0, 1, 1, 0, 1, 0, 0, 0].map(Boolean));
+  assert.match(table[3].textContent, /41\.5.*5, bad/);
+  assert.ok(!table[2].textContent.includes('bad'));
+  button('observations', 'Download').click();
+  for (const { value, quality_flag } of Object.values(odd)) assert.match(saved, new RegExp(`,${value},.*,${quality_flag},`));
+});
+
+test('the same flag of another source is not called bad', async () => {
+  store.rows.S1 = rows(10, () => ({ quality_flag: '5' }));
+  await go('observations');
+  await choose('oSource', 'sensors');
+  assert.equal(marks(), 0);
+  assert.ok(!/bad/.test(text('obsNote') + text('obsTable') + text('obsLegend')));
+});
+
+test('the line breaks at missing values, long silences and implausible readings', async () => {
+  store.rows.T1 = rows(12, i => i === 2 ? { value: null, screen_flag: 'null_value' } : i === 5 ? { value: 99, screen_flag: 'out_of_plausible_range' }
+    : i > 8 ? { timestamp_utc: `2030-01-01T1${i - 8}:00:00Z` } : {});
+  await go('observations');
+  assert.deepEqual(lines().join('').split('M').slice(1).map(part => part.split('L').length), [2, 2, 3, 1, 1, 1], '0-1, 3-4, 6-8, then three an hour apart');
+  assert.equal(marks(), 1);
+  assert.match(text('obsNote'), /The line breaks where a value is missing or more than 15 minutes pass without a reading\. Nothing is filled in\. 1 row here has no value\./);
+  assert.equal(tableRows('obsTable').length, 12);
+});
+
+test('events are points without a line', async () => {
+  store.rows.T1 = rows(9, i => ({ aggregation: ['event_max_ebb', 'event_max_flood', 'event_slack'][i % 3], value: [-2, 1, 0][i % 3] }));
+  await go('observations');
+  assert.deepEqual(lines(), []);
+  assert.equal(drawn('circle').length, 9);
+  assert.match(text('obsNote'), /Each point is one event\. No line joins them, because nothing is stored for the time between\./);
+  assert.ok(!text('obsNote').includes('The line breaks'));
+  assert.match(text('obsLegend'), /Event max ebb.*Event max flood.*Event slack/);
+});
+
+test('synthetic rows are named in the title and beside the pointer', async () => {
+  await go('observations');
+  assert.ok(!/synthetic/i.test(text('obsTitle') + pointAt()));
+  store.rows.T2 = rows(5, () => ({ data_origin: 'synthetic' }));
+  await choose('oStation', 'T2');
+  assert.match(text('obsTitle'), /synthetic/i);
+  assert.match(pointAt(), /synthetic/i);
+});
+
+test('the scene view names the filtered discharge and calls no water clear', async () => {
+  await go('scenes');
+  assert.match(text('sceneList'), /Tidally filtered discharge \(m³\/s\)/);
+  tableRows('sceneList')[0].querySelector('button').click(); await settle();
+  assert.match(text('sceneDetail'), /Passed: enough of the area is water seen without cloud.*Cloud-free water fraction 0\.7, minimum 0\.05\./);
+  assert.ok(!/clear(er)? (offshore )?water/i.test(text('scenes')));
+});
+
+/* ---------- run ---------- */
+
+const name = process.argv[2];
+if (!name) {
+  console.log(Object.keys(cases).join('\n'));
+} else {
+  const { script, tree } = JSON.parse(require('node:fs').readFileSync(0, 'utf8'));
+  body = build(tree);
+  const stop = error => { console.error(error.message); process.exit(1); };
+  process.on('unhandledRejection', stop);
+  vm.runInThisContext(script, { filename: 'explorer_template.html' });
+  settle().then(cases[name]).then(() => process.exit(0), stop);
+}

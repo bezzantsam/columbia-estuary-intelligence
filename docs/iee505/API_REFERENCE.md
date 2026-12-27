@@ -1,19 +1,19 @@
 # Read API reference — Columbia Estuary Intelligence
 
 This is the reference for the system's **own** read-only HTTP API (FR-21 … FR-26) and the Python
-query module behind it. Access to the external providers (PlanetScope, NOAA, USGS) is described in
+query module behind it, with the page that browses it. Access to the external providers (PlanetScope, NOAA, USGS) is described in
 `API_ACCESS.md`; the tables and views read here are described in `DATA_MODEL.md`.
 
 | | |
 |---|---|
-| Code | `src/estuary_intelligence/pg/api.py` (WSGI app), `src/estuary_intelligence/pg/query.py` (query module), `src/estuary_intelligence/pg/validate.py` (validation command) |
-| Version | `1.2.0` (`api.API_VERSION`, returned by `/health`). 1.2.0 added `/runs`, `run_id`, `raw_sha256` and `ingested_at_utc` on `/observations`, and `manual_reviewed_at_utc` on scenes. 1.1.0 added `/series`, `/dungeness-tows`, and `depth_m` with the filters `dataset`, `depth_min` and `depth_max` on `/observations`. Nothing was removed or renamed, so a client of 1.0.0 keeps working |
-| Tests | `tests/pg/test_api_contract.py`, `tests/pg/test_query.py`, `tests/pg/test_depth_and_series.py`, `tests/pg/test_dungeness_tows.py`, `tests/pg/test_validate.py` |
+| Code | `src/estuary_intelligence/pg/api.py` (WSGI app), `src/estuary_intelligence/pg/explorer_template.html` (the page at `/app`), `src/estuary_intelligence/pg/query.py` (query module), `src/estuary_intelligence/pg/validate.py` (validation command) |
+| Version | `1.2.0` (`api.API_VERSION`, returned by `/health`). 1.2.0 added `/sources`, `/runs`, `run_id`, `raw_sha256` and `ingested_at_utc` on `/observations`, `manual_reviewed_at_utc` on scenes and, under `/app`, the HTML pages and the pictures of a scene. 1.1.0 added `/series`, `/dungeness-tows`, and `depth_m` with the filters `dataset`, `depth_min` and `depth_max` on `/observations`. Nothing was removed or renamed, so a client of 1.0.0 keeps working |
+| Tests | `tests/pg/test_api_contract.py`, `tests/pg/test_query.py`, `tests/pg/test_depth_and_series.py`, `tests/pg/test_dungeness_tows.py`, `tests/pg/test_explorer_page.py`, `tests/pg/test_validate.py` |
 | Machine-readable contract | `GET /openapi.json` (OpenAPI 3.0.3, built by `api.openapi_document()`; a test asserts it lists exactly the routed paths and every accepted parameter) |
 | Dependencies | Python standard library (`wsgiref`) and `psycopg`; no web framework |
 
 **Every example response below was captured on 2026-12-22 or 2026-12-26 from the local server reading
-the SYNTHETIC seed rows (`db/seeds/synthetic_seed.sql`), except the two in §3.8 and §3.9 that say they
+the SYNTHETIC seed rows (`db/seeds/synthetic_seed.sql`), except those in §3.8, §3.9 and §3.10 that say they
 show real rows. Every value in the others is fabricated: none is a satellite, tide, wind or river
 observation and none is a result.** Long responses are trimmed where marked `…`.
 
@@ -26,14 +26,18 @@ them `validation_status: "unvalidated"`, and derives nothing from them.
 export CEI_DATABASE_URL="$(scripts/pg_local.sh url)"      # the variable name is all that is ever printed
 python -m estuary_intelligence.pg.api                     # http://127.0.0.1:8765
 python -m estuary_intelligence.pg.api --port 9000 --host 127.0.0.1
+python -m estuary_intelligence.pg.api --pages-dir outputs --scenes-dir results/first_scenes   # the defaults; see §3.11 and §3.12
 ```
 
-- Binds to `127.0.0.1` by default. `wsgiref.simple_server` is single-threaded and intended for
-  local use. There is no authentication; do not expose the port.
+Then open `http://127.0.0.1:8765/app` in a browser (§3.11).
+
+- Binds to `127.0.0.1` by default. `wsgiref.simple_server` is intended for local use; each connection
+  gets its own thread, because a browser holds spare connections open and would block a single one.
+  There is no authentication; do not expose the port.
 - If `CEI_DATABASE_URL` is unset the command exits with status 2 and a message that names the
   variable. The connection string is never printed, logged or returned.
-- From Python, `create_app(database_url=None)` returns the WSGI callable and
-  `serve(host="127.0.0.1", port=8765, database_url=None)` runs it.
+- From Python, `create_app(database_url=None, pages_dir="outputs", scenes_dir="results/first_scenes")` returns
+  the WSGI callable; `serve(host="127.0.0.1", port=8765, …)` takes the same three and runs it.
 
 ## 2. Rules that apply to every endpoint
 
@@ -41,7 +45,7 @@ python -m estuary_intelligence.pg.api --port 9000 --host 127.0.0.1
 |---|---|
 | Methods | `GET` and `HEAD` only. Anything else on a routed path is `405` with `Allow: GET, HEAD`. There is no endpoint that writes. |
 | Read-only | Each request opens its own connection whose transactions are `READ ONLY` (`query.connect_readonly`), so PostgreSQL itself refuses a write. |
-| Content type | `application/json; charset=utf-8` for every response, including errors. |
+| Content type | `application/json; charset=utf-8` for every response, including errors, except the HTML pages of §3.11 and the pictures of §3.12. |
 | Time | Instants are ISO-8601 UTC ending in `Z` (fractional seconds only when present). |
 | Depth | `depth_m` is in metres, positive down. `null` means the provider states no depth; it does not mean the surface. The zero level differs by mounting: the water surface for floating sensors, mean sea level for fixed ones (`docs/DATA_DICTIONARY.md`, table of `cmop_saturn` stations). |
 | Missing | `null` is unknown or not recorded, never 0. The one zero the API infers is marked as inferred (`zero_inferred`, §3.9). |
@@ -89,7 +93,7 @@ the limits above; the error names the parameter. The API applies no rate limit.
 No parameters. Reports whether the database answers and how many migrations are applied.
 
 ```json
-{"status":"ok","api_version":"1.2.0","read_only":true,"database":{"reachable":true,"migrations_applied":10,"latest_migration":"0010_review_time_finite_numbers_and_origins.sql"}}
+{"status":"ok","api_version":"1.2.0","read_only":true,"database":{"reachable":true,"migrations_applied":11,"latest_migration":"0011_observation_series_index.sql"}}
 ```
 
 ### 3.2 `GET /scenes`
@@ -427,6 +431,74 @@ mean of `crab_cpue_kg_per_ha_filled` is 11.69 kg/ha, and the mean of `crab_cpue_
 out the 315 empty tows, is 17.34 kg/ha: 48% higher. Both are plain means over the stored tows. They
 describe these rows and are not an estimate of how many crabs there are.
 
+### 3.10 `GET /sources`
+
+Every ingestion source, ordered by `source_id`, with how much of it is stored.
+
+| Parameter | Meaning |
+|---|---|
+| `include_synthetic` | Default `false`. |
+
+- `observations` counts the stored rows, those with a `null` value included. `stations` counts the stored stations.
+- `newest_reading_utc` is the latest row that has a value and is not a prediction, because predictions
+  run ahead of today. It is `null` when there is none. For a source that reports by day or week it is
+  the date label of that day or week, not an instant.
+- No paging. The counts are made when asked, so the time grows with the number of stored rows.
+
+From a database that holds July and August 2025. **These are real rows**; two of the 17 items:
+
+```json
+{"total": 17, "items": [
+    …
+    {"source_id": "noaa_coops", "title": "NOAA CO-OPS water level, tide predictions and meteorology", "stations": 3,
+     "observations": 89280, "newest_reading_utc": "2025-08-31T23:54:00Z", "data_origin": "real"},
+    {"source_id": "noaa_currents", "title": "NOAA CO-OPS tidal current predictions (flood/ebb/slack events)", "stations": 19,
+     "observations": 9109, "newest_reading_utc": null, "data_origin": "real"},
+    …
+]}
+```
+
+### 3.11 `GET /app`, `GET /app/dashboard` and `GET /app/plume`
+
+HTML pages (`text/html; charset=utf-8`) for a browser. None takes a parameter.
+
+| Route | Serves | If the file is missing |
+|---|---|---|
+| `/app` | The page that browses the database, `explorer_template.html`. It is part of the package. | |
+| `/app/dashboard` | `dashboard/index.html` in the pages folder | 404, a short page that names the command: `python -m estuary_intelligence.ingest dashboard` |
+| `/app/plume` | `plume/index.html` in the pages folder | 404, a short page that names the command: `python -m estuary_intelligence.plume_view` |
+
+- The pages folder is `outputs` in the folder the server was started from, or `--pages-dir`. Only those
+  two files are read; no part of a request path is used as a file name.
+- `/app` has four views, each with its own address: `/app#overview`, `/app#scenes`, `/app#observations`
+  and `/app#crab`. It gets everything from the JSON routes of this section and shows, in each view, the
+  requests it made with a link to the JSON. Synthetic rows appear only when "Include synthetic rows" is
+  ticked, and then carry a label.
+- Every page has a `Content-Security-Policy`. The one for `/app` allows its own inline script and style
+  (by hash), and requests and pictures from this API, and nothing else. The one for the two built pages allows inline
+  code and embedded pictures and no requests.
+- The pages need no database to load. Without one, `/app` says that the database is not reachable.
+
+### 3.12 `GET /app/scene-preview` and `GET /app/scene-mask`
+
+The two pictures that were made with a scene record (`image/png`), for a person who reviews the scene.
+
+| Route | File in the scene's folder | What it shows |
+|---|---|---|
+| `/app/scene-preview` | `scene_preview.png` | A map of the water index (NDWI, an unvalidated proxy). It is not a photograph |
+| `/app/scene-mask` | `quality_mask.png` | Blue: cloud-free water by that index. Tan: cloud-free, not water. Grey: left out by the quality mask. White: outside the study area |
+
+| Parameter | Required | Meaning |
+|---|---|---|
+| `provider` | yes | `planetscope` or `sentinel-2-l2a` |
+| `provider_scene_id` | yes | As `/scenes` returns it |
+| `include_synthetic` | no | Default `false`. |
+
+- The folder that holds one folder per scene is `results/first_scenes` in the folder the server was started from, or `--scenes-dir`.
+- The scene is looked up in the database first, and the file is found by the id stored there, only if that id
+  is one plain folder name. Text from the request is never part of a file name.
+- An unknown scene, or a scene without the picture, is `404` with the JSON error of §2; the message says which.
+
 ## 4. Python query module
 
 `estuary_intelligence.pg.query` returns the same JSON-ready dictionaries the API serializes.
@@ -445,6 +517,7 @@ scene = query.get_scene(conn, "sentinel-2-l2a", page["items"][0]["provider_scene
 | `connect_readonly(database_url)` | psycopg connection with `read_only = True`; raises `QueryConnectionError` without the URL |
 | `list_scenes(conn, *, start, end, provider, usable, manual_review_status, season, tide_direction, tide_station_id, water_level_min/max, discharge_tidally_filtered_min/max, discharge_min/max, wind_speed_min/max, max_cloud_cover_fraction, include_synthetic=False, limit=50, offset=0)` | `{"total", "limit", "offset", "items"}` |
 | `get_scene(conn, provider, provider_scene_id, *, include_synthetic=False)` | scene dictionary or `None` |
+| `list_sources(conn, *, include_synthetic=False)` | `{"total", "items"}` |
 | `list_stations(conn, *, source_id=None, include_synthetic=False, limit=200, offset=0)` | page of stations |
 | `list_variables(conn)` | `{"total", "items"}` |
 | `list_series(conn, *, station_id, variable=None, include_synthetic=False)` | `{"station_id", "total", "items"}` |

@@ -28,6 +28,7 @@ DETAIL_D = f"/scenes/sentinel-2-l2a/{SCENE_D}"
 OBSERVATIONS = urlencode({"station_id": TIDE_A, "variable": "water_level", "start": "2026-07-01T19:00:00Z",
                           "end": "2026-07-01T20:00:00Z", "include_synthetic": "true"})
 SERIES = urlencode({"station_id": TIDE_A, "include_synthetic": "true"})
+PICTURE = urlencode({"provider": "sentinel-2-l2a", "provider_scene_id": SCENE_D, "include_synthetic": "true"})
 # One concrete request per routed path.
 CONCRETE = {
     "/": ("/", ""),
@@ -35,13 +36,21 @@ CONCRETE = {
     "/health": ("/health", ""),
     "/scenes": ("/scenes", "include_synthetic=true"),
     "/scenes/{provider}/{provider_scene_id}": (DETAIL_D, "include_synthetic=true"),
+    "/sources": ("/sources", "include_synthetic=true"),
     "/stations": ("/stations", "include_synthetic=true"),
     "/variables": ("/variables", ""),
     "/runs": ("/runs", "include_synthetic=true"),
     "/series": ("/series", SERIES),
     "/observations": ("/observations", OBSERVATIONS),
     "/dungeness-tows": ("/dungeness-tows", "include_synthetic=true"),
+    "/app": ("/app", ""),
+    "/app/dashboard": ("/app/dashboard", ""),
+    "/app/plume": ("/app/plume", ""),
+    "/app/scene-preview": ("/app/scene-preview", PICTURE),
+    "/app/scene-mask": ("/app/scene-mask", PICTURE),
 }
+# The pages and pictures have their own tests (test_explorer_page.py); every other route answers JSON.
+JSON_ROUTES = sorted(set(CONCRETE) - set(api.PAGE_ROUTES) - set(api.PICTURE_ROUTES))
 UTC_Z = re.compile(r"^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(\.\d+)?Z$")
 
 
@@ -74,7 +83,7 @@ def test_every_routed_path_is_exercised_here():
     assert set(CONCRETE) == set(api.ROUTES)
 
 
-@pytest.mark.parametrize("route", sorted(CONCRETE))
+@pytest.mark.parametrize("route", JSON_ROUTES)
 def test_endpoint_returns_200_json(app, route):
     path, query_string = CONCRETE[route]
     response = call(app, path, query_string)
@@ -89,7 +98,7 @@ def test_endpoint_returns_200_json(app, route):
             assert UTC_Z.match(value), (key, value)
 
 
-@pytest.mark.parametrize("route", sorted(CONCRETE))
+@pytest.mark.parametrize("route", JSON_ROUTES)
 def test_head_has_the_headers_and_no_body(app, route):
     path, query_string = CONCRETE[route]
     head, full = call(app, path, query_string, method="HEAD"), call(app, path, query_string)
@@ -321,6 +330,7 @@ BAD_REQUESTS = [
     ("/scenes/landsat/ANY", "", "provider"),
     (f"/scenes/planetscope/{SCENE_A}", "include_synthetic=perhaps", "include_synthetic"),
     ("/stations", "limit=9999", "limit"),
+    ("/sources", "source_id=noaa_coops", "source_id"),
     ("/variables", "variable=water_level", "variable"),
     ("/health", "verbose=1", "verbose"),
     ("/observations", "", "station_id"),
@@ -506,9 +516,10 @@ def test_openapi_lists_exactly_the_routed_paths(app):
 
 
 @pytest.mark.parametrize("path, table", [
-    ("/scenes", api.SCENE_PARAMETERS), ("/stations", api.STATION_PARAMETERS),
+    ("/scenes", api.SCENE_PARAMETERS), ("/stations", api.STATION_PARAMETERS), ("/sources", api.SOURCE_PARAMETERS),
     ("/observations", api.OBSERVATION_PARAMETERS), ("/series", api.SERIES_PARAMETERS), ("/runs", api.RUN_PARAMETERS),
     ("/dungeness-tows", api.TOW_PARAMETERS),
+    ("/app/scene-preview", api.PICTURE_PARAMETERS), ("/app/scene-mask", api.PICTURE_PARAMETERS),
     ("/scenes/{provider}/{provider_scene_id}", api.SCENE_DETAIL_PARAMETERS), ("/variables", ()),
 ])
 def test_openapi_documents_every_accepted_query_parameter(path, table):
@@ -525,7 +536,8 @@ def test_openapi_documents_every_accepted_query_parameter(path, table):
 def test_openapi_references_resolve_and_claim_no_derived_product():
     document = api.openapi_document()
     schemas = document["components"]["schemas"]
-    text = repr(document)
+    # "/app/plume" is the address of a page, not a statement about a scene.
+    text = repr(document).replace("'/app/plume'", "")
     for reference in set(re.findall(r"#/components/schemas/(\w+)", text)):
         assert reference in schemas
     for word in ("turbid", "sediment", "plume"):

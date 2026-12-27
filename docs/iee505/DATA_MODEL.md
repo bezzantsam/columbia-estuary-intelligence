@@ -15,6 +15,7 @@ Schema `cei`, PostgreSQL 15+ (developed on 17.12), Supabase-compatible. Defined 
 | `db/migrations/0008_crab_per_tow_and_copy_record.sql` | view `nwfsc_dungeness_per_tow`; `sqlite_copy` with its read-only policy and grants; a CHECK that `observation.depth_m` is finite |
 | `db/migrations/0009_sentinel_medians_at_or_below_zero.sql` | no new object: replaces the CHECKs on `scene_feature.median_red_reflectance_water` and `median_red_green_ratio_water`, so that a Sentinel-2 scene may have a median red at or just below 0 (section 3.10) |
 | `db/migrations/0010_review_time_finite_numbers_and_origins.sql` | column `scene.manual_reviewed_at_utc` (section 3.8); CHECKs that refuse NaN and ±Infinity in the twelve number columns that still took them, and equal values for `degrees true` as `deg_true` (section 5.12); `nearest_observation()` with `p_data_origin` (section 4.2); replaces the views `v_scene_nearest_observation` and `nwfsc_dungeness_per_tow` (section 4.5) |
+| `db/migrations/0011_observation_series_index.sql` | index `observation_series` on `observation`, for `/sources` and `/series` |
 | `db/seeds/synthetic_seed.sql` | optional fixture rows, all synthetic (section 9) |
 
 **What is and is not in the database.** The migrations create an empty schema plus vocabulary rows;
@@ -1031,7 +1032,7 @@ not correct them, because which number is right is not known to a migration.
 | SQLite (`core._DDL`, schema 1.3) | PostgreSQL (`cei`) | Change |
 |---|---|---|
 | `observations` | `observation` | same key; `timestamp_utc`, `ingested_at_utc` TEXT → `timestamptz`; REAL → `float8`; adds `data_origin`; adds FKs to `source`, `station`, `variable`, `ingest_run`; CHECK on `time_basis`, coordinates, finite value |
-| index `obs_var_time` | `observation_variable_time` | plus `observation_station_variable_time`, `observation_run` |
+| index `obs_var_time` | `observation_variable_time` | plus `observation_station_variable_time`, `observation_run`, and `observation_series` (0011) |
 | `stations` | `station` | `extra_json` TEXT → `extra` jsonb; adds `metadata_status`, `data_origin`; coordinate checks |
 | `raw_files` | `raw_file` | adds identity PK `raw_file_id`; `request_params_json` TEXT → `request_params` jsonb; FKs to `source`, `ingest_run` |
 | `ingest_runs` | `ingest_run` | window TEXT → `date`; times → `timestamptz`; CHECK on `mode`, `status`, ordering; adds `data_origin`, modes `scene_load` and `sqlite_copy` |
