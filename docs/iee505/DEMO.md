@@ -85,10 +85,11 @@ psql -x "$(scripts/pg_local.sh url)" -c "SELECT request_url, request_params, ret
 
 ## 6. The database refuses a bad value (1 minute)
 
-**Do:** try to store a cloud cover of 150 %, then stop the system.
+**Do:** try to store a cloud cover of 150 % for one scene, then stop the system. The command takes back whatever it does.
 
 ```bash
-psql "$(scripts/pg_local.sh url)" -c "UPDATE cei.scene SET cloud_cover_source_value = 150, cloud_cover_fraction = 1.5"
+psql "$(scripts/pg_local.sh url)" -c "BEGIN; UPDATE cei.scene SET cloud_cover_source_value = 150, cloud_cover_fraction = 1.5
+  WHERE provider_scene_id = 'S2B_T10TDS_20260124T191811_L2A'; ROLLBACK;"
 scripts/cei stop
 ```
 
