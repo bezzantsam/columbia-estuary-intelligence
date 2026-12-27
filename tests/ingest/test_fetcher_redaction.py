@@ -1,6 +1,8 @@
 """A credential in a request URL must not reach the error text of a failed fetch."""
 from __future__ import annotations
 
+import traceback
+
 import pytest
 import requests
 
@@ -11,7 +13,7 @@ FAKE = "SYNTHETIC-NOT-A-KEY-123"  # synthetic test value, not a credential
 
 class _Response:
     status_code = 403
-    content = b"forbidden"
+    content = f"forbidden: /items?api_key={FAKE}".encode()      # a provider that repeats the address
     headers: dict = {}
 
 
@@ -34,6 +36,18 @@ def test_failed_fetch_error_has_no_key(session):
         fetcher.get(request)
     assert FAKE not in str(caught.value)
     assert "api_key=REDACTED" in str(caught.value)
+    # An error nobody catches is printed with everything it was raised from.
+    assert FAKE not in "".join(traceback.format_exception(caught.value))
+
+
+def test_refused_usgs_next_link_has_no_key():
+    from estuary_intelligence.ingest.sources import usgs_waterdata
+
+    here = Request(url=usgs_waterdata.BASE + "continuous/items", params=None, dataset="continuous")
+    page = {"links": [{"rel": "next", "href": f"https://example.invalid/items?api_key={FAKE}&offset=1"}]}
+    with pytest.raises(ValueError, match="another host") as caught:
+        usgs_waterdata._next(here, page, [{}])
+    assert FAKE not in str(caught.value) and "api_key=REDACTED" in str(caught.value)
 
 
 def test_redact_text_leaves_other_parameters():

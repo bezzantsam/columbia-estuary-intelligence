@@ -17,7 +17,7 @@ import os
 from urllib.parse import urljoin, urlsplit
 
 from ..core import (INSTANT, LOCAL_STANDARD_DAY, REREAD_DAYS, Observation, ParseResult, RawPayload, Request,
-                    Station, iso_utc, parse_number, require_fields)
+                    Station, iso_utc, parse_number, redact_url, require_fields)
 from ..units import to_canonical
 
 BASE = "https://api.waterdata.usgs.gov/ogcapi/v1/collections/"
@@ -141,5 +141,5 @@ def _next(req: Request, doc: dict, features: list) -> Request | None:
     url = urljoin(BASE, hrefs[0])
     parts = urlsplit(url)
     if parts.scheme != "https" or parts.hostname != "api.waterdata.usgs.gov":
-        raise ValueError(f"refusing USGS pagination URL on another host: {url}")
+        raise ValueError(f"refusing USGS pagination URL on another host: {redact_url(url)}")
     return Request(url, None, dataset=req.dataset, station_id=req.station_id, context=req.context)

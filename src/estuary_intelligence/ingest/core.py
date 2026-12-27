@@ -282,7 +282,8 @@ class Fetcher:
                     break
             if attempt < self.retries:
                 self.sleep(self._retry_delay(attempt, response))
-        raise SourceUnavailable(redact_text(str(last_error))) from last_error
+        # No chained cause: a traceback would print its text, with the key in the address.
+        raise SourceUnavailable(redact_text(str(last_error))) from None
 
     def _payload(self, request: Request, response: Any, status: int) -> RawPayload:
         content = bytes(response.content)
