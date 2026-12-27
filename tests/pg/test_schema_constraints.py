@@ -194,17 +194,34 @@ def test_applying_the_migrations_again_is_a_no_op(database_factory):
     assert after == before and len(after) == len(MIGRATION_FILES)
 
 
-def test_status_lists_applied_and_pending_and_changes_nothing(database_factory):
+def test_status_on_an_empty_database_lists_every_migration_as_pending_and_creates_nothing(database_factory):
     import psycopg
     from estuary_intelligence.pg.migrate import migrate
 
     url = database_factory()
     lines: list[str] = []
     assert migrate(url, status_only=True, out=lines.append) == []
-    assert f"0 applied, {len(MIGRATION_FILES)} pending" in lines[-1]
+    assert [line.split()[:2] for line in lines[1:-1]] == [["pending", name] for name in MIGRATION_FILES]
+    assert lines[-1] == f"0 applied, {len(MIGRATION_FILES)} pending"
     with psycopg.connect(url) as conn:
-        assert conn.execute("SELECT count(*) FROM cei.schema_migrations").fetchone()[0] == 0
-        assert conn.execute("SELECT count(*) FROM pg_tables WHERE schemaname = 'cei'").fetchone()[0] == 1
+        assert conn.execute("SELECT to_regnamespace('cei')").fetchone()[0] is None
+
+
+def test_status_needs_no_right_to_write(database_factory):
+    """The server refuses every write of these connections, so a status that writes fails here."""
+    import psycopg
+    from psycopg import sql
+    from estuary_intelligence.pg.migrate import migrate
+
+    url = database_factory(migrated=True)
+    with psycopg.connect(url, autocommit=True) as conn:
+        conn.execute("DELETE FROM cei.schema_migrations WHERE filename = %s", (MIGRATION_FILES[-1],))
+        conn.execute(sql.SQL("ALTER DATABASE {} SET default_transaction_read_only = on").format(
+            sql.Identifier(conn.info.dbname)))
+    lines: list[str] = []
+    assert migrate(url, status_only=True, out=lines.append) == []
+    assert [line.split()[0] for line in lines[1:-1]] == ["applied"] * (len(MIGRATION_FILES) - 1) + ["pending"]
+    assert lines[-1] == f"{len(MIGRATION_FILES) - 1} applied, 1 pending"
 
 
 @pytest.fixture

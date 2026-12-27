@@ -1,6 +1,8 @@
 /* The explorer page's own script, run whole under node against an API that these cases control.
    Called by test_explorer_page_script.py: "node explorer_page_cases.js" lists the cases, and
    "node explorer_page_cases.js <case>" runs one, with {script, tree} on stdin.
+   test_scene_review.py adds a scene as the real API answered it, {script, tree, scene}, to the "scene" command, which
+   prints what the page shows of it.
 
    There is no browser here. The first part is the small piece of one that the page uses; the second is a made-up
    API (every name and number in it is invented) whose answers can be held back or made to fail; then the cases.
@@ -86,6 +88,7 @@ const store = {
   rows: Object.fromEntries(['T1', 'T2', 'S1', 'S2', 'C1'].map(station => [station, rows(10)])),
   scenes: ['ONE', 'TWO'].map((id, i) => ({ provider: 'made-up', provider_scene_id: id, acquired_utc: `2030-0${i + 1}-01T19:00:00Z`, season: 'winter',
     data_origin: 'real', failed_checks: [], checks_recorded: 1, usable_by_automated_criteria: true, tide_changes: [],
+    manual_review_status: 'pending', manual_review_note: 'pending: a made-up text of the record', manual_reviewed_at_utc: null,
     conditions: [{ variable: 'discharge_tidally_filtered', matched: true, value: 1000 * (i + 1), unit: 'm3/s', station_id: 'FLOW', source_id: 'sensors',
       offset_minutes: 1, matched_timestamp_utc: `2030-0${i + 1}-01T19:01:00Z` }] })),
   tows: [2030, 2031].flatMap(year => Array.from({ length: year - 2028 }, (_, i) => ({ trawl_id: `${year}-${i}`, tow_date: `${year}-05-0${i + 1}`,
@@ -93,7 +96,7 @@ const store = {
     data_origin: 'real' }))),
 };
 function answer(url) {
-  const { pathname: path, searchParams: q } = new URL(url, 'http://made.up');
+  const { pathname, searchParams: q } = new URL(url, 'http://made.up'), path = decodeURIComponent(pathname);
   const paged = (items, more) => {
     const offset = +(q.get('offset') || 0), limit = +(q.get('limit') || 200);
     return { total: items.length, limit, offset, items: items.slice(offset, offset + limit), ...more };
@@ -120,9 +123,9 @@ function answer(url) {
   }
   if (path === '/scenes') return paged(store.scenes);
   const scene = store.scenes.find(s => path === `/scenes/${s.provider}/${s.provider_scene_id}`);
-  return { ...scene, manual_review_status: 'pending', scientific_caveat: `Caveat of ${scene.provider_scene_id}`, attribution: '', features: { values: {} },
+  return { ...scene, provenance: { record_sha256: 'a'.repeat(64) }, scientific_caveat: `Caveat of ${scene.provider_scene_id}`, attribution: '', features: { values: {} },
     clear_water_fraction: { value: 0.7 }, usability_thresholds: { min_clear_water_fraction: { value: 0.05 } },
-    checks: [{ check_name: 'clear_water_fraction_at_least_minimum', passed: true }] };
+    checks: [{ check_name: 'clear_water_fraction_at_least_minimum', passed: true }], ...scene.detail };
 }
 
 const asked = [], held = [];
@@ -162,6 +165,21 @@ const drawn = tag => byId('obsPlot').all.filter(e => e.tag === tag && e.attrs.vi
 const lines = () => drawn('path').filter(e => e.attrs.stroke !== 'var(--critical)').map(e => e.attrs.d);
 const marks = () => drawn('path').filter(e => e.attrs.stroke === 'var(--critical)').length;
 const pointAt = () => { drawn('svg')[0].fire('keydown', { key: 'ArrowLeft' }); return byId('obsPlot').all.find(e => e.attrs.class === 'tip').textContent; };
+
+const pickScene = n => { tableRows('sceneList')[n].querySelector('button').click(); return settle(); };
+/* What the page says about the review of one scene: in the list, in the detail, and the commands it offers. */
+async function reviewOf(scene, review) {
+  Object.assign(scene, review);
+  await go('overview');
+  await go('scenes');
+  await reload();
+  const n = store.scenes.indexOf(scene);
+  await pickScene(n);
+  const column = byId('sceneList').all.filter(e => e.tag === 'th').findIndex(e => e.textContent === 'Review');
+  assert.ok(column >= 0, 'the list has a column "Review"');
+  return { list: tableRows('sceneList')[n].children[column].textContent, detail: byId('sceneReview').textContent,
+    commands: byId('sceneDetail').all.filter(e => e.tag === 'pre').map(e => e.textContent) };
+}
 
 /* Everything in the Observations view is about `station`, and about nothing else. */
 function allAbout(station) {
@@ -277,7 +295,7 @@ test('an empty window names the series that was asked for', async () => {
 
 test('the scene detail is the scene chosen last', async () => {
   await go('scenes');
-  const pick = n => { tableRows('sceneList')[n].querySelector('button').click(); return settle(); };
+  const pick = pickScene;
   const holdOne = () => { hold = url => url.endsWith('/ONE'); };
   holdOne();
   await pick(0);
@@ -414,13 +432,73 @@ test('the scene view names the filtered discharge and calls no water clear', asy
   assert.ok(!/clear(er)? (offshore )?water/i.test(text('scenes')));
 });
 
+const OUTDATED = 'pending: the record changed after this review: ', SHA = 'b'.repeat(64);
+const NOBODY = { manual_review_status: 'pending', manual_review_note: 'pending: a made-up text of the record', manual_reviewed_at_utc: null };
+
+test('a scene that nobody reviewed says so, and the text of its record is not taken for a review', async () => {
+  const shown = await reviewOf(store.scenes[0], NOBODY);
+  assert.equal(shown.list, 'Not yet');
+  assert.equal(shown.detail, 'No person has reviewed this image yet.');
+});
+
+for (const [status, list] of [['accepted', 'Accepted'], ['rejected', 'Rejected']])
+  test(`a scene that was ${status} shows the decision, its time and the note`, async () => {
+    const shown = await reviewOf(store.scenes[1], { manual_review_status: status, manual_review_note: 'Made up: <b>haze</b> in the west', manual_reviewed_at_utc: '2030-03-04T05:06:07Z' });
+    assert.equal(shown.list, list);
+    assert.equal(shown.detail, `A person reviewed this image and ${status} it, on 2030-03-04 05:06 UTC.` + 'Their note: Made up: <b>haze</b> in the west');
+    assert.equal((await reviewOf(store.scenes[1], { manual_reviewed_at_utc: null })).detail,
+      `A person reviewed this image and ${status} it, at a time that is not recorded.` + 'Their note: Made up: <b>haze</b> in the west');
+  });
+
+test('a review of a record that changed later does not count, and its words stay', async () => {
+  const again = 'This image needs a new review: its record changed after a person reviewed it.';
+  const outdated = (text, time = '2030-03-04T05:06:07Z') => reviewOf(store.scenes[0],
+    { manual_review_status: 'pending', manual_review_note: OUTDATED + text, manual_reviewed_at_utc: time });
+  let shown = await outdated(`accepted, 2030-03-04T05:06:07Z, of record sha256 ${SHA}: Made up: clear, of record`);
+  assert.equal(shown.list, 'Due again');
+  assert.equal(shown.detail, again + 'The earlier review: accepted, on 2030-03-04 05:06 UTC.' + 'Its note: Made up: clear, of record');
+  shown = await outdated(`rejected, time not recorded, of record sha256 ${SHA}: Made up`, null);          // set by hand, before the time was kept
+  assert.equal(shown.list, 'Due again');
+  assert.equal(shown.detail, again + 'The earlier review: rejected, at a time that is not recorded.' + 'Its note: Made up');
+  shown = await outdated('in words that this page does not know');                                        // then as it is stored
+  assert.equal(shown.detail, again + 'The earlier review was on 2030-03-04 05:06 UTC.' + `Its note: ${OUTDATED}in words that this page does not know`);
+});
+
+test('a review that was taken back is not called a changed record, nor a scene that nobody reviewed', async () => {
+  const back = { manual_review_status: 'pending', manual_review_note: null, manual_reviewed_at_utc: '2030-03-04T05:06:07Z' };
+  const text = 'This image waits for a new review: a person set it to pending on 2030-03-04 05:06 UTC, which takes an earlier review back.';
+  let shown = await reviewOf(store.scenes[0], back);
+  assert.equal(shown.list, 'Due again');
+  assert.equal(shown.detail, text);
+  shown = await reviewOf(store.scenes[0], { ...back, manual_review_note: 'Made up: look at the haze again' });
+  assert.equal(shown.detail, text + 'Their note: Made up: look at the haze again');
+});
+
+test('under a scene stand the two commands that record a review of it', async () => {
+  const command = status => 'CEI_DATABASE_URL="$(scripts/pg_local.sh url)" .venv/bin/python -m estuary_intelligence.pg review '
+    + `made-up TWO --status ${status} --note ""`;
+  assert.deepEqual((await reviewOf(store.scenes[1], NOBODY)).commands, [command('accepted'), command('rejected')]);
+  store.scenes[1].provider_scene_id = "T'WO $(x)";                        // a shell must read it as one word
+  assert.match((await reviewOf(store.scenes[1], NOBODY)).commands[0], / review made-up 'T'\\''WO \$\(x\)' --status accepted /);
+});
+
+test('a scene without a record file gets no command, because the command would refuse', async () => {
+  store.scenes[0].detail = { provenance: { record_sha256: null } };
+  assert.deepEqual((await reviewOf(store.scenes[0], NOBODY)).commands, []);
+  assert.match(text('sceneDetail'), /This scene has no record file, so there is nothing to review\./);
+});
+
 /* ---------- run ---------- */
 
 const name = process.argv[2];
 if (!name) {
   console.log(Object.keys(cases).join('\n'));
 } else {
-  const { script, tree } = JSON.parse(require('node:fs').readFileSync(0, 'utf8'));
+  const { script, tree, scene } = JSON.parse(require('node:fs').readFileSync(0, 'utf8'));
+  if (scene) {
+    store.scenes = [{ ...scene, detail: scene }];
+    cases.scene = async () => console.log(JSON.stringify(await reviewOf(store.scenes[0], {})));
+  }
   body = build(tree);
   const stop = error => { console.error(error.message); process.exit(1); };
   process.on('unhandledRejection', stop);

@@ -165,6 +165,16 @@ def test_scene_detail_contract(app):
     assert {"catalog", "aoi_geojson", "usability_thresholds"} <= set(scene)
 
 
+def test_every_field_of_features_is_described(app):
+    """The description is written by hand: a field that is added to the answer has to be added there too."""
+    described = call(app, "/openapi.json").json()["components"]["schemas"]["Scene"]["properties"]["features"]["properties"]
+    detail = get(app, DETAIL_D, include_synthetic="true").json()["features"]
+    assert set(described) == set(detail)
+    for item in get(app, "/scenes", include_synthetic="true").json()["items"]:
+        only_detail = {name for name, field in described.items() if "Single-scene response only." in field.get("description", "")}
+        assert set(item["features"]) == set(described) - only_detail
+
+
 CASES = [
     ({}, ACQUISITION_ORDER),
     ({"start": "2026-07-01", "end": "2026-07-02", "provider": "planetscope"}, [SCENE_A, SCENE_B]),

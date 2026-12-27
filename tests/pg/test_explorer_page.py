@@ -28,8 +28,8 @@ HTML_TYPE = "text/html; charset=utf-8"
 NO_DATABASE = "postgresql://marker_user@127.0.0.1:1/marker_database"
 SVG_NAMESPACE = "http://www.w3.org/2000/svg"
 BUILT = {"/app/dashboard": "dashboard", "/app/plume": "plume"}
-COMMANDS = {"/app/dashboard": "python -m estuary_intelligence.ingest dashboard",
-            "/app/plume": "python -m estuary_intelligence.plume_view"}
+COMMANDS = {"/app/dashboard": ".venv/bin/python -m estuary_intelligence.ingest dashboard",
+            "/app/plume": ".venv/bin/python -m estuary_intelligence.plume_view"}
 PICTURES = {"/app/scene-preview": "scene_preview.png", "/app/scene-mask": "quality_mask.png"}
 
 
@@ -135,9 +135,17 @@ def test_a_built_page_is_served_and_its_link_leads_to_the_other_route(app, path,
 def test_a_page_that_is_not_built_yet_says_which_command_builds_it(tmp_path, path, command):
     response = call(api.create_app(NO_DATABASE, tmp_path / "none"), path)
     assert response.status == 404 and response.headers["content-type"] == HTML_TYPE
-    assert command in response.text and 'href="/app"' in response.text
+    # As a whole line: scripts/cei makes .venv, and a Mac has no "python" outside it.
+    assert f"<pre>{command}</pre>" in response.text and 'href="/app"' in response.text
     assert str(tmp_path) not in response.text
     assert policy(response)["default-src"] == "'none'"
+
+
+def test_the_dashboard_page_says_what_to_do_when_there_are_no_readings_to_make_it_from(tmp_path):
+    """The command stops without a store, which is what a new copy of the project has."""
+    app = api.create_app(NO_DATABASE, tmp_path / "none")
+    assert re.search(r"scripts/cei sample</code> and then <code>scripts/cei start", call(app, "/app/dashboard").text)
+    assert "scripts/cei sample" not in call(app, "/app/plume").text
 
 
 @pytest.mark.parametrize("path", [
@@ -275,6 +283,15 @@ def test_the_mask_caption_names_the_colours_the_mask_is_drawn_in(app):
     text = call(app, "/app").text
     for words in ("Blue: cloud-free water", "Tan: cloud-free, not water", "Grey: left out", "unclassified", "White: outside the study area"):
         assert words in text
+
+
+def test_the_crab_page_explains_unknown_by_the_day_as_the_api_does(app):
+    """Migration 0010: a day's catches are stored or not; the year decides nothing."""
+    note = re.search(r'<p class="note">("No crab".*?)</p>', call(app, "/app").text, re.DOTALL).group(1)
+    note = " ".join(note.split())
+    assert "catches of that day are stored" in note and "catches of that day are not known to be stored" in note
+    assert "year" not in note and "not zero" in note
+    assert "catches of that day are not known to be stored" in " ".join(query.TOW_NOTE.split())
 
 
 # ----------------------------------------------------------------- serving a browser

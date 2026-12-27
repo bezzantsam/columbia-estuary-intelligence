@@ -26,13 +26,12 @@ until that folder is updated:
    ```bash
    PYTHONPATH=src .venv/bin/python -m estuary_intelligence.plume_view --video outputs/plume/plume.mp4
    ```
-4. Only if there is a lasting PostgreSQL database, with `CEI_DATABASE_URL` set to it:
+4. For the database, the API and its page: `scripts/cei start`. It updates the database structure, loads the
+   scenes and the new readings, and starts the API again if the code changed. It installs Python packages
+   only the first time, so when `requirements.txt` or `pyproject.toml` changed, run this before it:
 
    ```bash
-   .venv/bin/python -m pip install -e ".[pg]" -r requirements.txt
-   .venv/bin/python -m estuary_intelligence.pg migrate
-   .venv/bin/python -m estuary_intelligence.pg load-scenes results/first_scenes
-   .venv/bin/python -m estuary_intelligence.pg copy-sqlite --sqlite data/processed/cei.sqlite
+   .venv/bin/python -m pip install -e ".[pg,pdf]" -r requirements.txt
    ```
 
 The newest `outputs/logs/update_*.log` shows that the new version ran: its last line speaks of the
