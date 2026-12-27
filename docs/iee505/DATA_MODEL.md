@@ -394,12 +394,27 @@ The test for each table: does every column outside the key depend on the whole k
 
 | Table | Normal form | Why |
 |---|---|---|
-| `source`, `variable`, `dataset_range`, `station`, `ingest_run`, `scene_check` | third | each column describes exactly what the key names |
-| `season`, `sqlite_copy` | third, if a list is read as one value | `months`, `variables` and `sqlite_run_ids` are arrays, used as whole sets |
-| `raw_file` | second | `source_id` also follows from `run_id`, and `bytes` from `sha256` |
-| `scene`, `scene_feature` | second | some columns can be computed from others in the row |
+| `source`, `variable`, `dataset_range`, `ingest_run`, `scene_check` | third | each column describes exactly what the key names |
+| `season`, `sqlite_copy` | **not even first** | `months`, `variables` and `sqlite_run_ids` are arrays (below) |
+| `station` | third, apart from a JSON column | `extra` (below); that a survey tow is a "station" is another matter (section 5.13) |
+| `raw_file` | second, apart from a JSON column | `source_id` also follows from `run_id`, and `bytes` from `sha256` |
+| `scene`, `scene_feature` | second, apart from JSON columns | some columns can be computed from others in the row |
 | `scene_condition`, `scene_tide_change` | **first only** | `unit` or `record_key` depends on part of the key |
 | `observation` | **first only** | seven columns depend on part of the key or on the run, and `value` on the original value and unit (below) |
+
+**Arrays and JSON.** By the textbook a column holds one value, so a table with a list in a column is not in the first
+normal form.
+
+- `sqlite_copy` has two lists: the variables and the SQLite runs that a copy covered. The programs look *inside* them, so
+  they are not single values. Two more tables, `sqlite_copy_run (run_id, sqlite_run_id)` and
+  `sqlite_copy_variable (run_id, variable)`, would be the textbook form, and a foreign key could then check the variable
+  names. The lists were chosen because a row is written once, by one program, and never changed. The price: the database
+  does not check what is in them.
+- `season.months` only describes the four seasons to a reader. The function `season_of` holds the rule, and a test
+  compares the two. The textbook form is a table with one row for each month.
+- Eight JSON columns (`station.extra`, `raw_file.request_params`, four in `scene`, two in `scene_feature`) keep parts of
+  the provider's answer or of the record as they came. They are stored and returned whole; no query looks inside. A part
+  that a query needs has a column of its own.
 
 **The choice for observations.** The key without the time names a *series*: source, dataset, station, variable and
 aggregation. Left: the table as it was built, with the columns that repeat on every reading of a series. Right: a more
@@ -447,6 +462,26 @@ PostgreSQL counts NaN as larger than every number, so a CHECK such as `x > 0` le
 one such row would break every API answer that contains it. Every number column therefore refuses both. A test reads the
 list of number columns from the catalog, so a new column is covered too. Migration 0010 stops and names the rows if a
 database already holds such a value; it does not guess the right number.
+
+### 5.13 A survey tow is stored as a station
+
+A tow of the bottom-trawl survey happens once: one date, one place, one haul of the net. The model has no table for it. Each of
+the 972 tows is a row of `station` that is never visited again, and its numbers are rows of `observation`: three readings at
+the net and, if it caught crab, three catch numbers. The parser and the SQLite store already did it this way, so
+nothing had to be written for it. It costs this:
+
+- 972 of the 1,086 stations are not stations. A list or a count of stations has to say so.
+- Each number of a tow is a "series" of a single reading: 4,887 of the 5,405 series.
+- Date, position, depth and the rating of the tow stand on each of its three to six rows, and nothing in the database
+  makes them agree. The rating (`performance`) is in `quality_flag`, which means the quality of one reading everywhere else.
+- Vessel and swept area are only in the JSON column `station.extra`.
+- The view of section 4.5 has to put each tow together again from its rows.
+
+The separate entity would be `survey_tow`, with the key `trawl_id` and the columns date, position, depth, rating, vessel,
+swept area and the three readings at the net; and `tow_catch`, with the key `(trawl_id, species)` and the columns count,
+weight and catch per hectare. Both would name their run, as `observation` does. A tow without a row in `tow_catch` would
+still not say whether it caught nothing or whether the catches were never fetched: the record of what was covered stays
+necessary. This was not built. It is the better model if the survey becomes more than a list.
 
 ## 6. SQLite ↔ PostgreSQL
 
