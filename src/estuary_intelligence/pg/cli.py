@@ -2,6 +2,7 @@
 
     python -m estuary_intelligence.pg migrate [--status] [--seed]
     python -m estuary_intelligence.pg load-scenes [PATH ...]
+    python -m estuary_intelligence.pg review <provider> <provider_scene_id> --status accepted --note "..."
     python -m estuary_intelligence.pg ingest noaa_coops --start 2026-10-18 --end 2026-10-24
     python -m estuary_intelligence.pg copy-sqlite --sqlite data/processed/cei.sqlite \\
         --source noaa_coops --source usgs_waterdata --start 2026-10-18 --end 2026-10-24
@@ -40,6 +41,8 @@ COMMANDS: dict[str, tuple[str, str]] = {
     "migrate": ("estuary_intelligence.pg.migrate:main", "apply pending SQL migrations (--status, --seed)"),
     "load-scenes": ("estuary_intelligence.pg.cli:load_scenes_main",
                     "load first_scene_record.json files into the scene tables"),
+    "review": ("estuary_intelligence.pg.cli:review_main",
+               "record a person's review of one scene (--status accepted|rejected|pending, --note)"),
     "ingest": ("estuary_intelligence.pg.cli:ingest_main",
                "fetch one source over a date window into PostgreSQL (live network)"),
     "copy-sqlite": ("estuary_intelligence.pg.cli:copy_sqlite_main",
@@ -114,7 +117,37 @@ def load_scenes_main(argv: list[str] | None = None) -> int:
           f"({synthetic} synthetic), {len(report.rejected)} rejected; run status {report.status}")
     for rejected in report.rejected:
         print(f"REJECTED {rejected.path}: {rejected.reason}", file=sys.stderr)
+    for scene_id in report.reviews_outdated:
+        print(f"needs a new review: {scene_id} (its record changed after a person reviewed it)")
     return 0 if report.ok else 1
+
+
+# --- review ----------------------------------------------------------------
+
+def review_main(argv: list[str] | None = None) -> int:
+    from .scenes import review_scene
+    from .store import PgStore, iso_z
+
+    parser = argparse.ArgumentParser(
+        prog=f"{PROG} review",
+        description="Record a person's review of one stored scene, after looking at its preview image. Loading the "
+                    "same record again keeps the review; a changed record makes the scene pending again and keeps "
+                    "the earlier review in the note.")
+    parser.add_argument("provider", help="planetscope or sentinel-2-l2a")
+    parser.add_argument("provider_scene_id")
+    parser.add_argument("--status", help="accepted, rejected or pending (pending takes a review back)")
+    parser.add_argument("--note", help="what was seen; required for accepted and rejected. The API returns it: "
+                                       "no names or email addresses")
+    add_database_argument(parser)
+    args = parser.parse_args(argv)
+    with PgStore(args.database_url) as store:
+        reviews = review_scene(store, args.provider, args.provider_scene_id, args.status, args.note)
+    for word, review in zip(("was", "now"), reviews):
+        when = review["manual_reviewed_at_utc"]
+        print(f"{args.provider}/{args.provider_scene_id} {word} {review['manual_review_status']}"
+              + (f", reviewed {iso_z(when)}" if when else "")
+              + (f": {review['manual_review_note']}" if review["manual_review_note"] else ""))
+    return 0
 
 
 # --- ingest ----------------------------------------------------------------

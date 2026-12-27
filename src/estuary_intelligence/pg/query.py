@@ -390,7 +390,7 @@ def _load_scenes(conn, scene_ids: list[int], *, detail: bool) -> list[dict]:
                item_type, instrument, quality_category, selection_rule, aoi_geojson,
                aoi_min_lon, aoi_min_lat, aoi_max_lon, aoi_max_lat,
                clear_water_fraction, min_clear_water_fraction, min_water_pixels,
-               usable_by_automated_criteria, manual_review_status, manual_review_note,
+               usable_by_automated_criteria, manual_review_status, manual_review_note, manual_reviewed_at_utc,
                record_schema_version, record_created_at_utc, record_path, record_sha256,
                software_git_commit, attribution, scientific_caveat, load_run_id, loaded_at_utc
         FROM cei.scene WHERE scene_id = ANY(%s)""", ids)}
@@ -497,6 +497,7 @@ def _scene_payload(s: dict, feature: dict | None, conditions: list[dict], tides:
         "clear_water_fraction": _measure(s["clear_water_fraction"], "fraction"),
         "manual_review_status": s["manual_review_status"],
         "manual_review_note": s["manual_review_note"],
+        "manual_reviewed_at_utc": _iso(s["manual_reviewed_at_utc"]),
         "attribution": s["attribution"],
         "scientific_caveat": s["scientific_caveat"],
         "conditions_recorded": len(conditions),

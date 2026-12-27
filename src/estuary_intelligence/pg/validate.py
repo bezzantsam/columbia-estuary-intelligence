@@ -394,7 +394,7 @@ def _scene_field_problems(item: dict, scene: dict) -> list[str]:
     expect("usable_by_automated_criteria", scene["usable_by_automated_criteria"],
            usability.get("usable_by_automated_criteria"))
     review = usability.get("manual_review")
-    if isinstance(review, str):
+    if isinstance(review, str) and scene["manual_reviewed_at_utc"] is None:      # else a person set it with `pg review`
         expect("manual_review_status", scene["manual_review_status"], review.split(":", 1)[0].strip())
     checks = usability.get("checks") or {}
     if scene["_checks"] != {name: bool(passed) for name, passed in checks.items()}:

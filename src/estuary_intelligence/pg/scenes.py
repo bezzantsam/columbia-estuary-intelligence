@@ -13,6 +13,9 @@ Rules:
   record that is malformed, or that the database refuses, is rejected whole and reported
   with its path and the reason, and the other records still load;
 * loading a record again replaces its rows: one scene, one feature set, one condition set;
+* a person's review (``pg review``) is of the record stored at that time. The same record again
+  keeps it. A record with another SHA-256 makes the scene ``pending``, and the earlier review stays
+  in ``manual_review_note`` until a person reviews the scene again (``_REVIEW_RULE``);
 * a condition with no observation inside its tolerance is stored unmatched with NULL
   values. Nothing is filled, interpolated or substituted;
 * ``mode == 'dry_run_synthetic'`` makes the scene ``data_origin = 'synthetic'``;
@@ -35,7 +38,7 @@ from pathlib import Path
 from typing import Any, Iterable
 
 from ..ingest.units import to_canonical
-from .store import PgStore, aware_utc, redact_text
+from .store import PgStore, PgStoreError, aware_utc, redact_text
 
 REPO_ROOT = Path(__file__).resolve().parents[3]
 RECORD_FILENAME = "first_scene_record.json"
@@ -97,6 +100,7 @@ class SceneLoadReport:
     files_read: int = 0
     loaded: list[LoadedScene] = field(default_factory=list)
     rejected: list[RejectedRecord] = field(default_factory=list)
+    reviews_outdated: list[str] = field(default_factory=list)   # scene ids whose record changed after a review
 
     @property
     def ok(self) -> bool:
@@ -105,7 +109,7 @@ class SceneLoadReport:
     def as_dict(self) -> dict:
         return {"run_id": self.run_id, "status": self.status, "files_read": self.files_read,
                 "scenes_loaded": len(self.loaded), "records_rejected": len(self.rejected),
-                "rejected": [vars(r) for r in self.rejected],
+                "rejected": [vars(r) for r in self.rejected], "reviews_outdated": self.reviews_outdated,
                 "loaded": [vars(s) for s in self.loaded]}
 
 
@@ -603,6 +607,27 @@ def _adapt(value: Any) -> Any:
     return value
 
 
+# What a load does with the review columns of a stored scene; ``scene`` is the row as it was. A review
+# says something about one record, so it counts only while the record has the hash it had. For another
+# record the scene is pending again, and the note keeps the decision, its time, the hash it was of and
+# the person's words. That note stays until the next review, however often the record changes.
+REVIEW_OUTDATED = "pending: the record changed after this review"
+_NOT_REVIEWED = ("scene.manual_reviewed_at_utc IS NULL AND scene.manual_review_status = 'pending'"
+                 f" AND starts_with(scene.manual_review_note, '{REVIEW_OUTDATED}') IS NOT TRUE")
+_REVIEW_RULE = {
+    "manual_review_status":
+        f"CASE WHEN {_NOT_REVIEWED} THEN %(manual_review_status)s"
+        " WHEN scene.record_sha256 = %(record_sha256)s THEN scene.manual_review_status ELSE 'pending' END",
+    "manual_review_note":
+        f"CASE WHEN {_NOT_REVIEWED} THEN %(manual_review_note)s"
+        " WHEN scene.record_sha256 = %(record_sha256)s OR scene.manual_review_status = 'pending'"
+        " THEN scene.manual_review_note"
+        f" ELSE concat('{REVIEW_OUTDATED}: ', scene.manual_review_status, ', ', coalesce(to_char("
+        "scene.manual_reviewed_at_utc AT TIME ZONE 'UTC', 'YYYY-MM-DD\"T\"HH24:MI:SS\"Z\"'), 'time not recorded'),"
+        " ', of record sha256 ', scene.record_sha256, ': ', scene.manual_review_note) END",
+}
+
+
 def write_scene(store: PgStore, parsed: ParsedScene, run_id: str) -> int:
     """Insert or replace one scene and its child rows inside the caller's transaction.
 
@@ -610,21 +635,17 @@ def write_scene(store: PgStore, parsed: ParsedScene, run_id: str) -> int:
     ``scene_id`` is stable across reloads; child rows are deleted and written again.
     """
     row = {**parsed.scene, "load_run_id": run_id}
-    key = (row["provider"], row["provider_scene_id"])
-    columns = [c for c in row if c not in ("provider", "provider_scene_id")]
-    values = [_adapt(row[c]) for c in columns]
-    assignments = ", ".join(f"{c} = %s" for c in columns)
+    values = {c: _adapt(v) for c, v in row.items()}
+    assignments = ", ".join(f"{c} = {_REVIEW_RULE.get(c, f'%({c})s')}" for c in row
+                            if c not in ("provider", "provider_scene_id")) + ", loaded_at_utc = clock_timestamp()"
     with store.db.cursor() as cur:
-        cur.execute(f"UPDATE cei.scene SET {assignments}, loaded_at_utc = clock_timestamp() "
-                    "WHERE provider = %s AND provider_scene_id = %s RETURNING scene_id", [*values, *key])
+        cur.execute(f"UPDATE cei.scene SET {assignments} WHERE provider = %(provider)s"
+                    " AND provider_scene_id = %(provider_scene_id)s RETURNING scene_id", values)
         found = cur.fetchone()
         if found is None:
-            cur.execute(
-                f"INSERT INTO cei.scene (provider, provider_scene_id, {', '.join(columns)}) "
-                f"VALUES (%s, %s, {', '.join(['%s'] * len(columns))}) "
-                "ON CONFLICT (provider, provider_scene_id) DO UPDATE SET "
-                + ", ".join(f"{c} = EXCLUDED.{c}" for c in columns)
-                + ", loaded_at_utc = clock_timestamp() RETURNING scene_id", [*key, *values])
+            cur.execute(f"INSERT INTO cei.scene ({', '.join(row)}) VALUES ({', '.join(f'%({c})s' for c in row)}) "
+                        f"ON CONFLICT (provider, provider_scene_id) DO UPDATE SET {assignments} RETURNING scene_id",
+                        values)
             found = cur.fetchone()
         scene_id = found[0]
         for table in ("scene_check", "scene_feature", "scene_condition", "scene_tide_change"):
@@ -640,6 +661,39 @@ def write_scene(store: PgStore, parsed: ParsedScene, run_id: str) -> int:
         # Check the deferred station keys now, inside this record's transaction.
         cur.execute("SET CONSTRAINTS ALL IMMEDIATE")
     return scene_id
+
+
+def review_scene(store: PgStore, provider: str, provider_scene_id: str, status: str | None,
+                 note: str | None = None) -> tuple[dict, dict]:
+    """Record a person's review of the stored scene. Returns the review columns before and after.
+
+    ``accepted`` and ``rejected`` need a note; ``pending`` takes a review back. The time is stored,
+    the person is not.
+    """
+    import psycopg
+    from psycopg.rows import dict_row
+
+    if status not in REVIEW_STATES:
+        raise PgStoreError("--status must be accepted, rejected or pending")
+    note = (note or "").strip() or None
+    if note is None and status != "pending":
+        raise PgStoreError(f"--note is required with --status {status}: say what you saw in the image")
+    columns = "manual_review_status, manual_review_note, manual_reviewed_at_utc"
+    try:
+        with store.db.transaction(), store.db.cursor(row_factory=dict_row) as cur:
+            before = cur.execute(f"SELECT {columns} FROM cei.scene WHERE provider = %s AND provider_scene_id = %s "
+                                 "FOR UPDATE", (provider, provider_scene_id)).fetchone()
+            if before is None:
+                raise PgStoreError(f"no scene {provider}/{provider_scene_id} in this database")
+            after = cur.execute(
+                "UPDATE cei.scene SET manual_review_status = %s, manual_review_note = %s, manual_reviewed_at_utc = "
+                f"clock_timestamp() WHERE provider = %s AND provider_scene_id = %s RETURNING {columns}",
+                (status, note, provider, provider_scene_id)).fetchone()
+    except psycopg.errors.UndefinedColumn:
+        raise PgStoreError("this database lacks migration 0010, which review needs; "
+                           "run `python -m estuary_intelligence.pg migrate` first") from None
+    store.commit()
+    return before, after
 
 
 def _database_reason(exc) -> str:
@@ -710,6 +764,9 @@ def load_scene_records(paths: Iterable[str | Path] | str | Path, store_or_conn, 
                 record_sha256=item.scene["record_sha256"], conditions=len(item.conditions),
                 conditions_matched=sum(c["matched"] for c in item.conditions),
                 tide_changes=len(item.tide_changes), checks=len(item.checks)))
+        report.reviews_outdated = [r[0] for r in store.db.execute(
+            "SELECT provider_scene_id FROM cei.scene WHERE scene_id = ANY(%s) AND manual_review_status = 'pending'"
+            " AND starts_with(manual_review_note, %s) ORDER BY 1", ([s.scene_id for s in report.loaded], REVIEW_OUTDATED))]
     except BaseException as exc:
         store.db.rollback()
         report.status = "failed"

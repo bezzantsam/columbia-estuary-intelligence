@@ -247,6 +247,9 @@ def openapi_document() -> dict:
         "clear_water_fraction": {"$ref": "#/components/schemas/Measure"},
         "manual_review_status": {"type": "string", "enum": list(query.MANUAL_REVIEW_STATUSES)},
         "manual_review_note": {"type": "string", "nullable": True},
+        "manual_reviewed_at_utc": {"type": "string", "format": "date-time", "nullable": True, "description":
+                                   "When a person last set the status; null when nobody has. If the record changed "
+                                   "after that, the status is pending and the note holds the earlier review."},
         "attribution": {"type": "string", "nullable": True},
         "scientific_caveat": {"type": "string", "nullable": True},
         "conditions_recorded": {"type": "integer"}, "conditions_matched": {"type": "integer"},
