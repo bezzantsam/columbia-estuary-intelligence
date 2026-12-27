@@ -468,7 +468,7 @@ The runner applies the files in the order of their names, each in one transactio
 refuses to go on if an applied file has changed or is missing. The commands are in `README.md` section 5.
 
 **A migration that adds rules can stop at old rows.** Migration 0012 checks every stored row first. If one breaks a rule it
-stops, names the row and changes nothing. On a full copy of the real data it took 7.9 seconds on one Mac (2026-12-27).
+stops, names the row and changes nothing. On a full copy of the real data it took 10.5 seconds on one Mac (2026-12-27).
 Until it ends nobody else can read or write observations, runs, raw files or scenes: a request of the page or a copy waits
 for it. It takes these locks at once or not at all, so it cannot end in a deadlock with them.
 

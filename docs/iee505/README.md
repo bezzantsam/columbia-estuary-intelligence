@@ -90,7 +90,8 @@ are from 2026-12-27, on a new database, with the public sample; `…` marks what
 12 migration(s) applied, 0 already applied; schema is up to date
 ```
 
-A second run says `nothing to do`. `migrate --status` only lists them.
+A second run says `nothing to do`. `migrate --status` only lists them. If this step stands still for more than a minute,
+another window has the database open: close it, or press Ctrl-C and start again. Nothing is lost.
 
 ### 5.2 Synthetic seed (optional)
 
