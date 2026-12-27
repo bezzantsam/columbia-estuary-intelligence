@@ -237,7 +237,7 @@ def test_stations_variables_and_observations(app):
         assert "2026-07-01T19:00:00Z" <= item["timestamp_utc"] < "2026-07-01T20:00:00Z"
 
 
-def test_an_observation_can_be_followed_to_its_run_and_its_raw_file(app, seeded_url):          # US-09
+def test_an_observation_can_be_followed_to_its_run_and_its_raw_file(app, seeded_url):          # FR-30, FR-32
     import psycopg
 
     items = call(app, "/observations", OBSERVATIONS).json()["items"]
