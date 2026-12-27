@@ -32,15 +32,24 @@ print_url() {
 # postmaster.pid stays behind after a power cut, and its number may by now belong to another program,
 # which pg_ctl would take for the server and signal. So that process must be postgres with this folder.
 is_running() {
-    local pid folder
+    local pid folder command
     need ps
     [ -f "${PGDATA_DIR}/postmaster.pid" ] || return 1
     { read -r pid && read -r folder; } <"${PGDATA_DIR}/postmaster.pid" || return 1
     [ "${folder}" -ef "${PGDATA_DIR}" ] || return 1         # a copied folder names the server of the original
-    case "$(ps -ww -p "${pid}" -o command= 2>/dev/null) " in
+    command="$(LC_ALL=en_US.UTF-8 ps -ww -p "${pid}" -o command= 2>/dev/null) "     # accents as they are
+    local LC_ALL=C              # the range below means plain ASCII
+    case "${command}" in
         *postgres" -D ${folder} "*) return 0 ;;
+        *postgres" -D /"*)
+            # Another folder, unless ps wrote the accents of this one in its own way.
+            case "${folder}" in *[!\ -~]*) ;; *) return 1 ;; esac ;;
+        *postgres" -D "*) ;;                                # started by hand with a relative path
         *) return 1 ;;
     esac
+    # "Not running" would be a guess, and reset would delete the folder under a running server.
+    echo "pg_local: cannot tell whether process ${pid} is the database of ${PGDATA_DIR}. Restart the computer and try again." >&2
+    exit 1
 }
 
 do_start() {

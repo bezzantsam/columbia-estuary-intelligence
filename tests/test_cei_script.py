@@ -565,3 +565,25 @@ def test_anything_else_shows_the_usage(repo, words):
     done = repo.cei(*words)
     assert done.returncode == 2 and "start|stop|status|sample" in done.stderr
     assert repo.steps() == []
+
+
+@pytest.mark.parametrize("word", ["status", "stop", "start", "reset"])
+@pytest.mark.parametrize("project, written", [
+    ("jos\u00e9", "/Users/josM-CM-)/.pgdata"),      # how ps writes the accent without a UTF-8 locale
+    ("plain", ".pgdata"),                           # started by hand: pg_ctl -D .pgdata start
+], ids=["accent", "relative"])
+def test_a_postgres_that_may_be_ours_is_never_called_stopped(tmp_path, project, written, word):
+    """'Not running' would let reset delete the folder under a running server."""
+    repo = tmp_path / project
+    program(repo, "scripts/pg_local.sh", PG_LOCAL.read_text())
+    data = repo.resolve() / ".pgdata"
+    data.mkdir()
+    (data / "PG_VERSION").write_text("17\n")
+    (data / "postmaster.pid").write_text(f"4321\n{data}\n")
+    for name in ("pg_ctl", "initdb", "psql", "createdb"):
+        program(repo, f"bin/{name}", f"#!/bin/sh\necho {name} >>'{tmp_path}/calls.txt'\n")
+    program(repo, "bin/ps", f"#!/bin/sh\necho '/opt/pg/bin/postgres -D {written} -p 55432'\n")
+    done = subprocess.run([BASH, str(repo / "scripts" / "pg_local.sh"), word], capture_output=True, text=True,
+                          env={"PATH": f"{repo / 'bin'}:/usr/bin:/bin"}, timeout=30)
+    assert done.returncode == 1 and "cannot tell" in done.stderr
+    assert (data / "PG_VERSION").exists() and not (tmp_path / "calls.txt").exists()
