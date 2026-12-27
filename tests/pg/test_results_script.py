@@ -7,6 +7,7 @@ writes into ``tmp_path``. Every command output below is SYNTHETIC text made for 
 from __future__ import annotations
 
 import importlib.util
+import re
 import sys
 from pathlib import Path
 
@@ -49,7 +50,7 @@ def test_no_port_or_psql_call_is_hard_coded_outside_the_default(script):
     (" M docs/iee505/TEST_RESULTS.md", []),
     ("M  docs/iee505/TEST_RESULTS.md\n", []),
     (" M tests/pg/test_repo_hygiene.py", ["tests/pg/test_repo_hygiene.py"]),
-    (" M docs/iee505/TEST_RESULTS.md\n?? docs/iee505/VERIFICATION.md", ["docs/iee505/VERIFICATION.md"]),
+    (" M docs/iee505/TEST_RESULTS.md\n?? docs/iee505/DEMO.md", ["docs/iee505/DEMO.md"]),
     ("R  docs/a.md -> docs/iee505/TEST_RESULTS.md", []),
     ("R  docs/iee505/TEST_RESULTS.md -> docs/b.md\nA  src/x.py", ["docs/b.md", "src/x.py"]),
     ('?? "docs/iee505/TEST RESULTS.md"', ["docs/iee505/TEST RESULTS.md"]),
@@ -133,6 +134,17 @@ def test_a_clean_tree_records_the_commit_under_test_and_the_server_without_its_u
                                                     != script.NODB)]
     assert with_server and all(env == {script.TEST_DATABASE_URL_ENV: url} for env in with_server)
     assert "| **Total** | 7 | 6 | 1 | 0 |" in written
+
+
+def test_the_text_around_the_output_names_documents_that_exist_and_counts_no_skip(script, monkeypatch, tmp_path):
+    """The output blocks are current by construction. The prose between them is not, so it states no count."""
+    _stubbed(script, monkeypatch, tmp_path, "")
+    assert script.main() == 0
+    written = (tmp_path / script.RESULTS_FILE).read_text(encoding="utf-8")
+    named = set(re.findall(r"`(docs/iee505/[\w./\-]+\.md)`", written))
+    assert "docs/iee505/TRACEABILITY.md" in named
+    assert [name for name in sorted(named) if not (REPO_ROOT / name).is_file()] == []
+    assert not re.search(r"thirteen|fourteen|14th|one more result", written, re.IGNORECASE)
 
 
 def test_a_tree_changed_by_the_runs_is_not_written(script, monkeypatch, tmp_path):

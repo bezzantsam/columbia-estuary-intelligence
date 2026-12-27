@@ -2,8 +2,8 @@
 
 IEE 505 deliverable 7. Every number and every output block in this file was produced by the command
 printed above it and pasted by a script; nothing is retyped or estimated. Requirement and criterion
-IDs are those of `docs/iee505/REQUIREMENTS.md`; the per-criterion verdicts are in
-`docs/iee505/VALIDATION_CHECKLIST.md`, the requirement matrix in `docs/iee505/TRACEABILITY.md`.
+IDs are those of `docs/iee505/REQUIREMENTS.md`; which test
+checks which of them is in `docs/iee505/TRACEABILITY.md`.
 
 ## 1. Environment
 
@@ -111,12 +111,11 @@ Second run (exit status 0):
 1512 tests collected in 1.06s
 ```
 
-The run reports one more result than the number of collected tests because
-`tests/ingest/test_odfw_ocean_sport.py` is skipped as a whole module at import time (first line of
-the skip list above), which counts as a skip but not as a collected test.
+A test file that is skipped as a whole, because it needs a package that is not installed, counts as one
+skip and as no collected test. Then the run reports more results than were collected.
 
-Baseline for NFR-10, from `docs/iee505/STATUS.md`: 488 passed, 13 skipped before this project. The
-14th skip is new and belongs to this project; it is explained in §6.
+Baseline for NFR-10, from `docs/iee505/working-papers/STATUS.md`: 488 passed, 13 skipped before this
+project.
 
 ## 3. PostgreSQL tests only
 
@@ -228,13 +227,12 @@ No test is marked `xfail`.
 
 ## 6. Skips in the full run
 
-All skips are listed in the first output block of §2. Thirteen of the fourteen predate this project
-(twelve need the optional `pypdf` or `imageio_ffmpeg` packages, one needs a folder of captured pages
-named by `CEI_HALIBUT_CAPTURES`); none of those thirteen concerns the PostgreSQL system.
+All skips are listed with their reasons in the first output block of §2. A skip outside `tests/pg` needs an
+optional package (`pypdf`, `imageio_ffmpeg`) or a folder of captured pages (`CEI_HALIBUT_CAPTURES`), and does
+not concern the PostgreSQL system.
 
-The one skip from this project is
-`tests/pg/test_repo_hygiene.py::test_the_values_of_the_named_environment_variables_appear_in_no_file`.
-It searches the project files for the value of `PLANET_API_KEY`, `PL_API_KEY`, `USGS_API_KEY` and
+`tests/pg/test_repo_hygiene.py::test_the_values_of_the_named_environment_variables_appear_in_no_file`
+searches the project files for the value of `PLANET_API_KEY`, `PL_API_KEY`, `USGS_API_KEY` and
 for a password inside `CEI_DATABASE_URL` or `CEI_TEST_DATABASE_URL`. In the recorded environment
 none of those held a secret, so there was no value to search for and the test says so instead of
 passing on nothing. It will run on a machine where one of them is set. The pattern scan for
@@ -276,11 +274,12 @@ No `cei_test_…` database remains. Roles named `cei_test…` remaining
 - **Docker.** Not installed on the development machine; no container was used.
 - **Clean checkout with networking off (AC-23).** Not part of these runs, which were made in the
   working tree with networking available. The independent verifier did it at commit `c80ee9f`;
-  see `docs/iee505/VERIFICATION.md`. It has not been repeated at the commit under test.
+  see `docs/iee505/working-papers/VERIFICATION.md`. It has not been repeated at the commit under test.
 - **Manual reviews (AC-27, AC-28, AC-29).** The supporting scans ran and passed here. The reviews
-  were done by the independent verifier at commit `c80ee9f` (`docs/iee505/VERIFICATION.md`).
+  were done by the independent verifier at commit `c80ee9f` (`docs/iee505/working-papers/VERIFICATION.md`).
+  They have not been repeated since.
 - **Any finding.** The 30 scene records are real, their features are unvalidated reflectance
   proxies, and manual review is pending on all of them. No test compares features with conditions.
 
-This file is read by the hygiene scans it reports on. It was written from the outputs above and the
-full suite was then run again; that confirming result is given in the handoff, not here.
+This file is read by the hygiene scans it reports on, so run `tests/pg/test_repo_hygiene.py` once more after
+it has been written.

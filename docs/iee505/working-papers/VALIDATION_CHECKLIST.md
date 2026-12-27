@@ -1,3 +1,5 @@
+> **Working paper:** the first result for each acceptance criterion, 2026-12-22 (notes added to 2026-12-26). It is kept as a record and not updated: its counts, file names and paths are those of its date. Start at `docs/iee505/README.md`.
+
 # Validation checklist — acceptance criteria AC-01 … AC-30
 
 IEE 505 deliverable 8. Written 2026-12-22 on branch `feature/iee505-information-system`.

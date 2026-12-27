@@ -1,3 +1,5 @@
+> **Working paper:** how each outside data source is reached and mapped into the database, 2026-12-22 (notes added to 2026-12-26). It is kept as a record and not updated: its counts, file names and paths are those of its date. Start at `docs/iee505/README.md`.
+
 # API_ACCESS — external data sources of Columbia Estuary Intelligence
 
 IEE 505 deliverable 4. Written 2026-12-22 against branch `feature/iee505-information-system`.
