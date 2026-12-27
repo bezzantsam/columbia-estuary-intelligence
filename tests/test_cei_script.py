@@ -515,7 +515,7 @@ def test_a_left_over_pid_file_does_not_make_another_program_our_database(tmp_pat
         made.mkdir()
     (tmp_path / "link").symlink_to(repo)
     (names["pgdata"] / "PG_VERSION").write_text("17\n")
-    (names["pgdata"] / "postmaster.pid").write_text(f"4321\n{folder.format(**names)}\n1766800000\n55432\n")
+    (names["pgdata"] / "postmaster.pid").write_text(f"4321\n{folder.format(**names)}\n1766800000\n55439\n")
     (tmp_path / "command").write_text(command.format(**names) + "\n")
     program(tmp_path, "bin/ps", f"#!/bin/sh\ncat '{tmp_path}/command'\n")
     program(tmp_path, "bin/pg_ctl", f"#!/bin/sh\necho \"$*\" >> '{tmp_path}/pg_ctl.txt'\n")
@@ -526,6 +526,9 @@ def test_a_left_over_pid_file_does_not_make_another_program_our_database(tmp_pat
         return subprocess.run([BASH, str(repo / "scripts" / "pg_local.sh"), word], capture_output=True, text=True,
                               timeout=30, env={"PATH": str(tmp_path / "bin")})
     assert pg_local("status").returncode == (0 if running else 3)
+    # The address is the one it listens on, not the one a new terminal would choose: 55432 may be another copy's.
+    assert f":{55439 if running else 55432}/" in pg_local("url").stdout
+    assert ("127.0.0.1:55439 " in pg_local("status").stdout) is running
     assert pg_local("stop").returncode == 0
     asked = (tmp_path / "pg_ctl.txt").read_text() if (tmp_path / "pg_ctl.txt").exists() else ""
     assert (" stop" in asked) is running

@@ -5,11 +5,11 @@
 #   scripts/pg_local.sh stop     stop the server (data stays in .pgdata)
 #   scripts/pg_local.sh status   say whether it is running (exit 0: yes, 3: no, anything else: cannot tell)
 #   scripts/pg_local.sh reset    stop, DELETE .pgdata, start again empty
-#   scripts/pg_local.sh url      print the connection URL
+#   scripts/pg_local.sh url      print the connection URL (of the running server, if there is one)
 #
 # The cluster lives in <repo>/.pgdata (git-ignored), listens on 127.0.0.1 only and uses
 # trust authentication with user "cei": there is no password and nothing secret here.
-# Do not put real credentials in it and do not expose the port. Port: CEI_PG_PORT (default 55432).
+# Do not put real credentials in it and do not expose the port. Port of a new start: CEI_PG_PORT (default 55432).
 # Needs initdb, pg_ctl, psql and createdb on PATH (tested with Homebrew PostgreSQL 17).
 set -euo pipefail
 
@@ -32,15 +32,20 @@ print_url() {
 # postmaster.pid stays behind after a power cut, and its number may by now belong to another program,
 # which pg_ctl would take for the server and signal. So that process must be postgres with this folder.
 is_running() {
-    local pid folder command
+    local pid folder command port=""
     need ps
     [ -f "${PGDATA_DIR}/postmaster.pid" ] || return 1
-    { read -r pid && read -r folder; } <"${PGDATA_DIR}/postmaster.pid" || return 1
+    # Its lines: process, folder, start time, port. The last two may not be written yet.
+    { read -r pid && read -r folder && { read -r _; read -r port; true; }; } <"${PGDATA_DIR}/postmaster.pid" || return 1
     [ "${folder}" -ef "${PGDATA_DIR}" ] || return 1         # a copied folder names the server of the original
     command="$(LC_ALL=en_US.UTF-8 ps -ww -p "${pid}" -o command= 2>/dev/null) "     # accents as they are
     local LC_ALL=C              # the range below means plain ASCII
     case "${command}" in
-        *postgres" -D ${folder} "*) return 0 ;;
+        *postgres" -D ${folder} "*)
+            # From here on the port is the one it listens on, whatever CEI_PG_PORT says in this terminal:
+            # another port could be the database of another copy of this project.
+            PG_PORT="${port:-${PG_PORT}}"
+            return 0 ;;
         *postgres" -D /"*)
             # Another folder, unless ps wrote the accents of this one in its own way.
             case "${folder}" in *[!\ -~]*) ;; *) return 1 ;; esac ;;
@@ -124,6 +129,6 @@ case "${1:-}" in
     stop)   do_stop ;;
     status) do_status ;;
     reset)  do_reset ;;
-    url)    print_url ;;
+    url)    is_running || true; print_url ;;
     *) echo "usage: $(basename "$0") start|stop|status|reset|url" >&2; exit 2 ;;
 esac

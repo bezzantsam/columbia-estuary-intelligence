@@ -1,0 +1,62 @@
+---
+config:
+  layout: elk
+  er:
+    entityPadding: 5
+    nodeSpacing: 45
+    rankSpacing: 60
+    fontSize: 22
+  themeVariables:
+    fontSize: 22px
+  themeCSS: ".edgeLabel, .edgeLabel p, .edgeLabel span { font-size: 22px !important; }"
+---
+erDiagram
+    direction LR
+    observation }o..|| series : "would split into"
+    series ||--o{ reading : "has"
+    observation["observation (built)"] {
+        text source_id PK, FK
+        text dataset PK
+        text station_id PK, FK
+        timestamptz timestamp_utc PK
+        text time_basis "fixed by the series"
+        text variable PK, FK
+        text aggregation PK
+        float8 value
+        text unit FK "fixed by variable"
+        text original_value
+        text original_unit
+        float8 latitude "fixed by station"
+        float8 longitude "fixed by station"
+        text vertical_datum "fixed by the series"
+        float8 depth_m "fixed by dataset, station"
+        text quality_flag
+        text qualifier
+        text raw_sha256
+        timestamptz ingested_at_utc
+        text run_id FK
+        text data_origin FK "fixed by ingest_run"
+    }
+    series["series (not built)"] {
+        bigint series_id PK
+        text source_id FK
+        text dataset
+        text station_id FK
+        text variable FK
+        text aggregation
+        text time_basis
+        text vertical_datum
+        float8 depth_m
+    }
+    reading["reading (not built)"] {
+        bigint series_id PK, FK
+        timestamptz timestamp_utc PK
+        float8 value
+        text original_value
+        text original_unit
+        text quality_flag
+        text qualifier
+        text raw_sha256
+        timestamptz ingested_at_utc
+        text run_id FK
+    }

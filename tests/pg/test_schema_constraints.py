@@ -1,7 +1,8 @@
 """Schema, migration and constraint tests for the PostgreSQL schema ``cei``.
 
 Covers AC-01, AC-02, AC-04, AC-28 and FR-01, FR-02, FR-08, FR-09, FR-10, NFR-05, and turns the
-manual checks listed in ``docs/iee505/DATA_MODEL.md`` section 10 into automated ones.
+manual checks of 2026-12-22 (``docs/iee505/working-papers/COLUMN_DICTIONARY.md`` section 10) into
+automated ones.
 
 Offline apart from the local database server. Every row these tests write is SYNTHETIC: ids
 start with ``SYNTHETIC_TEST_``, ``data_origin`` is ``synthetic`` and ``quality_flag`` is
@@ -193,17 +194,34 @@ def test_applying_the_migrations_again_is_a_no_op(database_factory):
     assert after == before and len(after) == len(MIGRATION_FILES)
 
 
-def test_status_lists_applied_and_pending_and_changes_nothing(database_factory):
+def test_status_on_an_empty_database_lists_every_migration_as_pending_and_creates_nothing(database_factory):
     import psycopg
     from estuary_intelligence.pg.migrate import migrate
 
     url = database_factory()
     lines: list[str] = []
     assert migrate(url, status_only=True, out=lines.append) == []
-    assert f"0 applied, {len(MIGRATION_FILES)} pending" in lines[-1]
+    assert [line.split()[:2] for line in lines[1:-1]] == [["pending", name] for name in MIGRATION_FILES]
+    assert lines[-1] == f"0 applied, {len(MIGRATION_FILES)} pending"
     with psycopg.connect(url) as conn:
-        assert conn.execute("SELECT count(*) FROM cei.schema_migrations").fetchone()[0] == 0
-        assert conn.execute("SELECT count(*) FROM pg_tables WHERE schemaname = 'cei'").fetchone()[0] == 1
+        assert conn.execute("SELECT to_regnamespace('cei')").fetchone()[0] is None
+
+
+def test_status_needs_no_right_to_write(database_factory):
+    """The server refuses every write of these connections, so a status that writes fails here."""
+    import psycopg
+    from psycopg import sql
+    from estuary_intelligence.pg.migrate import migrate
+
+    url = database_factory(migrated=True)
+    with psycopg.connect(url, autocommit=True) as conn:
+        conn.execute("DELETE FROM cei.schema_migrations WHERE filename = %s", (MIGRATION_FILES[-1],))
+        conn.execute(sql.SQL("ALTER DATABASE {} SET default_transaction_read_only = on").format(
+            sql.Identifier(conn.info.dbname)))
+    lines: list[str] = []
+    assert migrate(url, status_only=True, out=lines.append) == []
+    assert [line.split()[0] for line in lines[1:-1]] == ["applied"] * (len(MIGRATION_FILES) - 1) + ["pending"]
+    assert lines[-1] == f"{len(MIGRATION_FILES) - 1} applied, 1 pending"
 
 
 @pytest.fixture
@@ -579,7 +597,7 @@ REJECTED_ROWS = [
      "scene_tide_change_direction_check"),
     ("feature_for_a_scene_that_does_not_exist", "scene_feature", _feature, {"scene_id": -1},
      "scene_feature_scene_id_fkey"),
-    # --- DATA_MODEL.md section 10, scene ---
+    # --- COLUMN_DICTIONARY.md section 10, scene ---
     ("scene_cloud_percent_stored_unconverted", "scene", _scene,
      {"provider_scene_id": SCENE + "_X", "cloud_cover_fraction": 0.42, "cloud_cover_source_value": 0.42,
       "cloud_cover_source_unit": "percent"}, "scene_cloud_cover_conversion"),
@@ -730,7 +748,7 @@ REJECTED_ROWS = [
 
 
 def test_every_documented_rejection_case_is_parametrized():
-    """Guard: the list above keeps the cases of DATA_MODEL.md section 10 and of AC-04."""
+    """Guard: the list above keeps the cases of COLUMN_DICTIONARY.md section 10 and of AC-04."""
     ids = {case[0] for case in REJECTED_ROWS}
     assert len(ids) == len(REJECTED_ROWS)
     documented = {
@@ -916,7 +934,7 @@ def test_no_number_column_of_any_table_takes_nan_or_infinity(seeded_pg_url):
 
 
 def test_the_data_model_states_the_real_number_of_columns(base):
-    """The sentence under the diagram: "`scene` (28 of 48 columns), ..."."""
+    """The sentence under the diagrams: "`scene` (11 of 48 columns), ..."."""
     text = (REPO_ROOT / "docs" / "iee505" / "DATA_MODEL.md").read_text(encoding="utf-8")
     stated = {table: int(total) for table, total in re.findall(r"`(\w+)`\s+\(\d+ of (\d+)", text)}
     assert set(stated) == {"scene", "scene_feature", "scene_condition", "scene_tide_change"}

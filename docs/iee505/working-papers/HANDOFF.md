@@ -1,3 +1,5 @@
+> **Working paper:** the handoff of the first version, with the hash of each file, 2026-12-22 (notes added to 2026-12-27). It is kept as a record and not updated: its counts, file names and paths are those of its date. Start at `docs/iee505/README.md`.
+
 # HANDOFF — Columbia Estuary Intelligence information system (IEE 505 term project)
 
 Date: 2026-12-22. Branch: `feature/iee505-information-system`, based on `feature/dashboard` at

@@ -14,7 +14,7 @@ What has been run on real data, with dates:
 - **Public data ingestion (2026-12-20).** 14 pipelines and a bathymetry catalog. A GitHub-hosted run (`live-ingest.yml`, run 50660401163, commit 5959f6c) returned real rows from every source, 39,534 in all, plus 3,691 USACE survey and 17 NOAA elevation-tile catalog entries. Per-source windows and counts are in `docs/NEXT_STEPS.md`. Those rows lived in a 14-day workflow artifact.
 - **More catch and in-situ data (2026-12-21).** A 15th pipeline reads ODFW's weekly ocean sport salmon estimates by port (2026 season). WDFW Sport Catch Reports 2018–2021 and the 1971–2020 annual salmon table were added, along with ODFW halibut 2002–2004 summaries and the SATURN-04 6.2 m salinity and oxygen series. Each USACE channel survey's stated datum offset to NAVD88 is now parsed and stored; no depth is converted. Each was checked against the rendered provider page or a live query before merging. These are agency harvest estimates by port or catch area, not fish locations. Only SATURN-04 (about 12 km east of the study area) still reports estuary salinity or oxygen; nothing inside the study rectangle has reported since 2025-11-14.
 - **Public sample of the store (2026-12-21).** The public pre-release `data-store` of this repository ([docs/DATA_STORE.md](docs/DATA_STORE.md)) holds a small sample, under 1% of the full store; the full store of about 7.3 million rows is not public. Two runs of `store-backfill.yml` proved restore-then-add: the sample holds 65,728 rows (NOAA CO-OPS 23,520, USGS 18,198, NDBC 24,010) for 2026-12-06 to 12-19, and a local restore matched the manifest's checksums. Only public agency observations go in, never imagery.
-- **Tests.** The counts for branch `feature/iee505-information-system`, the commit they were measured at and the commands (`python -m pytest -q`) are recorded in one place, [`docs/iee505/TEST_RESULTS.md`](docs/iee505/TEST_RESULTS.md), and are not repeated here. Before that branch's work the suite gave 488 passed, 13 skipped (commit `1df29c7`). The tests use no network: trimmed real provider responses for ingestion, synthetic data for the imagery code, and a local PostgreSQL server for the database tests (skipped with a reason when none is reachable). They test software behaviour, not scientific validity.
+- **Tests.** The counts, the commit they were measured at and the commands (`python -m pytest -q`) are recorded in one place, [`docs/iee505/TEST_RESULTS.md`](docs/iee505/TEST_RESULTS.md), and are not repeated here. Before that branch's work the suite gave 488 passed, 13 skipped (commit `1df29c7`). The tests use no network: trimmed real provider responses for ingestion, synthetic data for the imagery code, and a local PostgreSQL server for the database tests (skipped with a reason when none is reachable). They test software behaviour, not scientific validity.
 
 What has not happened yet:
 
@@ -36,9 +36,13 @@ scripts/cei sample    # optional, before start: a small public sample of station
 
 It needs Python 3.11+ and PostgreSQL (`brew install postgresql@17`), and `sample` needs `zstd`. If a port is taken, the message names the variable to set (`CEI_API_PORT` or `CEI_PG_PORT`). The steps one by one are in [`docs/iee505/README.md`](docs/iee505/README.md).
 
+`start` opens the page to look at the data, <http://127.0.0.1:8765/app>: the satellite scenes with their checks and reviews, the stored readings as charts and rows, and the crab survey. It links to the dashboard and to the satellite images; the page with the images is built by a command of its own (see below).
+
+The project's Python is `.venv/bin/python`, which `start` sets up. Where a command below begins with `python`, type `.venv/bin/python` instead, in the project folder. A Mac has no `python` of its own.
+
 ### Python only
 
-Install Python 3.11+ and dependencies:
+This is the way without the database, in an environment of your own; `.venv/bin/python` below is then your own `python`. Install Python 3.11+ and dependencies:
 
 ```bash
 python -m pip install -r requirements.txt
@@ -101,22 +105,22 @@ The initial workflow records: eligible clear-pixel fraction, approximate water-p
 - upserts the records into `data/processed/cei.sqlite`. Re-runs replace rows and never duplicate them.
 
 ```bash
-python -m estuary_intelligence.ingest sources                       # list pipelines
-python -m estuary_intelligence.ingest check --source all            # does each source answer from this machine? writes nothing
-python -m estuary_intelligence.ingest backfill --source all --start 2024-01-01 --end 2024-12-31
-python -m estuary_intelligence.ingest update --source all           # newest stored day minus overlap -> today
-python -m estuary_intelligence.ingest export --source usgs_waterdata --output outputs/usgs.csv
+.venv/bin/python -m estuary_intelligence.ingest sources                       # list pipelines
+.venv/bin/python -m estuary_intelligence.ingest check --source all            # does each source answer from this machine? writes nothing
+.venv/bin/python -m estuary_intelligence.ingest backfill --source all --start 2024-01-01 --end 2024-12-31
+.venv/bin/python -m estuary_intelligence.ingest update --source all           # newest stored day minus overlap -> today
+.venv/bin/python -m estuary_intelligence.ingest export --source usgs_waterdata --output outputs/usgs.csv
 ```
 
-To see the data, run `python -m estuary_intelligence.ingest dashboard` and open `outputs/dashboard/index.html`: one self-contained page (no server, no network requests) with latest values, the Astoria tide against its prediction, daily means for flow, temperature, salinity, oxygen, waves, wind and turbidity, the salmon fisheries, and a freshness table for every source. Only values that pass the plausibility screen are plotted, readings CMOP marks as bad are left out, and a day is blank when most of its readings, or most of those from the day before to the day after, were bad. Each chart's note counts what was left out, and gaps are left as gaps. The freshness table judges each station by its own newest reading and names stations and sensors that have gone silent. The daily job rebuilds the page after each update.
+To see the data, run `.venv/bin/python -m estuary_intelligence.ingest dashboard` and open `outputs/dashboard/index.html`: one self-contained page (no server, no network requests) with latest values, the Astoria tide against its prediction, daily means for flow, temperature, salinity, oxygen, waves, wind and turbidity, the salmon fisheries, and a freshness table for every source. Only values that pass the plausibility screen are plotted, readings CMOP marks as bad are left out, and a day is blank when most of its readings, or most of those from the day before to the day after, were bad. Each chart's note counts what was left out, and gaps are left as gaps. The freshness table judges each station by its own newest reading and names stations and sensors that have gone silent. The daily job rebuilds the page after each update.
 
-To see the plume, run `python -m estuary_intelligence.plume_view` and open `outputs/plume/index.html`. For each Sentinel-2 pass recorded in `results/first_scenes` it reads the public imagery over a 62 km box around the mouth (two tiles joined, 30 m) and shows a true-colour image beside a water-colour layer (red-band surface reflectance over classified water, one fixed scale for every pass), with the tide, river flow and wind at the overpass. The layer is an uncalibrated optical proxy and the page says so; it is not measured turbidity. The page has a play button that steps through the passes in date order. Add `--video outputs/plume/plume.mp4` to also write them as an MP4 (needs `pip install -e '.[video]'`); the passes are days to months apart, so the video is a run of separate still pictures with nothing drawn in between.
+To see the plume, run `.venv/bin/python -m estuary_intelligence.plume_view` and open `outputs/plume/index.html`. For each Sentinel-2 pass recorded in `results/first_scenes` it reads the public imagery over a 62 km box around the mouth (two tiles joined, 30 m) and shows a true-colour image beside a water-colour layer (red-band surface reflectance over classified water, one fixed scale for every pass), with the tide, river flow and wind at the overpass. The layer is an uncalibrated optical proxy and the page says so; it is not measured turbidity. The page has a play button that steps through the passes in date order. Add `--video outputs/plume/plume.mp4` to also write them as an MP4 (needs `.venv/bin/python -m pip install -e '.[video]'`); the passes are days to months apart, so the video is a run of separate still pictures with nothing drawn in between.
 
-To keep the data current, run `scripts/install_daily_update.sh`. It installs a per-user launchd job that runs `scripts/daily_update.sh` at 06:15 every day, with logs in `outputs/logs/`; remove it with `--uninstall`. The repo deliberately contains no hosted scheduler. Use the `observations_screened` view to get each value with a `screen_flag` (`pass`, `out_of_plausible_range`, `null_value`, `no_range_defined`). See `docs/SOURCE_INVENTORY.md` for sources and `docs/DATA_DICTIONARY.md` for the schema. Tests in `tests/ingest/` run offline against trimmed real responses.
+To keep the data current, run `scripts/install_daily_update.sh`. It installs a per-user launchd job that runs `scripts/daily_update.sh` at 06:15 every day, with logs in `outputs/logs/`; remove it with `--uninstall`. The job updates the SQLite store and the dashboard, not the PostgreSQL database that the page at `/app` reads. Run `scripts/cei start` before you show that page: it copies the new readings. The repo deliberately contains no hosted scheduler. Use the `observations_screened` view to get each value with a `screen_flag` (`pass`, `out_of_plausible_range`, `null_value`, `no_range_defined`). See `docs/SOURCE_INVENTORY.md` for sources and `docs/DATA_DICTIONARY.md` for the schema. Tests in `tests/ingest/` run offline against trimmed real responses.
 
 ## Information system (IEE 505 term project)
 
-Branch `feature/iee505-information-system` adds a PostgreSQL database (schema `cei`), loaders for the scene records and station observations, a data-validation command and a read-only JSON API. Setup and run steps with captured output are in [`docs/iee505/README.md`](docs/iee505/README.md); requirements, data model, architecture and API documents are in the same folder. No real PlanetScope scene has been processed, and the stored scene features remain unvalidated reflectance proxies.
+The term project adds a PostgreSQL database (schema `cei`), loaders for the scene records and station observations, a data-validation command, a read-only JSON API and a page to browse it (`/app`). [`docs/iee505/README.md`](docs/iee505/README.md) is the place to start: it leads to a 10-minute demonstration, the setup, and the requirements, data model, architecture and API documents. No real PlanetScope scene has been processed, and the stored scene features remain unvalidated reflectance proxies.
 
 ## Core question
 

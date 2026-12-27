@@ -11,6 +11,7 @@ import hashlib
 import json
 import os
 import resource
+import shlex
 import subprocess
 import sys
 import threading
@@ -25,6 +26,7 @@ from estuary_intelligence.pg.store import PgStore, describe, iso_z
 
 from ._readlayer_fixtures import call
 from .conftest import REPO_ROOT
+from .test_explorer_page_script import NODE, _node, page  # noqa: F401
 from .test_scene_loader import WIND_MATCHED, _copy_scene, _json
 
 PROVIDER = "sentinel-2-l2a"
@@ -159,6 +161,41 @@ def test_a_note_on_a_pending_scene_is_marked_when_the_record_changes(pg_url, pg_
         status, note, when, _ = _stored(pg_store.db)
         assert (status, when) == ("pending", reviewed_at) and note.count("the record changed after this review") == 1
         assert old_sha in note and note.endswith(": TEST: look at the haze again")
+
+
+# ----------------------------------------------------------------- what the page says about it
+
+@pytest.mark.skipif(NODE is None, reason="node is not installed, so the page's JavaScript is not tested here")
+def test_the_page_tells_the_four_states_of_a_review_apart(pg_url, pg_store, record, page, reviews_file):  # noqa: F811
+    """With what the loader, the command and the API really write; the page and that rule once came apart."""
+    def shown() -> dict:
+        response = call(api.create_app(pg_url), f"/scenes/{PROVIDER}/{WIND_MATCHED}")
+        done = _node("scene", page=json.dumps({**json.loads(page), "scene": response.json()}))
+        assert done.returncode == 0, done.stderr
+        return json.loads(done.stdout)
+
+    first = shown()
+    assert first["list"] == "Not yet" and first["detail"] == "No person has reviewed this image yet."
+    # The commands as they stand on the page, given to the real program.
+    for command, status in zip(first["commands"], ("accepted", "rejected"), strict=True):
+        address, python, dash_m, module, *arguments = shlex.split(command)
+        assert (address, python, dash_m, module) == (
+            "CEI_DATABASE_URL=$(scripts/pg_local.sh url)", ".venv/bin/python", "-m", "estuary_intelligence.pg")
+        assert cli.main([*arguments, "--database-url", pg_url]) == 2                   # copied without a note: refused
+        assert not reviews_file.exists() and _stored(pg_store.db)[0] == "pending"
+    assert cli.main([*arguments[:-1], NOTE, "--database-url", pg_url]) == 0
+    time_shown = f"{_stored(pg_store.db)[2]:%Y-%m-%d %H:%M} UTC"
+    reviewed = shown()
+    assert reviewed["list"] == "Rejected" and "rejected it" in reviewed["detail"]
+    assert NOTE in reviewed["detail"] and time_shown in reviewed["detail"]
+    _change(record, "TEST: other content")
+    load_scene_records(record, pg_store)
+    outdated = shown()
+    assert outdated["list"] == "Due again" and "its record changed after a person reviewed it" in outdated["detail"]
+    assert f"The earlier review: rejected, on {time_shown}.Its note: {NOTE}" in outdated["detail"]
+    assert _review(pg_url, PROVIDER, WIND_MATCHED, "--status", "pending") == 0
+    taken_back = shown()
+    assert taken_back["list"] == "Due again" and "a person set it to pending" in taken_back["detail"]
 
 
 # ----------------------------------------------------------------- which record is reviewed

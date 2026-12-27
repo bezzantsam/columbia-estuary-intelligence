@@ -84,9 +84,13 @@ def connect(database_url: str):
                              "(scripts/pg_local.sh status).") from None
 
 
-def applied(conn) -> dict[str, str]:
+def applied(conn, *, read_only: bool = False) -> dict[str, str]:
+    """What ``cei.schema_migrations`` records. The table is made first, except with ``read_only``."""
     with conn.cursor() as cur:
-        cur.execute(_BOOKKEEPING)
+        if not read_only:
+            cur.execute(_BOOKKEEPING)
+        elif cur.execute("SELECT to_regclass('cei.schema_migrations')").fetchone()[0] is None:
+            return {}
         cur.execute("SELECT filename, sha256 FROM cei.schema_migrations ORDER BY filename")
         rows = dict(cur.fetchall())
     conn.commit()
@@ -152,7 +156,8 @@ def migrate(database_url: str, migrations_dir: Path = DEFAULT_MIGRATIONS_DIR, *,
     conn = connect(database_url)
     try:
         out(f"database: {describe(conn)}")
-        pending = check(found, applied(conn))
+        conn.read_only = status_only                 # with True the server itself refuses a write
+        pending = check(found, applied(conn, read_only=status_only))
         done_count = len(found) - len(pending)
         if status_only:
             pending_names = {item[0] for item in pending}

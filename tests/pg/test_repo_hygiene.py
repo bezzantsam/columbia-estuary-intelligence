@@ -5,11 +5,11 @@ AC-25 / NFR-04  no imagery raster or archive in the repository; nothing in the P
                 package or its tests reaches the Planet API or its download code.
 AC-27 / NFR-07  the deliverable documents, the seed and the API contract make no affirmative
                 statement that a scene feature is a water-quality measurement or a checked product.
-AC-29 / NFR-11  the traceability matrix names every requirement and only tests that exist.
+AC-29 / NFR-11  the traceability matrix names every requirement and criterion, and only tests that exist.
 NFR-09          with no database reachable, the database tests skip with a stated reason.
 
 The scans are text rules, so they are a guard, not a proof: AC-27 and AC-29 remain manual
-reviews in ``docs/iee505/VALIDATION_CHECKLIST.md``. When a rule fires on a sentence that is a
+reviews (``docs/iee505/TRACEABILITY.md`` section 3). When a rule fires on a sentence that is a
 real claim, the right fix is to change the sentence, not to widen the rule.
 """
 from __future__ import annotations
@@ -25,6 +25,7 @@ import pytest
 
 REPO_ROOT = Path(__file__).resolve().parents[2]
 DOCS = REPO_ROOT / "docs" / "iee505"
+WORKING_PAPERS = DOCS / "working-papers"      # dated records; the documents to read and grade are DOCS/*.md
 # The files this project added (the scan scope given in the test brief).
 SCOPE_PREFIXES = ("db/", "docs/iee505/", "src/estuary_intelligence/pg/", "tests/pg/")
 SCOPE_FILES = ("scripts/pg_local.sh", "pyproject.toml")
@@ -322,7 +323,7 @@ FEATURE_TERMS = re.compile(r"\b(features?|prox(y|ies)|reflectance|ndwi|red[/\s-]
                            r"imagery|pixels?)\b", re.IGNORECASE)
 INLINE_CODE = re.compile(r"`[^`\n]*`")
 # Reviewed exceptions: "validated" used for an input check on a timestamp, nothing to do with features.
-#   docs/iee505/API_ACCESS.md  "validated by `provenance.acquisition_timestamp_utc`"
+#   docs/iee505/working-papers/API_ACCESS.md  "validated by `provenance.acquisition_timestamp_utc`"
 #   docs/iee505/DATA_MODEL.md  "(validated by **prov** `acquisition_timestamp_utc`)"
 REVIEWED_PHRASES = [re.compile(r"validated by (\*\*prov\*\* )?`(provenance\.)?acquisition_timestamp_utc`")]
 
@@ -391,8 +392,8 @@ def test_the_claim_scan_catches_a_claim_and_passes_a_caveat():
 
 
 def test_deliverable_documents_make_no_affirmative_feature_claim():
-    """AC-27 text scan over ``docs/iee505/*.md``. A manual review is still required (checklist)."""
-    documents = sorted(DOCS.glob("*.md"))
+    """AC-27 text scan over every document, the working papers too. A manual review is still required."""
+    documents = sorted(DOCS.rglob("*.md"))
     assert len(documents) >= 5
     findings = []
     for path in documents:
@@ -451,7 +452,7 @@ UNVALIDATED_STATEMENT = re.compile(r"\bunvalidated\b[^.\n]{0,80}\bprox(y|ies)\b|
 
 
 def _documents_that_mention_features() -> list[Path]:
-    return [path for path in sorted(DOCS.glob("*.md"))
+    return [path for path in sorted(DOCS.rglob("*.md"))
             if MENTIONS_SCENE_FEATURES.search(path.read_text(encoding="utf-8"))]
 
 
@@ -499,7 +500,6 @@ def test_no_test_name_in_the_postgresql_tests_names_a_derived_product():
 
 REQUIREMENTS = DOCS / "REQUIREMENTS.md"
 TRACEABILITY = DOCS / "TRACEABILITY.md"
-CHECKLIST = DOCS / "VALIDATION_CHECKLIST.md"
 NODE_ID = re.compile(r"`(tests/[\w/]+\.py)::(test_\w+)(?:\[[^`]*\])?`")
 
 
@@ -527,9 +527,9 @@ def _test_functions(relative: str) -> set[str]:
 
 
 def test_requirements_define_the_expected_id_ranges():
-    assert _requirement_ids("FR") == [f"FR-{n:02d}" for n in range(1, 34)]
+    assert _requirement_ids("FR") == [f"FR-{n:02d}" for n in range(1, 40)]
     assert _requirement_ids("NFR") == [f"NFR-{n:02d}" for n in range(1, 13)]
-    assert _requirement_ids("AC") == [f"AC-{n:02d}" for n in range(1, 31)]
+    assert _requirement_ids("AC") == [f"AC-{n:02d}" for n in range(1, 38)]
 
 
 def test_traceability_matrix_has_one_row_for_every_requirement():
@@ -548,23 +548,35 @@ def test_traceability_matrix_has_one_row_for_every_requirement():
             assert re.search(r"\bAC-\d\d\b", criteria) or criteria == "—", requirement
 
 
-def test_validation_checklist_has_one_row_for_every_acceptance_criterion():
-    rows = _rows(CHECKLIST, "AC")
+def test_the_matrix_names_a_check_for_every_acceptance_criterion():
+    """AC-29: section 3 of the matrix has one row per criterion, with a test or the words of a manual check."""
+    rows = _rows(TRACEABILITY, "AC")
     assert sorted(rows) == sorted(_requirement_ids("AC"))
-    allowed = ("Pass", "Fail", "Not run", "Manual – pending verifier", "Pass (scan) / Manual – pending verifier")
     for criterion, line in rows.items():
         cells = [cell.strip() for cell in line.strip().strip("|").split("|")]
-        assert len(cells) == 5, f"{criterion}: expected 5 cells, found {len(cells)}"
-        assert cells[3] in allowed, f"{criterion}: result {cells[3]!r}"
-        assert cells[2] and cells[4], criterion
+        assert len(cells) == 3, f"{criterion}: expected 3 cells, found {len(cells)}"
+        assert NODE_ID.search(cells[2]) or cells[2].startswith("Manual"), criterion
 
 
-@pytest.mark.parametrize("document", [TRACEABILITY, CHECKLIST], ids=lambda p: p.name)
-def test_every_test_cited_in_the_matrix_and_checklist_exists(document):
-    """AC-29: each ``tests/...py::test_name`` cited is a test function in that file."""
-    cited = sorted(set(NODE_ID.findall(document.read_text(encoding="utf-8"))))
-    assert len(cited) >= 30
-    missing = [f"{path}::{name}" for path, name in cited if name not in _test_functions(path)]
+def test_every_acceptance_criterion_covers_known_requirements_and_every_requirement_has_one():
+    """Each FR and NFR is named by at least one criterion in REQUIREMENTS.md section 7."""
+    covered = set()
+    for criterion, line in _rows(REQUIREMENTS, "AC").items():
+        named = set(re.findall(r"\bN?FR-\d+\b", line.strip().strip("|").split("|")[-1]))
+        assert named, criterion
+        covered |= named
+    assert covered == set(_requirement_ids("FR")) | set(_requirement_ids("NFR"))
+
+
+def test_every_test_cited_in_the_documents_exists():
+    """AC-29: each ``tests/...py::test_name`` cited is a test function in that file.
+
+    The working papers are records of their date, so a test they name may have been renamed since.
+    """
+    assert len(set(NODE_ID.findall(TRACEABILITY.read_text(encoding="utf-8")))) >= 30
+    missing = [f"{document.name}: {path}::{name}" for document in sorted(DOCS.glob("*.md"))
+               for path, name in sorted(set(NODE_ID.findall(document.read_text(encoding="utf-8"))))
+               if name not in _test_functions(path)]
     assert missing == []
 
 
@@ -572,6 +584,41 @@ def test_acceptance_criteria_cited_in_the_matrix_exist():
     known = set(_requirement_ids("AC"))
     cited = set(re.findall(r"\bAC-\d+\b", TRACEABILITY.read_text(encoding="utf-8")))
     assert cited <= known and len(cited) >= 25
+
+
+# --------------------------------------------------------------------------- the set of documents
+
+GRADED = {"README.md", "REQUIREMENTS.md", "DATA_MODEL.md", "ARCHITECTURE.md", "API_REFERENCE.md", "TRACEABILITY.md",
+          "TEST_RESULTS.md", "REPORT_DRAFT.md", "DEMO.md"}
+# A file named in the text: a Markdown link target, or a path in backticks that ends in a known suffix.
+_LINK = re.compile(r"\]\((?!https?://|#)([^)#\s]+)(?:#[^)]*)?\)")
+_NAMED_DOCUMENT = re.compile(r"`((?:[\w.\-]+/)*[\w.\-]+\.(?:md|mmd))`")
+
+
+def test_the_documents_to_grade_are_a_small_fixed_set():
+    """Everything else is a working paper. Adding a page here is a decision, so it changes this test."""
+    assert {path.name for path in DOCS.glob("*.md")} == GRADED
+
+
+def test_every_working_paper_says_first_that_it_is_a_dated_record():
+    papers = sorted(WORKING_PAPERS.glob("*.md"))
+    assert len(papers) >= 5
+    for path in papers:
+        first = path.read_text(encoding="utf-8").splitlines()[0]
+        assert first.startswith("> **Working paper"), path.name
+        assert re.search(r"\b20\d\d-\d\d-\d\d\b", first), path.name
+        assert "kept as a record and not updated" in first, path.name
+
+
+def test_every_document_named_in_the_graded_documents_exists():
+    """A link is read from the document's own folder; a name in backticks from there or from the repository root."""
+    missing = []
+    for path in sorted(DOCS.glob("*.md")):
+        text = path.read_text(encoding="utf-8")
+        missing += [f"{path.name}: {name}" for name in _LINK.findall(text) if not (DOCS / name).exists()]
+        missing += [f"{path.name}: {name}" for name in _NAMED_DOCUMENT.findall(text)
+                    if not (DOCS / name).exists() and not (REPO_ROOT / name).exists()]
+    assert missing == []
 
 
 # --------------------------------------------------------------------------- NFR-09: no database

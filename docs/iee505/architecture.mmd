@@ -1,67 +1,63 @@
-flowchart LR
-    subgraph EXT["1 External providers"]
-        direction TB
-        P1["NOAA CO-OPS, NDBC, NCEI,<br/>CoastWatch ERDDAP, CMOP ERDDAP<br/>public, no key"]
-        P2["USGS Water Data OGC API<br/>public, optional key"]
-        P4["Element 84 Earth Search STAC<br/>Sentinel-2 L2A, open"]
-        P5["Planet Data API v1<br/>PlanetScope, licensed<br/>NOT YET USED"]
+---
+config:
+  layout: dagre
+  theme: neutral
+  themeVariables:
+    fontSize: 20px
+  flowchart:
+    nodeSpacing: 25
+    rankSpacing: 34
+    wrappingWidth: 420
+    subGraphTitleMargin:
+      top: 4
+      bottom: 26
+---
+flowchart TB
+    subgraph EXT["1 Providers"]
+        P1["NOAA, USGS, CMOP and others<br/>station data, public"]
+        P4["Earth Search<br/>Sentinel-2 scenes, open"]
+        P5["Planet<br/>licensed, NOT YET USED"]
     end
 
-    subgraph ACQ["2 Acquisition and parsing (existing code)"]
-        direction TB
-        F["Fetcher + 16 source parsers<br/>retry, pacing, redaction, raw archive<br/>ingest/core.py, ingest/sources/"]
-        RS["run_source()<br/>run lineage, commit per window"]
-        IS["insitu.py<br/>station values at the overpass"]
-        FS["first_scene.py (Planet)<br/>first_scene_sentinel.py"]
-        REC[/"first_scene_record.json<br/>30 real Sentinel-2 records<br/>results/first_scenes/"/]
-        F --> RS
-        IS --> FS --> REC
+    subgraph OLD["2 Existing code"]
+        F["Fetcher and 16 parsers<br/>ingest/core.py, ingest/sources/"]
+        FS["Scene programs<br/>first_scene.py, insitu.py,<br/>first_scene_sentinel.py"]
+        SQ[("SQLite store<br/>data/processed/cei.sqlite")]
+        REC[/"30 record files<br/>results/first_scenes/"/]
     end
 
-    subgraph LOAD["3 Loading (new code, pg/)"]
-        direction TB
-        SQ[("SQLite store, existing<br/>data/processed/cei.sqlite")]
-        CP["copy-sqlite<br/>cli.py"]
-        ST["PgStore<br/>upsert, placeholder stations<br/>store.py"]
-        SL["Scene loader<br/>one transaction per record<br/>scenes.py"]
-        SQ -- "read-only" --> CP --> ST
+    subgraph LOAD["3 Loading, new: src/estuary_intelligence/pg/"]
+        ST["PgStore: store.py<br/>commands ingest and copy-sqlite: cli.py"]
+        SL["Scene loader: scenes.py<br/>command load-scenes"]
+        RV["Command review<br/>a person's decision, also kept in<br/>results/scene_reviews.jsonl"]
     end
 
-    subgraph PG["4 PostgreSQL, schema cei (new)"]
-        direction TB
-        MIG["migrate.py<br/>db/migrations/0001-0009, seed"]
+    subgraph PG["4 PostgreSQL, schema cei, new: db/migrations/ 0001 to 0011"]
         T1[("source, variable, dataset_range,<br/>station, ingest_run, sqlite_copy,<br/>raw_file, observation")]
         T2[("scene, scene_check, scene_feature,<br/>scene_condition, scene_tide_change,<br/>season")]
-        V["Views<br/>v_scene_conditions<br/>v_scene_nearest_observation<br/>observations_screened<br/>nwfsc_dungeness_per_tow"]
-        MIG -. "creates" .-> T1
-        T1 --> V
-        T2 --> V
     end
 
-    subgraph READ["5 Read side (new code, pg/)"]
-        direction TB
-        Q["query.py<br/>READ ONLY transactions,<br/>bound parameters"]
-        API["api.py, stdlib WSGI<br/>GET and HEAD, JSON,<br/>127.0.0.1:8765"]
-        VAL["validate.py<br/>database checks,<br/>database versus record JSON"]
-        Q --> API
+    subgraph READ["5 Reading, new: src/estuary_intelligence/pg/"]
+        VAL["validate.py<br/>checks the tables,<br/>compares them with the files"]
+        Q["query.py<br/>read-only connection"]
+        API["api.py<br/>JSON, GET and HEAD only"]
+        PAGE["Page at /app<br/>explorer_template.html"]
     end
-
-    U["6 Users<br/>research user, verifier,<br/>faculty client<br/>curl, browser, Python"]
 
     P1 --> F
-    P2 --> F
-    P1 --> IS
-    P2 --> IS
+    P1 -- "values at the overpass" --> FS
     P4 --> FS
-    P5 -. "owner approval needed" .-> FS
-
-    RS -- "Store" --> SQ
-    RS -- "PgStore, same interface" --> ST
+    P5 -. "needs the owner's approval" .-> FS
+    F --> SQ
+    F -- "same parsers" --> ST
+    FS --> REC
+    SQ -- "read only" --> ST
     REC --> SL
     ST --> T1
     SL --> T2
-
-    V --> Q
-    V --> VAL
-    API --> U
-    VAL --> U
+    RV --> T2
+    T1 --> VAL
+    T1 --> Q
+    T2 --> VAL
+    T2 --> Q
+    Q --> API --> PAGE
