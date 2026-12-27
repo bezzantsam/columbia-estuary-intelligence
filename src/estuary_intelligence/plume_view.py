@@ -3,8 +3,9 @@
     python -m estuary_intelligence.plume_view            # outputs/plume/index.html
     python -m estuary_intelligence.plume_view --video outputs/plume/plume.mp4
 
-The page's slideshow and the video show the passes whose image was not rejected,
-in date order, true colour beside water colour, each held still for a moment.
+The page's slideshow and the video show the passes whose image neither the
+automated checks nor a person rejected, in date order, true colour beside water
+colour, each held still for a moment.
 The passes are days to months apart, so it is a sequence of separate pictures:
 nothing is blended or drawn in between them.
 Writing it needs the ``video`` extra (``pip install -e '.[video]'``).
@@ -24,8 +25,13 @@ Two pictures per scene, on one 30 m grid:
 
 A scene whose image failed an automated check is marked as rejected and folded
 away on the page; none of its water is put on the colour scale. A scene that
-only lacks a station reading keeps its image and names the missing reading. No
-scene has been reviewed by a person until its record says so.
+only lacks a station reading keeps its image and names the missing reading.
+
+An image that a person rejected (``python -m estuary_intelligence.pg review``)
+is folded away too. The build reads the reviews from
+``results/scene_reviews.jsonl``, and the page asks the server that it came from
+(``/app/plume``) for them each time it is opened, so a review needs no new page.
+The video has only what was known when it was written.
 
 Red reflectance is an optical proxy. Suspended sediment raises it, and so do
 haze, glint, foam and a shallow bottom. It is not calibrated turbidity or
@@ -40,6 +46,7 @@ from __future__ import annotations
 import argparse
 import base64
 from datetime import date
+import hashlib
 import io
 import json
 from pathlib import Path
@@ -47,6 +54,8 @@ from typing import Any
 
 import numpy as np
 
+from .pg.scenes import REVIEWS_FILE, read_reviews
+from .pg.store import iso_z
 from .sentinel import (FLOOR_DN, HAZE_SWIR16_LIMIT, WATER_SCL, _asset_scale_offset, _valid_asset_href,
                        search_scenes)
 
@@ -221,7 +230,7 @@ def video_frame(base: np.ndarray, proxy: np.ndarray, acquired_utc: str, context:
 def write_video(frames: list, output: Path) -> None:
     """Encode the stills as H.264 MP4, each held VIDEO_HOLD_S seconds, hard cuts between."""
     if not frames:
-        raise RuntimeError("no image passed the automated checks, so there is no video to write")
+        raise RuntimeError("every image was rejected, so there is no video to write")
     try:
         import imageio_ffmpeg
     except ImportError as exc:   # the page itself does not need it
@@ -278,19 +287,32 @@ def scene_status(record: dict) -> dict[str, Any]:
         wording["offshore_haze_measure_within_limit"] = TOO_LITTLE_OFFSHORE_WATER_TEXT
     image = [wording.get(name, name) for name in failed if name not in STATION_CHECK_TEXT]
     return {"image_rejected": bool(image), "image_failed": image,
-            "station_missing": [STATION_CHECK_TEXT[name] for name in failed if name in STATION_CHECK_TEXT],
-            "review_pending": usability["manual_review"].startswith("pending")}
+            "station_missing": [STATION_CHECK_TEXT[name] for name in failed if name in STATION_CHECK_TEXT]}
+
+
+def scene_review(scene: dict, reviews: dict) -> dict[str, Any] | None:
+    """What a person decided about this scene, in the names of ``GET /scenes``.
+
+    ``None`` when the review is due: nobody made one, it was taken back, or the record changed after it.
+    """
+    review = reviews.get((scene["provider"], scene["scene_id"]))
+    if review is None or review["status"] == "pending" or review["record_sha256"] != scene["record_sha256"]:
+        return None
+    return {"manual_review_status": review["status"], "manual_review_note": review["note"],
+            "manual_reviewed_at_utc": iso_z(review["reviewed_at_utc"])}
 
 
 def recorded_scenes(results_dir: Path) -> list[dict]:
-    records = [json.loads(p.read_text()) for p in sorted(results_dir.glob("*/first_scene_record.json"))]
     out = []
-    for record in records:
+    for path in sorted(results_dir.glob("*/first_scene_record.json")):
+        data = path.read_bytes()
+        record = json.loads(data)
         chosen = next((c for c in record["selection"]["considered"]
                        if (record.get("features") or {}).get("scene_id") == c["id"]), None)
         if chosen is None:   # older records: take the tile named in the folder
             chosen = record["selection"]["considered"][-1]
-        out.append({"scene_id": chosen["id"], "acquired_utc": chosen["acquired"], "record": record})
+        out.append({"scene_id": chosen["id"], "acquired_utc": chosen["acquired"], "record": record,
+                    "provider": record.get("provider"), "record_sha256": hashlib.sha256(data).hexdigest()})
     return sorted(out, key=lambda s: s["acquired_utc"])
 
 
@@ -302,7 +324,9 @@ def same_pass(items: list[dict], scene_id: str) -> list[dict]:
     return sorted(keep, key=lambda i: i["id"] != scene_id)
 
 
-def build(results_dir: Path, output: Path, *, video: Path | None = None, session=None, log=print) -> dict[str, Any]:
+def build(results_dir: Path, output: Path, *, video: Path | None = None, reviews_file: Path = REVIEWS_FILE,
+          session=None, log=print) -> dict[str, Any]:
+    reviews = read_reviews(reviews_file)
     grid = target_grid()
     scenes, frames = [], []
     for scene in recorded_scenes(results_dir):
@@ -314,15 +338,16 @@ def build(results_dir: Path, output: Path, *, video: Path | None = None, session
         log(f"{scene['scene_id']}: reading {len(items)} tile(s)")
         bands = mosaic(items, grid)
         base = true_colour(bands)
-        status = scene_status(scene["record"])
+        status, review = scene_status(scene["record"]), scene_review(scene, reviews)
+        rejected_by_person = review is not None and review["manual_review_status"] == "rejected"
         proxy, stats = water_colour(bands, base, rejected=status["image_rejected"])
-        if video is not None and not status["image_rejected"]:
+        if video is not None and not status["image_rejected"] and not rejected_by_person:
             frames.append(video_frame(base, proxy, scene["acquired_utc"], scene_context(scene["record"])))
         scenes.append({
             "scene_id": scene["scene_id"], "acquired_utc": scene["acquired_utc"],
             "tiles": [i["id"] for i in items],
             "platform": items[0]["properties"].get("platform"),
-            "context": scene_context(scene["record"]), "status": status, "stats": stats,
+            "context": scene_context(scene["record"]), "status": status, "review": review, "stats": stats,
             "true_colour": jpeg_data_uri(base), "water_colour": jpeg_data_uri(proxy),
         })
     if not scenes:
@@ -334,7 +359,6 @@ def build(results_dir: Path, output: Path, *, video: Path | None = None, session
         "haze_colour": "#%02x%02x%02x" % HAZE_COLOUR,
         "proxy_range": PROXY_RANGE, "proxy_ramp": [[s, "#%02x%02x%02x" % c] for s, c in PROXY_RAMP],
         "places": place_fractions(grid), "scenes": scenes,
-        "slideshow": [i for i, s in enumerate(scenes) if not s["status"]["image_rejected"]],
         "attribution": "Contains modified Copernicus Sentinel data 2025–2026. Station data: NOAA CO-OPS and USGS.",
     }
     template = TEMPLATE.read_text(encoding="utf-8")
@@ -353,8 +377,10 @@ def main(argv: list[str] | None = None) -> int:
     p.add_argument("--results-dir", type=Path, default=Path("results/first_scenes"))
     p.add_argument("--output", type=Path, default=Path("outputs/plume/index.html"))
     p.add_argument("--video", type=Path, default=None, help="also write the passes as an MP4, e.g. outputs/plume/plume.mp4")
+    p.add_argument("--reviews-file", type=Path, default=REVIEWS_FILE,
+                   help="the reviews that a person made (default: results/scene_reviews.jsonl of this checkout)")
     args = p.parse_args(argv)
-    payload = build(args.results_dir, args.output, video=args.video)
+    payload = build(args.results_dir, args.output, video=args.video, reviews_file=args.reviews_file)
     if args.video:
         print(f"wrote {args.video}")
     print(f"wrote {args.output} ({len(payload['scenes'])} scenes, {payload['width']}x{payload['height']} px)")

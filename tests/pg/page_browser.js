@@ -48,12 +48,14 @@ class Element extends Node {
     if (!this.disabled) this.fire('click');
   }
   closest(tag) { for (let e = this; e; e = e.parentNode) if (e.tag === tag) return e; return null; }
-  querySelectorAll(tag) { return this.all.filter(e => e.tag === tag); }
-  querySelector(tag) { return this.all.find(e => e.tag === tag) || null; }
+  contains(node) { for (let e = node; e; e = e.parentNode) if (e === this) return true; return false; }
+  querySelectorAll(what) { return this.all.filter(what.startsWith('.') ? e => e.classList.contains(what.slice(1)) : e => e.tag === what); }     // a tag or a class
+  querySelector(what) { return this.querySelectorAll(what)[0] || null; }
   getBoundingClientRect() { return { left: 0, top: 0 }; }
   reportValidity() { return true; }
   scrollIntoView() { seen.scrolled += 1; }
   focus() { seen.focused = this; }
+  get dataset() { return { mode: this.attrs['data-mode'] }; }
 }
 for (const [name, attr] of [['id', 'id'], ['className', 'class'], ['name', 'name']])
   Object.defineProperty(Element.prototype, name, { get() { return this.attrs[attr] || ''; }, set(v) { this.attrs[attr] = String(v); } });

@@ -25,22 +25,26 @@ from estuary_intelligence.pg import api  # noqa: E402
 NODE = shutil.which("node")
 
 
-def _node(*args: str, page: str = "") -> subprocess.CompletedProcess:
-    return subprocess.run([NODE, str(Path(__file__).with_name("explorer_page_cases.js")), *args], input=page,
+def run_node(cases: Path, *args: str, page: str = "") -> subprocess.CompletedProcess:
+    return subprocess.run([NODE, str(cases), *args], input=page,
                           capture_output=True, text=True, encoding="utf-8", timeout=60, check=False)
 
 
-def _cases() -> list[str]:
+def _node(*args: str, page: str = "") -> subprocess.CompletedProcess:
+    return run_node(Path(__file__).with_name("explorer_page_cases.js"), *args, page=page)
+
+
+def listed_cases(cases: Path) -> list[str]:
     """The names of the cases. A file that node cannot run, or that lists nothing, must not pass as "nothing to test"."""
     if NODE is None:
         return ["every case"]
-    done = _node()
+    done = run_node(cases)
     if done.returncode or not done.stdout.strip():
-        raise RuntimeError(f"explorer_page_cases.js lists no cases: {done.stderr.strip()}")
+        raise RuntimeError(f"{cases.name} lists no cases: {done.stderr.strip()}")
     return done.stdout.splitlines()
 
 
-CASES = _cases()
+CASES = listed_cases(Path(__file__).with_name("explorer_page_cases.js"))
 
 
 class _Body(HTMLParser):
@@ -57,7 +61,7 @@ class _Body(HTMLParser):
         elif self.open:
             node = [tag, dict(attrs), []]
             self.open[-1][2].append(node)
-            if tag != "input":                  # the only element of the page that has no end tag
+            if tag not in ("input", "img"):     # the only elements of the pages that have no end tag
                 self.open.append(node)
 
     def handle_endtag(self, tag):
@@ -73,11 +77,16 @@ def _html() -> str:
     return call(api.create_app("postgresql://marker_user@127.0.0.1:1/marker_database"), "/app").text
 
 
-@pytest.fixture(scope="module")
-def page() -> str:
-    html, body = _html(), _Body()
+def parsed(html: str) -> str:
+    """The script and the markup of a page, as the cases take them."""
+    body = _Body()
     body.feed(html)
     return json.dumps({"script": re.search(r"<script>(.*?)</script>", html, re.DOTALL).group(1), "tree": body.root})
+
+
+@pytest.fixture(scope="module")
+def page() -> str:
+    return parsed(_html())
 
 
 @pytest.mark.skipif(NODE is None, reason="node is not installed, so the page's JavaScript is not tested here")

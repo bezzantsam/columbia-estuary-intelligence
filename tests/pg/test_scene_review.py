@@ -30,7 +30,8 @@ from estuary_intelligence.pg.store import PgStore, describe, iso_z
 
 from ._readlayer_fixtures import call
 from .conftest import REPO_ROOT
-from .test_explorer_page_script import NODE, _node, page  # noqa: F401
+from .test_explorer_page_script import NODE, _node, page, run_node  # noqa: F401
+from .test_plume_page_script import CASES_FILE, plume_page  # noqa: F401
 from .test_scene_loader import WIND_MATCHED, _copy_scene, _json
 
 PROVIDER = "sentinel-2-l2a"
@@ -197,13 +198,22 @@ def test_a_note_on_a_pending_scene_is_marked_when_the_record_changes(pg_url, pg_
 # ----------------------------------------------------------------- what the page says about it
 
 @pytest.mark.skipif(NODE is None, reason="node is not installed, so the page's JavaScript is not tested here")
-def test_the_page_tells_the_four_states_of_a_review_apart(pg_url, pg_store, record, page, reviews_file):  # noqa: F811
-    """With what the loader, the command and the API really write; the page and that rule once came apart."""
+def test_the_page_tells_the_four_states_of_a_review_apart(pg_url, pg_store, record, page, plume_page, reviews_file):  # noqa: F811
+    """With what the loader, the command and the API really write; the page and that rule once came apart.
+    The satellite page has the same rule and words in its own script: it has to say the same each time."""
     def shown() -> dict:
         response = call(api.create_app(pg_url), f"/scenes/{PROVIDER}/{WIND_MATCHED}")
         done = _node("scene", page=json.dumps({**json.loads(page), "scene": response.json()}))
         assert done.returncode == 0, done.stderr
-        return json.loads(done.stdout)
+        said = json.loads(done.stdout)
+        answer = call(api.create_app(pg_url), "/scenes", f"provider={PROVIDER}&limit=200&offset=0").json()
+        done = run_node(CASES_FILE, "scene", page=json.dumps({**json.loads(plume_page), "answer": answer}))
+        assert done.returncode == 0, done.stderr
+        satellite = json.loads(done.stdout)
+        assert (satellite["review"], satellite["words"]) == (said["list"], said["detail"])
+        assert satellite["slideshow"] == (0 if said["list"] == "Rejected" else 1)
+        assert f" {int(said['list'] in ('Accepted', 'Rejected'))} of 1 reviewed by a person." in satellite["sub"]
+        return said
 
     first = shown()
     assert first["list"] == "Not yet" and first["detail"] == "No person has reviewed this image yet."
