@@ -41,7 +41,7 @@ five sources named in `API_ACCESS.md` §3.2.
 
 | Need | Version | Check |
 |---|---|---|
-| Python | 3.10 or newer (`pyproject.toml`) | `python3 --version` |
+| Python | 3.11 or newer (`pyproject.toml`) | `python3 --version` |
 | PostgreSQL server and client tools: `initdb`, `pg_ctl`, `psql`, `createdb` on `PATH` | 15 or newer; only 17.12 was tested | `psql --version` |
 | `curl` | any | for the API examples |
 

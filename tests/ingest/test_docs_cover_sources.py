@@ -47,3 +47,12 @@ def test_wdfw_excerpts_carry_the_notice_wdfw_requires():
     notice = (fixtures / "NOTICE_WDFW.md").read_text(encoding="utf-8").replace("\n> ", " ").replace("> ", "")
     assert WDFW_NOTICE in notice
     assert "NOTICE_WDFW.md" in (fixtures / "README.md").read_text(encoding="utf-8")
+
+
+def test_the_oldest_python_promised_is_the_oldest_one_tested():
+    """Python 3.10 cannot read a timestamp that ends in Z, and no test ran on it to say so."""
+    root = DOCS.parent
+    tested = re.search(r"python-version: \['([\d.]+)'", (root / ".github/workflows/ci.yml").read_text(encoding="utf-8"))
+    for name, text in (("pyproject.toml", 'requires-python = ">={}"'), ("README.md", "Install Python {}+"),
+                       ("docs/iee505/README.md", "| Python | {} or newer")):
+        assert text.format(tested[1]) in (root / name).read_text(encoding="utf-8"), name

@@ -25,7 +25,7 @@ The November pilot notes in [`docs/PILOT_STATUS.md`](docs/PILOT_STATUS.md) are k
 
 ## Quick start
 
-Install Python 3.10+ and dependencies:
+Install Python 3.11+ and dependencies:
 
 ```bash
 python -m pip install -r requirements.txt
