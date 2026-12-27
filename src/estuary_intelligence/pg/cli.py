@@ -93,6 +93,12 @@ def main(argv: list[str] | None = None) -> int:
         return 2
 
 
+def add_reviews_file_argument(parser: argparse.ArgumentParser) -> None:
+    parser.add_argument("--reviews-file", type=Path, metavar="FILE",
+                        help="the file that keeps the reviews (default results/scene_reviews.jsonl of this checkout, "
+                             "for every database); give another one when you only try a command")
+
+
 # --- load-scenes -----------------------------------------------------------
 
 def load_scenes_main(argv: list[str] | None = None) -> int:
@@ -107,27 +113,32 @@ def load_scenes_main(argv: list[str] | None = None) -> int:
     parser.add_argument("paths", nargs="*", type=Path, metavar="PATH",
                         help="directories (searched recursively) or record files; default results/first_scenes")
     parser.add_argument("--json", action="store_true", help="print the full report as JSON")
+    add_reviews_file_argument(parser)
     add_database_argument(parser)
     args = parser.parse_args(argv)
+    reviews = stored_path(args.reviews_file or scenes.REVIEWS_FILE)
     with PgStore(args.database_url) as store:
         print(f"database: {describe(store.db)}")
-        report = load_scene_records(args.paths or [DEFAULT_SCENE_DIR], store)
+        report = load_scene_records(args.paths or [DEFAULT_SCENE_DIR], store, reviews_file=args.reviews_file)
     if args.json:
         print(json.dumps(report.as_dict(), indent=2))
     synthetic = sum(s.data_origin == "synthetic" for s in report.loaded)
     print(f"run {report.run_id}: {report.files_read} record file(s) read, {len(report.loaded)} scene(s) loaded "
           f"({synthetic} synthetic), {len(report.rejected)} rejected; run status {report.status}")
-    for scene_id in report.reviews_from_file:
-        print(f"review taken from {stored_path(scenes.REVIEWS_FILE)}: {scene_id}")
     sys.stdout.flush()                  # in a log the reason comes last, where scripts/cei looks for it
     # One line each, which scripts/cei shows as a warning.
+    if report.reviews_from_file:
+        print(f"NOTE: {len(report.reviews_from_file)} review(s) taken from {reviews}, which this database did not have: "
+              f"{', '.join(report.reviews_from_file)}.", file=sys.stderr)
     if report.reviews_outdated:
         print(f"NOTE: {len(report.reviews_outdated)} scene(s) need a new review, because the record changed after a "
               f"person reviewed it: {', '.join(report.reviews_outdated)}.", file=sys.stderr)
     if report.reviews_not_in_file:
         print(f"NOTE: {len(report.reviews_not_in_file)} review(s) are only in this database and are lost with it; "
-              f"run review again to write them to {stored_path(scenes.REVIEWS_FILE)}: "
-              f"{', '.join(report.reviews_not_in_file)}.", file=sys.stderr)
+              f"run review again to write them to {reviews}: {', '.join(report.reviews_not_in_file)}.", file=sys.stderr)
+    if report.reviews_without_scene:
+        print(f"NOTE: {len(report.reviews_without_scene)} scene(s) in {reviews} are not in this database; load their "
+              f"records or correct the id: {', '.join(report.reviews_without_scene)}.", file=sys.stderr)
     for rejected in report.rejected:
         print(f"REJECTED {rejected.path}: {rejected.reason}", file=sys.stderr)
     return 0 if report.ok else 1
@@ -137,7 +148,7 @@ def load_scenes_main(argv: list[str] | None = None) -> int:
 
 def review_main(argv: list[str] | None = None) -> int:
     from . import scenes
-    from .store import PgStore, iso_z
+    from .store import PgStore, describe, iso_z
 
     parser = argparse.ArgumentParser(
         prog=f"{PROG} review",
@@ -150,18 +161,24 @@ def review_main(argv: list[str] | None = None) -> int:
     parser.add_argument("--status", help="accepted, rejected or pending (pending takes a review back)")
     parser.add_argument("--note", help="what was seen; required for accepted and rejected. The API returns it and it "
                                        "is public once the reviews file is committed: no names or email addresses")
+    add_reviews_file_argument(parser)
     add_database_argument(parser)
     args = parser.parse_args(argv)
     with PgStore(args.database_url) as store:
-        before, after = scenes.review_scene(store, args.provider, args.provider_scene_id, args.status, args.note)
+        before, after = scenes.review_scene(store, args.provider, args.provider_scene_id, args.status, args.note,
+                                            reviews_file=args.reviews_file)
+        print(f"database: {describe(store.db)}")
     of_record = f", record {after['record_sha256'][:8]} loaded {iso_z(after['loaded_at_utc'])}"
     for word, review, record in (("was", before, ""), ("now", after, of_record)):
         when = review["manual_reviewed_at_utc"]
         print(f"{args.provider}/{args.provider_scene_id} {word} {review['manual_review_status']}"
               + (f", reviewed {iso_z(when)}" if when else "") + record
               + (f": {review['manual_review_note']}" if review["manual_review_note"] else ""))
-    print(f"written to {scenes.stored_path(scenes.REVIEWS_FILE)}; commit that file to keep the review "
-          "(its note is then public)")
+    if args.reviews_file:
+        print(f"written to {scenes.stored_path(args.reviews_file)}")
+    else:
+        print(f"written to {scenes.stored_path(scenes.REVIEWS_FILE)}; commit that file to keep the review "
+              "(its note is then public)")
     return 0
 
 
