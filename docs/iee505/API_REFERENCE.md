@@ -312,7 +312,11 @@ answers. Open the connection with `connect_readonly(database_url)` and pass it f
 
 `python -m estuary_intelligence.pg validate` reads the database only; with `--records-dir results/first_scenes` it also
 compares it with the record files. It prints one line for each check (`PASS`, `FAIL` or `WARN`, and the number of offending
-rows). Exit `0`: no check failed; `1`: one did; `2`: it could not run.
+rows). Exit `0`: no check failed; `1`: one did; `2`: it could not run. A line that begins with `NOTE:` names the scenes that
+differ from their record file, or have none any more, and says what to do.
+
+`scripts/cei start` runs all of them. It stops if a check of the database fails. If only the last four fail, those against the
+record files, it starts and shows the `NOTE:` lines as warnings.
 
 | Check | Offending rows are |
 |---|---|

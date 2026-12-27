@@ -219,8 +219,9 @@ This rehearses the PlanetScope path with made-up answers and images: no key, no 
 .venv/bin/python -m estuary_intelligence.pg load-scenes outputs/first_scene_dry_run
 ```
 
-It adds one scene, `SYNTHETIC_20260701_B`. `validate` compares it with its file too. If you delete that folder later, the check
-`record_files_vs_scenes` fails and `scripts/cei start` stops there, because the scene is still in the database.
+It adds one scene, `SYNTHETIC_20260701_B`. `validate` compares it with its file too. If you delete that folder later, or run
+only the first command again, the check `record_files_vs_scenes` fails, because the scene is still in the database.
+`scripts/cei start` then starts with a warning that says what to do.
 
 ## 9. Run the tests
 
@@ -259,7 +260,7 @@ The SQLite store and its commands (`python -m estuary_intelligence.ingest …`) 
 | the migration runner says that an applied file changed or is missing | Restore the file; an applied migration is never edited. |
 | the migration runner says that what is stored breaks a rule | It names the rows and says how to correct each kind. Nothing was changed. Correct them and run it again. |
 | `copy-sqlite` says `nothing new`, but rows are missing | `DATA_MODEL.md` §5.10 has the way out. |
-| `validate` fails on `record_files_vs_scenes` | A record file changed or was deleted after loading. Run `load-scenes` again, or bring the file back (section 8). |
+| `validate` fails on `record_files_vs_scenes` | A record file changed or was deleted after loading. The line that begins with `NOTE:` names the scene and says what to do. |
 
 ## 13. Map of the code
 

@@ -298,6 +298,36 @@ def test_a_scene_that_needs_a_new_review_is_a_warning_with_or_without_a_store(re
     assert shown == ["1 review(s) are only in this database: S2A_TWO."] + ["1 row(s) were not copied."] * store
 
 
+def checks_that_fail(repo: Repo, *names: str) -> None:
+    """The answer of ``validate`` when these checks fail; its real lines are in tests/pg/test_validate.py."""
+    (repo.path / "validate.exit").write_text("1")
+    (repo.path / "validate.out").write_text(
+        "PASS  a_check    offending=0  x\n" + "".join(f"FAIL  {name}    offending=1  y\n" for name in names)
+        + "NOTE: 1 scene(s) differ from their record file: SYNTHETIC_ONE. Load it again: load-scenes outputs/one\n"
+        + f"19 checks: {19 - len(names)} passed, 0 warning(s), {len(names)} failed\nFAILED: {', '.join(names)}\n")
+
+
+@pytest.mark.parametrize("names", [["record_files_vs_scenes"], ["record_files_vs_scenes", "record_condition_values"]])
+def test_a_scene_without_its_record_file_is_a_warning_with_the_way_out(repo, names):
+    checks_that_fail(repo, *names)
+    done = repo.cei("start")
+    assert done.returncode == 0, done.stderr
+    assert repo.steps() == SETUP + LOAD + SERVE
+    closing = done.stdout[done.stdout.index("Columbia Estuary Intelligence is running."):]
+    assert "Warnings        1 scene(s) differ from their record file: SYNTHETIC_ONE. Load it again: load-scenes outputs/one" in closing
+    assert " ".join(names) in closing and "start again" not in done.stdout
+
+
+@pytest.mark.parametrize("names", [["orphan_run_references"], ["record_files_vs_scenes", "orphan_run_references"],
+                                   ["orphan_run_references", "record_files_vs_scenes"]])
+def test_a_broken_rule_of_the_database_still_stops_the_start(repo, names):
+    checks_that_fail(repo, *names)
+    line = one_line(repo.cei("start"))
+    assert ", ".join(names) in line and "section 5" in line
+    assert "start again" not in line                       # the same rows would be found again
+    assert repo.steps() == SETUP + LOAD + ["validate"]
+
+
 # ------------------------------------------------------------------ start, again
 
 def test_a_second_start_refreshes_the_data_and_leaves_a_healthy_server_alone(repo):

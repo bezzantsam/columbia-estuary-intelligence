@@ -173,6 +173,17 @@ copy_store() {
         give_up "$what: failed" "What was copied stays. $RETRY" "$LOG"
 }
 
+check_data() {      # a broken rule of the database stops the start; a difference to a record file is a warning
+    local what="Checking the stored data" failed
+    begin "$what"
+    "$PY" -m estuary_intelligence.pg validate --records-dir results/first_scenes >>"$LOG" 2>&1 && return
+    failed=", $(sed -n 's/^FAILED: //p' "$LOG")"
+    case "${failed//, record_/}" in         # without the checks against the record files
+        ", ")   give_up "$what: failed" "$RETRY" "$LOG" ;;                  # no check failed: they did not run
+        *", "*) give_up "$what: failed" "docs/iee505/API_REFERENCE.md section 5 explains each check." "$LOG" ;;
+    esac
+}
+
 code_and_address() {    # changes when the API has to be started again
     {
         echo "$CEI_DATABASE_URL $API_PORT"
@@ -259,10 +270,9 @@ do_start() {
     else
         echo "No store of station readings here, so only the scenes are loaded; scripts/cei sample downloads a small public one."
     fi
-    step "Checking the stored data" "docs/iee505/API_REFERENCE.md section 5 explains each check. $RETRY" \
-        "$PY" -m estuary_intelligence.pg validate --records-dir results/first_scenes
-    warnings="$(sed -n 's/^NOTE: //p' "$LOG")"      # from the scene records and the copy
-    warned="$(sed -n 's/^WARN  *\([^ ]*\).*/\1/p' "$LOG" | tr '\n' ' ')"
+    check_data
+    warnings="$(sed -n 's/^NOTE: //p' "$LOG")"      # from the scene records, the copy and the checks
+    warned="$(sed -nE 's/^(WARN|FAIL) +([^ ]*).*/\2/p' "$LOG" | tr '\n' ' ')"
     [ -z "$warned" ] || warnings="${warnings:+$warnings$newline}data checks with a warning: ${warned% } (see $LOG)"
     start_api
 

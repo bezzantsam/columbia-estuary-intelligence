@@ -70,6 +70,7 @@ import json
 import os
 from pathlib import Path
 import re
+import shlex
 import sys
 
 from . import DATABASE_URL_ENV
@@ -129,6 +130,7 @@ class CheckResult:
     offending: int
     description: str
     examples: list[str] = field(default_factory=list)
+    ways_out: list[str] = field(default_factory=list)     # one line each: the scenes, and what to do
 
     @property
     def passed(self) -> bool:
@@ -546,6 +548,22 @@ def _condition_problems(item: dict, scene: dict) -> list[str]:
     return problems
 
 
+def _way_out(path: Path | None, *, found: bool) -> str:
+    """What to do about scenes (``{}``) that differ from their record in the file ``path``, or whose record is not there."""
+    folder = os.path.relpath(path.parent, REPO_ROOT) if path else "a file without a name"
+    if found:
+        return ("differ from their record file: {}. Load it again: CEI_DATABASE_URL=\"$(scripts/pg_local.sh url)\" "
+                f".venv/bin/python -m estuary_intelligence.pg load-scenes {shlex.quote(folder)}")
+    known = [place for place in ("outputs/first_scene_dry_run", "results/first_scenes") if folder.startswith(place)]
+    gone = f"are stored, but their record file is no longer in {(known or [folder])[0]}: {{}}. "      # one line for all of them
+    if folder.startswith("outputs/first_scene_dry_run"):
+        return gone + ("To make it again, run the export line of docs/iee505/README.md section 4, then both commands of "
+                       "its section 8.")
+    if folder.startswith("results/first_scenes"):   # git has these; the file with the reviews, beside them, must stay as it is
+        return gone + "Run: git switch main (and if it is missing there too: git restore results/first_scenes)"
+    return gone + "Make it again and load it with load-scenes."
+
+
 def _record_checks(conn, records_dir: Path) -> list[CheckResult]:
     records, unreadable = read_records(records_dir)
     files_problems = []
@@ -563,6 +581,7 @@ def _record_checks(conn, records_dir: Path) -> list[CheckResult]:
     files_problems += [f"unreadable record {path}" for path in unreadable + more_unreadable]
     seen: dict[tuple[str, str], Path] = {}
     scene_problems, feature_problems, condition_problems = [], [], []
+    ways_out: dict[str, list[str]] = {}
     for item in records:
         key = (item["provider"], item["scene_id"])
         if key in seen:
@@ -573,22 +592,29 @@ def _record_checks(conn, records_dir: Path) -> list[CheckResult]:
         if scene is None:
             files_problems.append(f"{item['scene_id']} has a record file but no scene row")
             continue
+        fields, features, conditions = (find(item, scene) for find in
+                                        (_scene_field_problems, _feature_problems, _condition_problems))
         if scene["record_sha256"] != item["sha256"]:
             files_problems.append(f"{item['scene_id']} record_sha256 differs from the file")
-        scene_problems += _scene_field_problems(item, scene)
-        feature_problems += _feature_problems(item, scene)
-        condition_problems += _condition_problems(item, scene)
-    for provider, scene_id, _ in loaded:                  # a scene that says it came from a record file must have one
+        if scene["record_sha256"] != item["sha256"] or fields or features or conditions:
+            ways_out.setdefault(_way_out(item["path"].resolve(), found=True), []).append(item["scene_id"])
+        scene_problems += fields
+        feature_problems += features
+        condition_problems += conditions
+    for provider, scene_id, path in loaded:               # a scene that says it came from a record file must have one
         if (provider, scene_id) not in seen:
             files_problems.append(f"{scene_id} has a scene row loaded from a record but no file was found")
+            ways_out.setdefault(_way_out(REPO_ROOT / path if path else None, found=False), []).append(scene_id)
     files_description = (f"record files vs scene rows ({len(records)} record file(s) read, "
                          f"{len(loaded)} scene row(s) loaded from a record)")
 
     def result(name: str, description: str, problems: list[str]) -> CheckResult:
         return CheckResult(name, "error", len(problems), description, problems[:MAX_EXAMPLES])
 
+    files = result("record_files_vs_scenes", files_description, files_problems)
+    files.ways_out = [f"{len(scenes)} scene(s) {way.replace('{}', ', '.join(scenes), 1)}" for way, scenes in ways_out.items()]
     return [
-        result("record_files_vs_scenes", files_description, files_problems),
+        files,
         result("record_scene_fields", "stored scene fields that differ from the record JSON", scene_problems),
         result("record_feature_values", "stored feature values that differ from the record JSON", feature_problems),
         result("record_condition_values",
@@ -641,6 +667,8 @@ def run(args: argparse.Namespace) -> int:
         conn.close()
     for item in results:
         print(item.line())
+    for way_out in (way for item in results for way in item.ways_out):
+        print(f"NOTE: {way_out}")                         # scripts/cei start shows these lines as warnings
     failed = [item.name for item in results if item.failed]
     warned = [item.name for item in results if item.status == "WARN"]
     print(f"{len(results)} checks: {len(results) - len(failed) - len(warned)} passed, "
