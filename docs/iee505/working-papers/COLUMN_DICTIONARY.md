@@ -220,8 +220,6 @@ Record paths use `r` for the parsed `first_scene_record.json`.
 | `load_run_id` | text | no | | FK `ingest_run` | run that last loaded the row | loader (`ingest_run.mode = 'scene_load'`, source `scene_records`) |
 | `loaded_at_utc` | timestamptz | no | | default `now()` | | loader |
 
-The rules for a person's review are in `docs/iee505/DATA_MODEL.md` §3.8.
-
 #### A person's review: the rules, as of 2026-12-27
 
 Three columns hold a person's review:

@@ -8,7 +8,7 @@ it, and a page in the browser that uses the API. It was added to an existing Pyt
 parsers for public environmental data, a SQLite store, and scene record files from open Sentinel-2 data.
 
 **What it is not.** It stores and serves records. The scene features are **unvalidated reflectance
-proxies**; manual review is `pending` on all 30 scene records; no analysis result, pattern or finding
+proxies**; on 2026-12-27 no person had reviewed any of the 30 scenes; no analysis result, pattern or finding
 is produced or claimed anywhere in this system. No real PlanetScope scene has been processed. The
 status of every part is in section 10.
 
@@ -178,7 +178,7 @@ Three points the diagram encodes:
 
 | # | Decision | Reason | Alternatives rejected |
 |---|---|---|---|
-| D1 | PostgreSQL is the primary database of the information system; the SQLite store is kept unchanged as the existing store and the fallback. | The course asks for a database with a real relational model: foreign keys, CHECK constraints, views and row-level security, which the SQLite schema did not have (`DATA_MODEL.md` §6). Keeping SQLite avoids rebuilding tested code and keeps the existing daily job and dashboard working (NFR-10). | Replace SQLite outright: would break existing commands and tests for no benefit to the term project. SQLite only: no enforced relationships, no Supabase path. |
+| D1 | PostgreSQL is the primary database of the information system; the SQLite store is kept unchanged as the existing store and the fallback. | The course asks for a database with a real relational model: foreign keys, CHECK constraints and row-level security, which the SQLite schema does not have (`DATA_MODEL.md` §6). Keeping SQLite avoids rebuilding tested code and keeps the existing daily job and dashboard working (NFR-10). | Replace SQLite outright: would break existing commands and tests for no benefit to the term project. SQLite only: no enforced relationships, no Supabase path. |
 | D2 | The API is a standard-library WSGI application (`wsgiref`); the only new dependency is `psycopg`, as the optional extra `pg`. | A dozen read-only routes do not need a framework. Fewer dependencies means a grader can install and run it, and the base package still imports without PostgreSQL (`pyproject.toml`, `pg/store.py` docstring). | FastAPI or Flask: adds dependencies and a server process for no requirement in `REQUIREMENTS.md`. PostgREST or the Supabase REST layer: needs a hosted project, which is out of scope until approved. |
 | D3 | Values are stored in one canonical unit per variable; the provider's original value and unit are stored beside them. | One unit per variable makes filters meaningful (FR-20) and a composite foreign key `(variable, unit)` makes drift impossible; keeping the original makes every conversion auditable by a CHECK (`DATA_MODEL.md` §5.3). | Store provider units only: every query would have to convert. Store canonical only: the conversion could not be checked against the source. |
 | D4 | One provider-neutral `scene` table with `provider` restricted to `planetscope` and `sentinel-2-l2a`. | Both record formats describe the same entity; provider-only attributes are nullable columns; a PlanetScope record can be stored later without a schema change (FR-04, `DATA_MODEL.md` §5.4). | A table per provider: duplicates the conditions model and the read layer. A generic JSON document per scene: no constraints, no typed filters. |
@@ -281,10 +281,10 @@ flowchart LR
 | Full SQLite store (7,344,345 rows, 16 sources) | Copied once into a local database on 2026-12-26: 10 minutes 20 seconds, 3.9 GB, and 0.7 seconds to repeat it with nothing new. All 5,348 groups by source, dataset, station and variable agree with the SQLite store in count, minimum, maximum, sum and first and last time. `validate` took 8 seconds, with one warning: 3,825 readings outside the plausible range, which are flagged, not removed. Single API requests took 0.2 seconds or less, one user at a time. `/sources` and `/series` were added later and took 2 to 3 seconds until migration 0011 gave them an index. Load from many users is unmeasured. |
 | Supabase | **No project connected.** Portability checked on local PostgreSQL 17.12 only. |
 | Docker | **Not installed, not tested, no container file.** |
-| Scene features | **Unvalidated reflectance proxies.** Manual review is `pending` on all 30 records. No analysis result, pattern or finding is claimed. |
+| Scene features | **Unvalidated reflectance proxies.** No analysis result, pattern or finding is claimed. |
 | API | Local, one thread per request, unauthenticated, no rate limit. Not a production service. |
 | Scene footprints | Not in either record format, so `scene.footprint_geojson` is NULL for every scene. |
 | Season | A calendar convention (meteorological season of the local month), not a hydrological or fisheries season (`DATA_MODEL.md` §5.5). Open question for the owner in `REQUIREMENTS.md` §9. |
 | Live-versus-recorded wind | `v_scene_nearest_observation` compares an hourly wind product in the record with 6-minute wind in the store; a difference there is a product difference (`DATA_MODEL.md` §4.4). |
-| Reviews | The system can record a person's review of a scene. No scene has been reviewed yet. |
+| Reviews | The system can record a person's review of a scene. On 2026-12-27 none of the 30 scenes had one; the page at `/app` shows the state of today. |
 | Tests | The result of the last full run is in `TEST_RESULTS.md`. |

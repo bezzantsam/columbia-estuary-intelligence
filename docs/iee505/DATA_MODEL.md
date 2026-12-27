@@ -419,15 +419,15 @@ The exceptions were counted over all 7,344,345 rows of the owner's SQLite store 
 dependencies hold in this data. They do not prove that a provider will never move a sensor or change a unit under the
 same name.
 
-**The design on the right is not in the third normal form either.** What is still missing:
+**The design on the right is not in the third normal form either.** What is still missing, at least:
 
 - `depth_m` depends on source, dataset and station only, which is part of the key of a series. It would need a table of
   its own.
 - `vertical_datum` and `time_basis` may depend on less than the whole series too: in the public sample both follow from
   source and dataset alone.
 - In the public sample `value` can be computed from `original_value` and `original_unit`, and `original_unit` never
-  changes within a series. In the third normal form a view would compute `value`, and the original unit would move to
-  `series`.
+  changes within a series. In the third normal form a view would compute `value`, and the original unit would leave
+  `reading` too.
 
 **Why the wide table was chosen, in five lines:**
 
