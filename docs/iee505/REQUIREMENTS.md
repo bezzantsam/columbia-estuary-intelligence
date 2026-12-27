@@ -1,6 +1,6 @@
 # Requirements — Columbia Estuary Intelligence information system (IEE 505)
 
-Status: draft for the owner's review, 2026-12-22. Branch `feature/iee505-information-system`.
+Status: draft for the owner to approve. Written 2026-12-22; FR-34 to FR-39 and AC-31 to AC-37 were added on 2026-12-27 for parts built after the first version.
 IDs in this document (FR, NFR, US, AC) are stable; the traceability matrix and tests refer to them.
 
 ## 1. Purpose and context
@@ -10,7 +10,7 @@ Columbia Estuary Intelligence (CEI) is a noncommercial research prototype. It re
 What exists before this work (each item cites its evidence):
 
 - A Python package with ingestion pipelines for public agency sources, writing to one SQLite store with run lineage and a raw-file archive (`docs/DATA_DICTIONARY.md` §1, `docs/SOURCE_INVENTORY.md`).
-- 25 scene records from open Sentinel-2 L2A data, one JSON file per scene, each holding catalog metadata, a quality mask summary, four optical features and the matched NOAA and USGS observations (`results/first_scenes/README.md`, `results/first_scenes/*/first_scene_record.json`).
+- 30 scene records from open Sentinel-2 L2A data, one JSON file per scene, each holding catalog metadata, a quality mask summary, four optical features and the matched NOAA and USGS observations (`results/first_scenes/README.md`, `results/first_scenes/*/first_scene_record.json`).
 - A PlanetScope path that has run on synthetic data only. No real PlanetScope scene has been processed (`docs/FIRST_SCENE.md`, `README.md` "What has not happened yet").
 
 This project adds what an information system needs on top of that: a relational data model in PostgreSQL, versioned migrations, ingestion into the database with idempotent loads and lineage, a read API, tests, and documentation. It is the owner's term project for IEE 505 (Information Systems Engineering), a course on information systems with database and API access.
@@ -50,7 +50,7 @@ Not answerable, by design: anything about what the features mean physically, how
 
 ## 4. Functional requirements
 
-Priority: **M** = must (in scope for the term project), **S** = should (build if time allows; absence must be stated in the handoff).
+Priority: **M** = must (in scope for the term project), **S** = should (build if time allows; absence must be stated in the README).
 
 ### 4.1 Data model
 
@@ -110,6 +110,19 @@ Priority: **M** = must (in scope for the term project), **S** = should (build if
 | FR-32 | Every raw-file row shall record the SHA-256, source, request URL and parameters, HTTP status, retrieval time and byte count. | M |
 | FR-33 | Every scene shall record the path and SHA-256 of the record file it was loaded from, the record's own schema version, and the run that loaded it. | M |
 
+### 4.6 Added after the first version
+
+These were built on 2026-12-26 and 2026-12-27, and the requirements were written afterwards, from what was built. The owner has not approved them yet.
+
+| ID | Requirement | Pri |
+|---|---|---|
+| FR-34 | Each observation shall store the depth the provider states, in metres, or NULL where it states none. The query module and API shall filter on depth and dataset, and shall list each stored series (dataset, aggregation and depth) of a station with its number of rows and first and last time. | S |
+| FR-35 | The database and API shall give one row for each tow of the NOAA bottom-trawl survey near the river mouth, with its Dungeness crab catch marked `caught`, `zero_inferred` (the catches of that day are stored and name no crab for the tow) or `unknown`. A catch that is not known shall never be given as zero. | S |
+| FR-36 | Copying from the SQLite store shall be repeatable: the row that was ingested later wins, a repeat reads only the SQLite runs that no earlier copy covered, and the database shall record which runs a copy covered. | S |
+| FR-37 | A page at `/app` shall let a person browse the scenes, observations, survey tows and data sources in a web browser. It shall get its data only from the documented read-only routes of the same server and shall show the requests it made. | S |
+| FR-38 | A command shall record a person's review of a scene (status, note and time). The review shall survive loading the same record again and rebuilding the database, and shall no longer count when the record changes. | S |
+| FR-39 | One command shall set up, fill, check and start the system on a computer that has Python and PostgreSQL. It shall be safe to repeat and shall stop at the first failure with one line that says what to do next. A second command shall stop the system and keep the data. | S |
+
 ## 5. Non-functional requirements
 
 | ID | Requirement | How it is judged |
@@ -118,12 +131,12 @@ Priority: **M** = must (in scope for the term project), **S** = should (build if
 | NFR-02 | **Reproducibility from a clean state.** Starting from an empty database and a fresh checkout, the commands in the README create the schema, load the seed and fixtures, and pass the test suite, with no network access. | Verifier re-run; commands and output recorded |
 | NFR-03 | **Secrets.** Credentials are read only from environment variables (`CEI_DATABASE_URL`; `PLANET_API_KEY` or `PL_API_KEY`; optional `USGS_API_KEY`). No value appears in code, migrations, seed, fixtures, documentation, logs, error messages or API responses. | Repository scan; test that an error path does not echo the database URL |
 | NFR-04 | **Licensing and terms.** No licensed imagery, signed download URL or Planet-derived file is stored in the repository or database. No Planet download is made by any code path in this project's tests or scripts. Provider attribution text is stored with each scene and returned by the API. | Scan; test; `docs/ACCESS_AND_ETHICS.md` |
-| NFR-05 | **Portability to Supabase.** Migrations are plain SQL that runs on stock PostgreSQL with no extension that the local cluster lacks (no PostGIS; geometry is GeoJSON in `jsonb` plus bounding-box numerics, per `docs/iee505/STATUS.md`), no superuser-only statement, and all objects inside the `cei` schema. | Migrations apply on a clean local PostgreSQL; review. Not tested on a hosted Supabase project (see §8) |
+| NFR-05 | **Portability to Supabase.** Migrations are plain SQL that runs on stock PostgreSQL with no extension that the local cluster lacks (no PostGIS; geometry is GeoJSON in `jsonb` plus bounding-box numerics), no superuser-only statement, and all objects inside the `cei` schema. | Migrations apply on a clean local PostgreSQL; review. Not tested on a hosted Supabase project (see §8) |
 | NFR-06 | **Performance on fixtures.** On the fixture dataset on the development machine, a filtered scene-list query through the query module completes in under 1 second. This is a regression guard on fixtures, not a capacity claim. | Automated test with a timer |
-| NFR-07 | **Honesty about validation.** No document, seed row, API field or test name describes a feature as turbidity, sediment, plume extent or a validated product, or states a relationship between features and conditions. Every document that mentions features states that they are unvalidated proxies. | Review checklist; text scan for prohibited claims |
+| NFR-07 | **Honesty about validation.** No document, seed row, API field or test name describes a feature as turbidity, sediment, plume extent or a validated product, or states a relationship between features and conditions. Every document that mentions features states that they are unvalidated proxies. | Manual review; text scan for prohibited claims |
 | NFR-08 | **Safe queries.** All SQL issued by the query module and API uses bound parameters; no request value is concatenated into SQL. | Code review; test with a hostile parameter value |
 | NFR-09 | **Offline tests.** The test suite runs with one command, needs no network and no credential other than a local database URL, and skips database tests with a stated reason when no database is reachable. | Recorded test run |
-| NFR-10 | **No regression of the existing system.** The SQLite store and existing pipelines keep working; the pre-existing test suite still passes (baseline before this work: 488 passed, 13 skipped, `docs/iee505/STATUS.md`). SQLite is the documented fallback when PostgreSQL is unavailable. | Recorded test run |
+| NFR-10 | **No regression of the existing system.** The SQLite store and existing pipelines keep working; the pre-existing test suite still passes (baseline before this work: 488 passed, 13 skipped, `docs/iee505/working-papers/STATUS.md`). SQLite is the documented fallback when PostgreSQL is unavailable. | Recorded test run |
 | NFR-11 | **Traceability.** Every FR and NFR maps to a design element and to a test or a documented manual check in the traceability matrix. | Matrix review |
 | NFR-12 | **Time and unit conventions.** All instants are stored as timezone-aware UTC; the API returns ISO-8601 UTC. Stored values use the canonical unit of the variable vocabulary (discharge in m³/s, water level in metres above MLLW, wind speed in m/s). Where a source record holds another unit (scene records hold discharge in ft³/s), the value is converted with the factor stated in `docs/iee505/DATA_MODEL.md` and the original value and unit are kept beside it. | Schema test; API contract test |
 
@@ -143,6 +156,10 @@ Priority: **M** = must (in scope for the term project), **S** = should (build if
 | US-10 | As a verifier, I want a validation command that compares the database with its input files, so that I can confirm nothing was altered or invented in loading. | FR-27, FR-28 |
 | US-11 | As the faculty client, I want the data model, migrations, API documentation and tests tied to numbered requirements, so that I can assess the system as an information-systems project. | FR-01, FR-10, FR-21 (and NFR-11) |
 | US-12 | As the owner, I want synthetic data marked and every response to carry the validation caveat, so that nothing I submit or show overstates what has been done. | FR-17, FR-25 |
+| US-13 | As the owner, I want to start everything with one command and look at the data in a browser, so that I can show the system without typing queries. | FR-37, FR-39 |
+| US-14 | As a research user, I want to see at which depths a variable was measured and choose one, so that I do not mix readings from different depths. | FR-34 |
+| US-15 | As a research user, I want the tows without crab counted as zero only where that is known, so that an average is not too high or too low. | FR-35 |
+| US-16 | As the owner, I want my review of a scene kept with the version of the record I looked at, so that my work is not lost and not applied to something I did not see. | FR-38 |
 
 ## 7. Acceptance criteria
 
@@ -179,7 +196,14 @@ Each criterion is decided by an automated test unless marked *manual*.
 | AC-27 | *Manual, with a text scan.* Given the deliverable documents, seed and API contract, when reviewed against NFR-07, then no feature is described as a measurement of turbidity, sediment or plume extent, no relationship between features and conditions is stated, and each document that mentions features carries the unvalidated-proxy statement. | NFR-07 |
 | AC-28 | *Manual.* Given the migration files, when reviewed, then they use no extension, no superuser-only statement and no object outside `cei`. | NFR-05 |
 | AC-29 | *Manual.* Given the traceability matrix, when checked against §4 and §5, then every FR and NFR has a design element and a test or manual check, and every test cited exists. | NFR-11 |
-| AC-30 | Given the API is running with the observations endpoint built, when observations are requested for a station, variable and window, then only rows for that station and variable inside the window are returned with units. If the endpoint is not built, the handoff says so. | FR-26 |
+| AC-30 | Given the API is running with the observations endpoint built, when observations are requested for a station, variable and window, then only rows for that station and variable inside the window are returned with units. | FR-26 |
+| AC-31 | Given recorded responses of NOAA CO-OPS and USGS, when the existing parsers write them once to the SQLite store and once to the PostgreSQL store, then both stores hold the same rows. | FR-11 |
+| AC-32 | Given a variable measured at two depths of one station, when its series are listed, then each depth is a series of its own; when observations are asked for at one depth, then only rows of that depth are returned; and a row without a stated depth has NULL, not zero. | FR-34 |
+| AC-33 | Given survey tows with and without a recorded crab catch, when the tows are listed, then each has the status the SQLite store gives it; and where the catches of a day were never copied, its tows are `unknown` and their crab numbers are NULL. | FR-35 |
+| AC-34 | Given a completed copy, when the same store is copied again, then no observation is read or changed; when an older store is copied afterwards, then no newer value is replaced; when a copy fails part-way, then the next one completes it. | FR-36 |
+| AC-35 | Given the API is running, when `/app` is opened, then the page loads without a database, sends no request to another host, and shows text from the API as text, never as markup; and any method other than GET or HEAD is refused. | FR-37 |
+| AC-36 | Given a reviewed scene, when the same record is loaded again or the database is rebuilt, then the review is still there; when the record has changed, then the scene is `pending` again and the earlier review stays in the note. | FR-38 |
+| AC-37 | Given a fresh copy of the repository, when the start command runs, then every step runs in order and the address of the page is printed; when it runs again, then a healthy server is left alone; when a step fails, then it stops there with one line that says what to do. | FR-39 |
 
 ## 8. Scope
 
@@ -187,28 +211,30 @@ Each criterion is decided by an automated test unless marked *manual*.
 
 - PostgreSQL schema `cei`, migrations, a synthetic seed, and a local run script.
 - A PostgreSQL store behind the existing parsers, and a loader for the existing scene record files.
-- A Python query module and a read-only HTTP JSON API over scenes and their conditions.
+- A Python query module and a read-only HTTP JSON API over scenes and their conditions, station observations, runs and sources.
+- A page that browses the database through that API, and one command that starts everything.
+- Storing and listing the tows of one public bottom-trawl survey with their Dungeness crab catch, as recorded (FR-35).
 - Tests: schema and constraints, ingestion idempotency, API contract on fixtures, data validation.
-- Documentation: this file, data dictionary and ER diagram, API access notes, architecture, README, traceability matrix, report draft, handoff.
+- Documentation: README, this file, data model with ER diagrams, architecture, API reference, traceability matrix, test results, demonstration script, report draft.
 
 **Out of scope**
 
 - Machine learning, forecasting, or any statistical comparison of features with conditions (`docs/MODELING_ROADMAP.md`; `docs/VALIDATION_TARGET.md` "Before any fitting").
 - Downloading or processing PlanetScope data. The schema and loader are provider-neutral so a PlanetScope record can be stored later; only synthetic PlanetScope-shaped data is used here.
 - A validated turbidity, sediment or plume product, or any statement in physical water-quality units (`docs/PROJECT_CHARTER.md` "What is out of scope").
-- Fisheries analytics, fish location or catch prediction. Fisheries sources already in the SQLite store are not part of the scene-conditions model.
+- Fisheries analytics: no catch rate, trend, abundance, fish location or catch prediction. The survey tows of FR-35 are stored and listed as recorded; they are not linked to scenes, and nothing is concluded from them.
 - Hosted deployment (Supabase project, public API endpoint, DNS), authentication and multi-user access control. The API runs locally.
 - Write operations through the API.
 - New scene processing, new provider pipelines, or changes to the tested parsers.
-- Owner review of scene previews. The system stores the review status; it does not perform the review.
+- The review of the scene previews itself. The system can record a review (FR-38); a person has to do it, and nobody has yet.
 - Commercial use of any kind (`docs/ACCESS_AND_ETHICS.md` item 7).
 
 ## 9. Assumptions, constraints and risks
 
 **Assumptions**
 
-- A1. PostgreSQL is available locally through the provided run script. Docker is not installed on the development machine; PostgreSQL 17 runs from a local cluster (`docs/iee505/STATUS.md`).
-- A2. The scene record JSON layout is the one in `results/first_scenes/*/first_scene_record.json` (record `schema_version` 1.2; 1.1 until 2026-12-26). The loader stores the version (FR-33) and reads only the versions it has a mapping for: 1.1 and 1.2 for Sentinel-2, 1.0 for PlanetScope. Any other version is rejected as a whole record, not guessed at (FR-15). *This check was added on 2026-12-26; until then this line claimed it but the loader accepted any version.*
+- A1. PostgreSQL is available locally through the provided run script. Docker is not installed on the development machine; PostgreSQL 17 runs from a local cluster.
+- A2. The scene record JSON layout is the one in `results/first_scenes/*/first_scene_record.json` (record `schema_version` 1.2; 1.1 until 2026-12-26). The loader stores the version (FR-33) and reads only the versions it has a mapping for: 1.1 and 1.2 for Sentinel-2, 1.0 for PlanetScope. Any other version is rejected as a whole record, not guessed at (FR-15).
 - A3. The term-project deliverable is the documented system and its evidence, not a hosted service. *Open question for the faculty client — see below.*
 - A4. Every source loaded into the database is a public agency dataset or open Copernicus-derived metadata; nothing licensed is loaded (`docs/DATA_STORE.md` "Not in it, ever").
 
@@ -216,8 +242,8 @@ Each criterion is decided by an automated test unless marked *manual*.
 
 - C1. The repository is public (`docs/DATA_STORE.md`): no secrets and no licensed raw imagery may be committed.
 - C2. Planet access is noncommercial and under an institutional agreement whose exact limits are still to be verified; any Planet download needs the owner's approval (`docs/ACCESS_AND_ETHICS.md` items 1–3).
-- C3. No PostGIS in the local cluster; geometry is stored as GeoJSON (`docs/iee505/STATUS.md`).
-- C4. This branch is based on `feature/dashboard` and can merge only after that branch does (`docs/iee505/STATUS.md`).
+- C3. No PostGIS in the local cluster; geometry is stored as GeoJSON.
+- C4. A scheduled job on the owner's computer keeps the SQLite store up to date. The information system may read that store and must not change it.
 - C5. Nothing is pushed, merged, deployed, published or sent to anyone without the owner's approval.
 
 **Risks**
@@ -232,7 +258,7 @@ Each criterion is decided by an automated test unless marked *manual*.
 | R6 | Scene record layout changes and the loader stores wrong or partial data | Low | High | A2; FR-15 whole-record rejection, which includes an unknown `schema_version`; FR-28 value comparison; FR-33 record version stored. A field renamed without a new version number is not caught (A2) |
 | R7 | Missing station data (for example no wind for a day) is silently filled | Low | High | FR-16; AC-09; FR-27 checks unmatched rows hold NULL |
 | R8 | Station distance weakens the meaning of a "matched" condition (the discharge gauge is about 56 km upstream of the AOI, `results/first_scenes/README.md`) | Certain | Medium | FR-07 stores the station with every condition; documented in the data dictionary; no interpretation offered |
-| R9 | Only Sentinel-2 records exist, so the PlanetScope path of the model is exercised by synthetic data only | Certain | Medium | Stated in scope and handoff; FR-04 keeps the model provider-neutral; AC-04 tests the provider list |
+| R9 | Only Sentinel-2 records exist, so the PlanetScope path of the model is exercised by synthetic data only | Certain | Medium | Stated in scope and in the README; FR-04 keeps the model provider-neutral; AC-04 tests the provider list |
 | R10 | Tests cannot run on a machine without PostgreSQL | Medium | Medium | NFR-09 skip with a stated reason; NFR-10 SQLite fallback; README run script |
 | R11 | Course expectations differ from what was built (for example a required hosted demo or a report format) | Unknown | Medium | Open questions below; deliverables kept modular |
 
@@ -243,8 +269,8 @@ For the owner:
 1. Season rule (FR-08): meteorological seasons by UTC month, or a hydrological or fishery-based definition? Until decided, the data architect's documented rule stands.
 2. Should the API exclude synthetic rows unless asked, or return them with the marker? FR-17 and FR-25 hold either way. *Working decision (lead, 2026-12-22): excluded by default, returned with the marker when `include_synthetic=true`; the owner may reverse it.*
 3. Is a hosted Supabase project wanted for the submission? It is out of scope until approved (NFR-05 is checked locally only).
-4. The 30 scene records have no owner review (`results/first_scenes/README.md`). Should a review outcome be recordable in the database in this project, or only the status as loaded?
-5. `README.md` still describes five scenes and 472 tests; `results/first_scenes/README.md` and `docs/iee505/STATUS.md` give 25 records and 488 passed. Should the README be brought up to date on this branch? *Done: on 2026-12-26 it names 30 scenes and points to `TEST_RESULTS.md` for test counts.*
+4. Should a review outcome be recordable in the database? *Answered: yes, with the `review` command (FR-38). The 30 scenes themselves are still waiting for a person's review.*
+5. Do FR-34 to FR-39 belong in the graded project, or should some be left out of the submission? They were built after the first version was checked.
 
 For the faculty client (to be raised by the owner; nobody has been contacted):
 
@@ -267,6 +293,8 @@ For the faculty client (to be raised by the owner; nobody has been contacted):
 | MLLW | Mean lower low water, the datum for the water levels used |
 | Automated usability | The pass/fail result of the record's automated checks. Passing is necessary, not sufficient (`docs/FIRST_SCENE.md` "Usable scene") |
 | Manual review | A person's inspection of the scene preview. Pending on every record |
+| Series | The readings of one dataset, station, variable, aggregation and depth, in order of time |
+| Tow | One haul of the survey net at one place and time |
 | Synthetic | Fabricated for testing or demonstration; never an observation |
 | Idempotent | Running the same load again changes nothing |
 | Lineage | The stored link from a row to the run that wrote it and the file it came from |
