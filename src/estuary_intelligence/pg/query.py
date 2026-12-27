@@ -531,6 +531,26 @@ def _scene_payload(s: dict, feature: dict | None, conditions: list[dict], tides:
 
 # --------------------------------------------------------------------------- sources, stations, variables, observations
 
+# Every series there is, or every one of %(station)s. Reading all rows to find a few thousand series takes
+# seconds, so this jumps through the index of migration 0011: from one series straight to the next larger one.
+_SERIES = """
+    WITH RECURSIVE series AS (
+        (SELECT station_id, source_id, dataset, variable, aggregation FROM cei.observation
+         WHERE %(station)s::text IS NULL OR station_id = %(station)s
+         ORDER BY station_id, source_id, dataset, variable, aggregation LIMIT 1)
+        UNION ALL
+        SELECT later.* FROM series s CROSS JOIN LATERAL (
+            SELECT o.station_id, o.source_id, o.dataset, o.variable, o.aggregation FROM cei.observation o
+            WHERE (%(station)s::text IS NULL OR o.station_id = %(station)s)
+              AND (o.station_id, o.source_id, o.dataset, o.variable, o.aggregation)
+                  > (s.station_id, s.source_id, s.dataset, s.variable, s.aggregation)
+            ORDER BY o.station_id, o.source_id, o.dataset, o.variable, o.aggregation LIMIT 1) later)"""
+# The rows `o` of series `s` that the caller may see.
+_OF_SERIES = """(o.station_id, o.source_id, o.dataset, o.variable, o.aggregation)
+                = (s.station_id, s.source_id, s.dataset, s.variable, s.aggregation)
+            AND (%(synthetic)s OR o.data_origin = 'real')"""
+
+
 def list_sources(conn, *, include_synthetic: bool = False) -> dict:
     """Every ingestion source with its stored stations and observations, ordered by ``source_id``.
 
@@ -539,18 +559,23 @@ def list_sources(conn, *, include_synthetic: bool = False) -> dict:
     ``None`` when there is none. For a source that reports by day or week it is a date label.
     """
     include_synthetic = bool(_flag("include_synthetic", include_synthetic))
-    rows = _rows(conn, r"""
-        SELECT s.source_id, s.title, s.data_origin, coalesce(st.n, 0) AS stations,
-               coalesce(o.n, 0) AS observations, o.newest
-        FROM cei.source s
+    # The rows are counted in the index alone; the newest reading of a source is the newest of its series' last ones.
+    rows = _rows(conn, _SERIES + rf"""
+        SELECT src.source_id, src.title, src.data_origin, coalesce(st.n, 0) AS stations,
+               coalesce(counted.n, 0) AS observations, newest.newest
+        FROM cei.source src
         LEFT JOIN (SELECT source_id, count(*) AS n FROM cei.station
                    WHERE %(synthetic)s OR data_origin = 'real' GROUP BY source_id) st USING (source_id)
-        LEFT JOIN (SELECT source_id, count(*) AS n, max(timestamp_utc) FILTER (
-                              WHERE value IS NOT NULL AND variable NOT LIKE '%%\_predicted') AS newest
-                   FROM cei.observation
-                   WHERE %(synthetic)s OR data_origin = 'real' GROUP BY source_id) o USING (source_id)
-        WHERE %(synthetic)s OR s.data_origin = 'real'
-        ORDER BY s.source_id""", {"synthetic": include_synthetic})
+        LEFT JOIN (SELECT source_id, count(*) AS n FROM cei.observation
+                   WHERE %(synthetic)s OR data_origin = 'real' GROUP BY source_id) counted USING (source_id)
+        LEFT JOIN (SELECT s.source_id, max(last.timestamp_utc) AS newest
+                   FROM series s CROSS JOIN LATERAL (
+                       SELECT o.timestamp_utc FROM cei.observation o
+                       WHERE {_OF_SERIES} AND o.value IS NOT NULL
+                       ORDER BY o.timestamp_utc DESC LIMIT 1) last
+                   WHERE s.variable NOT LIKE '%%\_predicted' GROUP BY s.source_id) newest USING (source_id)
+        WHERE %(synthetic)s OR src.data_origin = 'real'
+        ORDER BY src.source_id""", {"synthetic": include_synthetic, "station": None})
     return {"total": len(rows), "items": [
         {"source_id": r["source_id"], "title": r["title"], "stations": r["stations"],
          "observations": r["observations"], "newest_reading_utc": _iso(r["newest"]),
@@ -606,13 +631,26 @@ def list_series(conn, *, station_id: str, variable: str | None = None, include_s
     include_synthetic = bool(_flag("include_synthetic", include_synthetic))
     if name is not None:
         _canonical_unit(conn, name)
-    rows = _rows(conn, "SELECT variable, source_id, dataset, aggregation, time_basis, depth_m, unit, data_origin, "
-                       "count(*) AS n, min(timestamp_utc) AS first_at, max(timestamp_utc) AS last_at "
-                       "FROM cei.observation WHERE station_id = %s AND (%s::text IS NULL OR variable = %s) "
-                       "AND (%s OR data_origin = 'real') "
-                       "GROUP BY variable, source_id, dataset, aggregation, time_basis, depth_m, unit, data_origin "
-                       "ORDER BY variable, source_id, dataset, aggregation, depth_m NULLS FIRST, time_basis, "
-                       "data_origin", [station, name, name, include_synthetic])
+    # `g` reads the rows of a series in the order of the index, so nothing is sorted. In practice a dataset has one
+    # depth and `g` is the answer; only where depths are mixed are the rows read again and split by depth.
+    rows = _rows(conn, _SERIES + f"""
+        SELECT s.variable, s.source_id, s.dataset, s.aggregation, g.time_basis, d.depth_m, v.canonical_unit AS unit,
+               g.data_origin, d.n, d.first_at, d.last_at
+        FROM series s JOIN cei.variable v USING (variable)
+        CROSS JOIN LATERAL (
+            SELECT o.time_basis, o.data_origin, count(*) AS n, min(o.timestamp_utc) AS first_at,
+                   max(o.timestamp_utc) AS last_at, min(o.depth_m) AS depth_m,
+                   count(o.depth_m) = 0 OR (count(o.depth_m) = count(*) AND min(o.depth_m) = max(o.depth_m)) AS one_depth
+            FROM cei.observation o WHERE {_OF_SERIES} GROUP BY o.time_basis, o.data_origin) g
+        CROSS JOIN LATERAL (
+            SELECT g.depth_m, g.n, g.first_at, g.last_at WHERE g.one_depth
+            UNION ALL
+            SELECT o.depth_m, count(*), min(o.timestamp_utc), max(o.timestamp_utc) FROM cei.observation o
+            WHERE NOT g.one_depth AND {_OF_SERIES}
+              AND o.time_basis = g.time_basis AND o.data_origin = g.data_origin GROUP BY o.depth_m) d
+        WHERE %(variable)s::text IS NULL OR s.variable = %(variable)s
+        ORDER BY s.variable, s.source_id, s.dataset, s.aggregation, d.depth_m NULLS FIRST, g.time_basis,
+                 g.data_origin""", {"station": station, "variable": name, "synthetic": include_synthetic})
     items = [{"source_id": r["source_id"], "dataset": r["dataset"], "variable": r["variable"], "unit": r["unit"],
               "aggregation": r["aggregation"], "time_basis": r["time_basis"], "depth_m": r["depth_m"],
               "observations": r["n"], "first_timestamp_utc": _iso(r["first_at"]),

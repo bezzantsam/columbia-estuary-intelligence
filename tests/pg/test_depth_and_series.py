@@ -7,6 +7,8 @@ those of the real mooring.
 """
 from __future__ import annotations
 
+from collections import defaultdict
+from dataclasses import replace
 from datetime import date
 from pathlib import Path
 import sys
@@ -183,6 +185,57 @@ def test_series_keeps_two_depths_of_one_dataset_apart(mooring_url, conn):
     items = [i for i in query.list_series(conn, station_id=MOORING, variable="salinity",
                                           include_synthetic=True)["items"] if i["dataset"] == dataset_of(1.0)]
     assert [(i["depth_m"], i["observations"]) for i in items] == [(1.0, 4), (2.5, 1)]
+
+
+def test_series_and_sources_equal_a_count_over_every_row(mooring_url, conn):
+    """Both jump from series to series through indexes instead of reading the table. Checked here against reading
+    every row, with all that could be lost on the way: depths, time bases and origins mixed inside one dataset,
+    rows without a value at the end, predictions, and one dataset name at two stations."""
+    def row(stamp, value=1.0, *, depth=None, basis="instant_utc", kind="instantaneous", **over):
+        base = _observation(stamp, **{"dataset": "mixed", "depth": depth, "value": value, **over})
+        return replace(base, source_id="noaa_coops", time_basis=basis, aggregation=kind)
+
+    for origin, rows in {
+        "real": [row(STAMPS[0], depth=5.0), row(STAMPS[1]), row(STAMPS[2], depth=2.0), row(STAMPS[3], None, depth=5.0),
+                 row("2026-07-05T00:00:00Z", basis="utc_day"), row(STAMPS[0], kind="daily_mean"),
+                 row(STAMPS[2], station=OTHER), row("2026-07-09T00:00:00Z", None, station=OTHER),
+                 row("2027-01-01T00:00:00Z", variable="water_level_predicted", unit="m")],
+        "synthetic": [row("2026-07-06T00:00:00Z", depth=5.0), row("2026-06-01T00:00:00Z")],
+    }.items():
+        with PgStore(mooring_url, data_origin=origin) as store:
+            run_id = store.start_run("noaa_coops", "backfill", date(2026, 7, 1), date(2026, 7, 9))
+            store.upsert_observations(rows, run_id)
+            store.commit()
+
+    names = ("station_id", "variable", "source_id", "dataset", "aggregation", "time_basis", "depth_m", "unit", "data_origin")
+    stored = conn.execute(f"SELECT {', '.join(names)}, timestamp_utc, value FROM cei.observation").fetchall()
+    assert {r[8] for r in stored} == {"real", "synthetic"}
+    for synthetic in (True, False):
+        rows = [r for r in stored if synthetic or r[8] == "real"]
+        for station in (MOORING, OTHER):
+            for variable in (None, "salinity"):
+                groups = defaultdict(list)
+                for r in rows:
+                    if r[0] == station and variable in (None, r[1]):
+                        groups[r[:9]].append(query._iso(r[9]))
+                items = query.list_series(conn, station_id=station, variable=variable, include_synthetic=synthetic)["items"]
+                assert {(station, *(i[n] for n in names[1:])): (i["observations"], i["first_timestamp_utc"], i["last_timestamp_utc"])
+                        for i in items} == {k: (len(v), min(v), max(v)) for k, v in groups.items()}
+                assert len(items) == len(groups)
+        sources = {s["source_id"]: s for s in query.list_sources(conn, include_synthetic=synthetic)["items"]}
+        assert {r[2] for r in rows} <= set(sources)
+        for name, source in sources.items():
+            newest = max((r[9] for r in rows if r[2] == name and r[10] is not None and not r[1].endswith("_predicted")), default=None)
+            assert (source["observations"], source["newest_reading_utc"]) == (sum(r[2] == name for r in rows), query._iso(newest))
+
+
+def test_the_index_behind_series_and_sources_holds_no_float(conn):
+    """PostgreSQL stores equal entries once, but not in an index with a floating-point column: with depth_m this one
+    was 777 MB instead of 50 MB on 6.6 million rows, and as slow to read as the table."""
+    columns = conn.execute("SELECT attname, atttypid::regtype::text FROM pg_attribute "
+                           "WHERE attrelid = 'cei.observation_series'::regclass ORDER BY attnum").fetchall()
+    assert [name for name, _ in columns] == ["station_id", "source_id", "dataset", "variable", "aggregation", "time_basis", "data_origin"]
+    assert {kind for _, kind in columns} == {"text"}
 
 
 def test_series_hides_synthetic_rows_and_an_unknown_station_is_an_empty_list(conn):
