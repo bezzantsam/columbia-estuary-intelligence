@@ -32,7 +32,8 @@ case "$*" in
   "-m estuary_intelligence.pg load-scenes results/first_scenes") step=load-scenes ;;
   "-m estuary_intelligence.pg copy-sqlite --sqlite data/processed/cei.sqlite") step=copy-sqlite ;;
   "-m estuary_intelligence.pg "*) step=$3 ;;
-  "-m estuary_intelligence.ingest dashboard") step=dashboard; mkdir -p outputs/dashboard; echo page > outputs/dashboard/index.html ;;
+  "-m estuary_intelligence.ingest dashboard") step=dashboard; mkdir -p outputs/dashboard
+     echo page > outputs/dashboard/index.html ;;
   *) step="unexpected: $*" ;;
 esac
 echo "$step" >> calls.txt

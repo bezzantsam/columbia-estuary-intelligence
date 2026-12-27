@@ -25,6 +25,19 @@ The November pilot notes in [`docs/PILOT_STATUS.md`](docs/PILOT_STATUS.md) are k
 
 ## Quick start
 
+### Start it
+
+```bash
+scripts/cei start     # sets up what is missing, loads the data, starts the API; safe to repeat
+scripts/cei status    # what runs, what is stored, how old the newest reading is
+scripts/cei stop      # stops the API and the database; the data stays
+scripts/cei sample    # optional, before start: a small public sample of station readings
+```
+
+It needs Python 3.10+ and PostgreSQL (`brew install postgresql@17`), and `sample` needs `zstd`. If a port is taken, the message names the variable to set (`CEI_API_PORT` or `CEI_PG_PORT`). The steps one by one are in [`docs/iee505/README.md`](docs/iee505/README.md).
+
+### Python only
+
 Install Python 3.10+ and dependencies:
 
 ```bash

@@ -179,7 +179,7 @@ refuse_foreign_port() {
 
 stop_api() {        # only after find_api
     local deadline=$((SECONDS + 10))
-    kill "$API_PID"
+    kill "$API_PID" 2>/dev/null || true         # it may have ended by itself just now
     while find_api; do
         [ "$SECONDS" -lt "$deadline" ] || fail "the API (process $API_PID) does not stop. Restart the computer, $AGAIN"
         sleep 0.2
