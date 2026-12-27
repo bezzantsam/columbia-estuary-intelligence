@@ -16,6 +16,7 @@ Endpoints (GET and HEAD only; anything else is 405):
     /scenes/{provider}/{provider_scene_id}
     /stations
     /variables
+    /runs
     /series
     /observations
     /dungeness-tows
@@ -36,7 +37,7 @@ from . import DATABASE_URL_ENV
 from . import query
 from .query import QueryConnectionError, QueryParameterError
 
-API_VERSION = "1.1.0"
+API_VERSION = "1.2.0"
 DEFAULT_HOST = "127.0.0.1"
 DEFAULT_PORT = 8765
 ALLOWED_METHODS = "GET, HEAD"
@@ -89,6 +90,13 @@ STATION_PARAMETERS = (
     ("limit", "integer", f"Page size, 1 to {query.MAX_LIMIT} (default {query.MAX_LIMIT})."),
     ("offset", "integer", f"Number of rows to skip, 0 to {query.MAX_OFFSET} (default 0)."),
 )
+RUN_PARAMETERS = (
+    ("source_id", "string", "Only runs of this ingestion source."),
+    ("status", ("enum", query.RUN_STATUSES), "Only runs in this state."),
+    _INCLUDE_SYNTHETIC,
+    ("limit", "integer", f"Page size, 1 to {query.MAX_LIMIT} (default {query.DEFAULT_LIMIT})."),
+    ("offset", "integer", f"Number of runs to skip, 0 to {query.MAX_OFFSET} (default 0)."),
+)
 SERIES_PARAMETERS = (
     ("station_id", "string", "Station identifier (required)."),
     ("variable", "string", "Only this variable; a name from /variables."),
@@ -122,7 +130,7 @@ _REQUIRED = {"/series": ("station_id",), "/observations": ("station_id", "variab
 
 # Routed path templates. test_api_contract asserts that this tuple and the OpenAPI paths agree.
 ROUTES = ("/", "/openapi.json", "/health", "/scenes", "/scenes/{provider}/{provider_scene_id}",
-          "/stations", "/variables", "/series", "/observations", "/dungeness-tows")
+          "/stations", "/variables", "/series", "/observations", "/dungeness-tows", "/runs")
 
 
 def _parse_value(name: str, kind, text: str):
@@ -247,6 +255,9 @@ def openapi_document() -> dict:
         "clear_water_fraction": {"$ref": "#/components/schemas/Measure"},
         "manual_review_status": {"type": "string", "enum": list(query.MANUAL_REVIEW_STATUSES)},
         "manual_review_note": {"type": "string", "nullable": True},
+        "manual_reviewed_at_utc": {"type": "string", "format": "date-time", "nullable": True, "description":
+                                   "When a person last set the status; null when nobody has. If the record changed "
+                                   "after that, the status is pending and the note holds the earlier review."},
         "attribution": {"type": "string", "nullable": True},
         "scientific_caveat": {"type": "string", "nullable": True},
         "conditions_recorded": {"type": "integer"}, "conditions_matched": {"type": "integer"},
@@ -295,6 +306,7 @@ def openapi_document() -> dict:
             "/stations": get("Stations", STATION_PARAMETERS, "/stations", "StationPage"),
             "/variables": get("Variable vocabulary with canonical units", (), "/variables", "VariableList",
                               codes=("400", "500", "503")),
+            "/runs": get("Ingest runs, newest first", RUN_PARAMETERS, "/runs", "RunPage"),
             "/series": get("Datasets and depths stored for one station, with their extent in time",
                            SERIES_PARAMETERS, "/series", "SeriesList"),
             "/observations": get("Stored observations for one station and variable in a time window",
@@ -327,6 +339,19 @@ def openapi_document() -> dict:
             "VariableList": {"type": "object", "properties": {
                 "total": {"type": "integer"},
                 "items": {"type": "array", "items": {"$ref": "#/components/schemas/Variable"}}}},
+            "Run": {"type": "object", "properties": {
+                "run_id": {"type": "string"}, "source_id": {"type": "string"},
+                "mode": {"type": "string", "description": "sqlite_copy: rows copied from the SQLite store, "
+                                                          "not fetched from the provider by this run."},
+                "status": {"type": "string", "enum": list(query.RUN_STATUSES)},
+                "window_start": {"type": "string", "format": "date"}, "window_end": {"type": "string", "format": "date"},
+                "started_at_utc": {"type": "string", "format": "date-time"},
+                "finished_at_utc": {"type": "string", "format": "date-time", "nullable": True},
+                "requests": {"type": "integer"},
+                "observations": {"type": "integer", "description": "Rows written; for mode scene_load, scenes."},
+                "error": {"type": "string", "nullable": True}, "schema_version": {"type": "string"},
+                "data_origin": {"type": "string"}}},
+            "RunPage": page("#/components/schemas/Run"),
             "Observation": {"type": "object", "properties": {
                 "timestamp_utc": {"type": "string", "format": "date-time"},
                 "time_basis": {"type": "string", "description": "Only instant_utc rows are instants."},
@@ -337,7 +362,11 @@ def openapi_document() -> dict:
                 "vertical_datum": {"type": "string", "nullable": True},
                 "depth_m": depth,
                 "quality_flag": {"type": "string", "nullable": True}, "qualifier": {"type": "string", "nullable": True},
-                "screen_flag": {"type": "string"}, "data_origin": {"type": "string"}}},
+                "screen_flag": {"type": "string"}, "data_origin": {"type": "string"},
+                "run_id": {"type": "string", "description": "The ingest run that stored this row; see /runs."},
+                "raw_sha256": {"type": "string", "nullable": True, "description":
+                               "SHA-256 of the archived provider response the value was read from."},
+                "ingested_at_utc": {"type": "string", "format": "date-time"}}},
             "Series": {"type": "object", "properties": {
                 "source_id": {"type": "string"}, "dataset": {"type": "string"},
                 "variable": {"type": "string"}, "unit": {"type": "string"}, "aggregation": {"type": "string"},
@@ -357,8 +386,8 @@ def openapi_document() -> dict:
                 "depth_m": {**depth, "description": "Bottom depth of the tow in metres; null when unknown."},
                 "performance": {"type": "string", "nullable": True, "description": "The survey's own rating of the tow."},
                 "catch_status": {"type": "string", "enum": list(query.CATCH_STATUSES), "description":
-                                 "caught: a catch is recorded. zero_inferred: none is, and catches of that year are "
-                                 "stored. unknown: no catch of that year is stored; unknown is not zero."},
+                                 "caught: a catch is recorded. zero_inferred: none is, and the catches of that day "
+                                 "were fetched. unknown: they are not known to be stored; unknown is not zero."},
                 **{name: {"type": "number", "nullable": True, "description": "As recorded; null when no catch is."}
                    for name in ("crab_count", "crab_weight_kg", "crab_cpue_kg_per_ha")},
                 **{name: {"type": "number", "nullable": True, "description":
@@ -390,6 +419,10 @@ def openapi_document() -> dict:
 
 
 # --------------------------------------------------------------------------- application
+
+def _encode(body: dict) -> bytes:
+    return json.dumps(body, ensure_ascii=False, allow_nan=False, separators=(",", ":")).encode("utf-8")
+
 
 def _error(status: int, code: str, message: str, parameter: str | None = None):
     body = {"code": code, "message": message}
@@ -455,6 +488,9 @@ def create_app(database_url: str | None = None):
         if route == "/stations":
             args = _parse_query(environ, STATION_PARAMETERS)
             return 200, with_connection(lambda conn: query.list_stations(conn, **args))
+        if route == "/runs":
+            args = _parse_query(environ, RUN_PARAMETERS)
+            return 200, with_connection(lambda conn: query.list_runs(conn, **args))
         if route == "/variables":
             _parse_query(environ, ())
             return 200, with_connection(query.list_variables)
@@ -478,6 +514,7 @@ def create_app(database_url: str | None = None):
             path = None
         headers = []
         route, path_args = _match(path) if path is not None else (None, {})
+        payload = None
         try:
             if route is None:
                 status, body = _error(404, "not_found", "No such path. See /openapi.json for the endpoints.")
@@ -486,6 +523,7 @@ def create_app(database_url: str | None = None):
                 status, body = _error(405, "method_not_allowed", "This API is read-only: use GET or HEAD.")
             else:
                 status, body = handle(route, path_args, environ)
+            payload = _encode(body)                  # in here: a value JSON cannot hold is a 500 like any other
         except QueryParameterError as exc:
             status, body = _error(400, "invalid_parameter", exc.message, exc.parameter)
         except QueryConnectionError:
@@ -495,7 +533,8 @@ def create_app(database_url: str | None = None):
             print(f"cei-api: unhandled {type(exc).__name__} on {method} {route}",
                   file=environ.get("wsgi.errors") or sys.stderr)
             status, body = _error(500, "internal_error", "The request could not be completed.")
-        payload = json.dumps(body, ensure_ascii=False, allow_nan=False, separators=(",", ":")).encode("utf-8")
+        if payload is None:
+            payload = _encode(body)
         headers += [("Content-Type", JSON_TYPE), ("Content-Length", str(len(payload))),
                     ("Cache-Control", "no-store"), ("X-Content-Type-Options", "nosniff")]
         start_response(_STATUS[status], headers)

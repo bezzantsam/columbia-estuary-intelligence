@@ -24,6 +24,10 @@ Fixtures:
     with the migrations applied) and returns its URL; all of them are dropped after the test.
     For tests that must start from nothing or that would disturb the shared database.
 
+``reviews_file`` (function, used by every test here)
+    Where ``review`` writes and ``load-scenes`` reads in this test. Never ``results/scene_reviews.jsonl``,
+    which holds the work of a person.
+
 Helpers (plain functions): ``counts``, ``load_seed``, ``run_fixture_ingest``.
 """
 from __future__ import annotations
@@ -54,6 +58,15 @@ def _where(url: str) -> str:
 def _with_database(url: str, name: str) -> str:
     from psycopg.conninfo import conninfo_to_dict, make_conninfo
     return make_conninfo(**{**conninfo_to_dict(url), "dbname": name})
+
+
+@pytest.fixture(autouse=True)
+def reviews_file(monkeypatch, tmp_path) -> Path:
+    from estuary_intelligence.pg import scenes
+
+    path = tmp_path / "scene_reviews.jsonl"
+    monkeypatch.setattr(scenes, "REVIEWS_FILE", path)
+    return path
 
 
 @pytest.fixture(scope="session")

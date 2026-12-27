@@ -69,10 +69,12 @@ TIDE_DIRECTIONS = ("rising", "falling", "steady")
 
 TOW_NOTE = ("Average the *_filled columns over the tows where they are not null. The columns without _filled "
             "are null for every tow that caught no crab, so their average leaves the empty tows out and is too "
-            "high. catch_status zero_inferred: no catch was recorded and the catches of that year are stored, so "
-            "the filled values are 0. catch_status unknown: no catch of that year is stored, so the filled values "
-            "are null; unknown is not zero. performance is the survey's own rating; no tow is left out for it.")
+            "high. catch_status zero_inferred: no catch was recorded although the catches of that day were fetched, "
+            "so the filled values are 0, each only if its own variable was fetched. catch_status unknown: the "
+            "catches of that day are not known to be stored, so the filled values are null; unknown is not zero. "
+            "performance is the survey's own rating; no tow is left out for it.")
 CATCH_STATUSES = ("caught", "zero_inferred", "unknown")
+RUN_STATUSES = ("running", "succeeded", "failed")
 
 FEATURE_NOTE = ("Unvalidated reflectance proxies, returned as stored. No physical quantity has been "
                 "derived or validated from them, and no comparison between scenes is implied.")
@@ -390,7 +392,7 @@ def _load_scenes(conn, scene_ids: list[int], *, detail: bool) -> list[dict]:
                item_type, instrument, quality_category, selection_rule, aoi_geojson,
                aoi_min_lon, aoi_min_lat, aoi_max_lon, aoi_max_lat,
                clear_water_fraction, min_clear_water_fraction, min_water_pixels,
-               usable_by_automated_criteria, manual_review_status, manual_review_note,
+               usable_by_automated_criteria, manual_review_status, manual_review_note, manual_reviewed_at_utc,
                record_schema_version, record_created_at_utc, record_path, record_sha256,
                software_git_commit, attribution, scientific_caveat, load_run_id, loaded_at_utc
         FROM cei.scene WHERE scene_id = ANY(%s)""", ids)}
@@ -497,6 +499,7 @@ def _scene_payload(s: dict, feature: dict | None, conditions: list[dict], tides:
         "clear_water_fraction": _measure(s["clear_water_fraction"], "fraction"),
         "manual_review_status": s["manual_review_status"],
         "manual_review_note": s["manual_review_note"],
+        "manual_reviewed_at_utc": _iso(s["manual_reviewed_at_utc"]),
         "attribution": s["attribution"],
         "scientific_caveat": s["scientific_caveat"],
         "conditions_recorded": len(conditions),
@@ -638,7 +641,8 @@ def list_observations(conn, *, station_id: str, variable: str, start, end, sourc
     total = _rows(conn, "SELECT count(*) AS n FROM cei.observation o" + clause, params)[0]["n"]
     rows = _rows(conn, "SELECT o.source_id, o.dataset, o.station_id, o.variable, o.aggregation, o.timestamp_utc, "
                        "o.time_basis, o.value, o.unit, o.original_value, o.original_unit, o.vertical_datum, o.depth_m, "
-                       "o.quality_flag, o.qualifier, o.data_origin, o.screen_flag "
+                       "o.quality_flag, o.qualifier, o.data_origin, o.screen_flag, "
+                       "o.run_id, o.raw_sha256, o.ingested_at_utc "
                        "FROM cei.observations_screened o" + clause
                        + " ORDER BY o.timestamp_utc, o.source_id, o.dataset, o.aggregation LIMIT %s OFFSET %s",
                  [*params, limit, offset])           # the primary key without its fixed parts: a total order
@@ -648,7 +652,8 @@ def list_observations(conn, *, station_id: str, variable: str, start, end, sourc
               "aggregation": r["aggregation"], "dataset": r["dataset"], "source_id": r["source_id"],
               "vertical_datum": r["vertical_datum"], "depth_m": r["depth_m"], "quality_flag": r["quality_flag"],
               "qualifier": r["qualifier"], "screen_flag": r["screen_flag"],
-              "data_origin": r["data_origin"]} for r in rows]
+              "data_origin": r["data_origin"], "run_id": r["run_id"], "raw_sha256": r["raw_sha256"],
+              "ingested_at_utc": _iso(r["ingested_at_utc"])} for r in rows]
     return {"station_id": station, "variable": name, "unit": unit,
             "start": _iso(start_at), "end": _iso(end_at),
             "total": total, "limit": limit, "offset": offset, "items": items}
@@ -689,6 +694,30 @@ def list_dungeness_tows(conn, *, year: int | None = None, min_lon: float | None 
             "units": {"crab_count": "count", "crab_weight_kg": "kg", "crab_cpue_kg_per_ha": "kg/ha", "depth_m": "m"},
             "note": TOW_NOTE,
             "items": [{**r, "tow_date": r["tow_date"].astimezone(timezone.utc).date().isoformat()} for r in rows]}
+
+
+def list_runs(conn, *, source_id: str | None = None, status: str | None = None, include_synthetic: bool = False,
+              limit: int = DEFAULT_LIMIT, offset: int = 0) -> dict:
+    """Ingest runs, newest start first (FR-32). ``run_id`` is the one every observation names.
+
+    A run of mode ``sqlite_copy`` copied rows from the SQLite store; the run that fetched them from the
+    provider is recorded there, not here. ``error`` was redacted before it was stored.
+    """
+    limit, offset = _page(limit, offset, maximum=MAX_LIMIT)
+    source = _text("source_id", source_id)
+    state = _choice("status", status, RUN_STATUSES)
+    include_synthetic = bool(_flag("include_synthetic", include_synthetic))
+    clause = (" WHERE (%s OR data_origin = 'real') AND (%s::text IS NULL OR source_id = %s)"
+              " AND (%s::text IS NULL OR status = %s)")
+    params = [include_synthetic, source, source, state, state]
+    total = _rows(conn, "SELECT count(*) AS n FROM cei.ingest_run" + clause, params)[0]["n"]
+    rows = _rows(conn, "SELECT run_id, source_id, mode, status, window_start, window_end, started_at_utc, "
+                       "finished_at_utc, requests, observations, error, schema_version, data_origin "
+                       "FROM cei.ingest_run" + clause
+                       + " ORDER BY started_at_utc DESC, run_id LIMIT %s OFFSET %s", [*params, limit, offset])
+    return {"total": total, "limit": limit, "offset": offset, "items": [
+        {**r, "window_start": r["window_start"].isoformat(), "window_end": r["window_end"].isoformat(),
+         "started_at_utc": _iso(r["started_at_utc"]), "finished_at_utc": _iso(r["finished_at_utc"])} for r in rows]}
 
 
 def migration_status(conn) -> dict:
