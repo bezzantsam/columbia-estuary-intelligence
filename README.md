@@ -36,9 +36,13 @@ scripts/cei sample    # optional, before start: a small public sample of station
 
 It needs Python 3.11+ and PostgreSQL (`brew install postgresql@17`), and `sample` needs `zstd`. If a port is taken, the message names the variable to set (`CEI_API_PORT` or `CEI_PG_PORT`). The steps one by one are in [`docs/iee505/README.md`](docs/iee505/README.md).
 
+`start` opens the page to look at the data, <http://127.0.0.1:8765/app>: the satellite scenes with their checks and reviews, the stored readings as charts and rows, and the crab survey. It links to the dashboard and to the satellite images; the page with the images is built by a command of its own (see below).
+
+The project's Python is `.venv/bin/python`, which `start` sets up. Where a command below begins with `python`, type `.venv/bin/python` instead, in the project folder. A Mac has no `python` of its own.
+
 ### Python only
 
-Install Python 3.11+ and dependencies:
+This is the way without the database, in an environment of your own; `.venv/bin/python` below is then your own `python`. Install Python 3.11+ and dependencies:
 
 ```bash
 python -m pip install -r requirements.txt
@@ -101,18 +105,18 @@ The initial workflow records: eligible clear-pixel fraction, approximate water-p
 - upserts the records into `data/processed/cei.sqlite`. Re-runs replace rows and never duplicate them.
 
 ```bash
-python -m estuary_intelligence.ingest sources                       # list pipelines
-python -m estuary_intelligence.ingest check --source all            # does each source answer from this machine? writes nothing
-python -m estuary_intelligence.ingest backfill --source all --start 2024-01-01 --end 2024-12-31
-python -m estuary_intelligence.ingest update --source all           # newest stored day minus overlap -> today
-python -m estuary_intelligence.ingest export --source usgs_waterdata --output outputs/usgs.csv
+.venv/bin/python -m estuary_intelligence.ingest sources                       # list pipelines
+.venv/bin/python -m estuary_intelligence.ingest check --source all            # does each source answer from this machine? writes nothing
+.venv/bin/python -m estuary_intelligence.ingest backfill --source all --start 2024-01-01 --end 2024-12-31
+.venv/bin/python -m estuary_intelligence.ingest update --source all           # newest stored day minus overlap -> today
+.venv/bin/python -m estuary_intelligence.ingest export --source usgs_waterdata --output outputs/usgs.csv
 ```
 
-To see the data, run `python -m estuary_intelligence.ingest dashboard` and open `outputs/dashboard/index.html`: one self-contained page (no server, no network requests) with latest values, the Astoria tide against its prediction, daily means for flow, temperature, salinity, oxygen, waves, wind and turbidity, the salmon fisheries, and a freshness table for every source. Only values that pass the plausibility screen are plotted, readings CMOP marks as bad are left out, and a day is blank when most of its readings, or most of those from the day before to the day after, were bad. Each chart's note counts what was left out, and gaps are left as gaps. The freshness table judges each station by its own newest reading and names stations and sensors that have gone silent. The daily job rebuilds the page after each update.
+To see the data, run `.venv/bin/python -m estuary_intelligence.ingest dashboard` and open `outputs/dashboard/index.html`: one self-contained page (no server, no network requests) with latest values, the Astoria tide against its prediction, daily means for flow, temperature, salinity, oxygen, waves, wind and turbidity, the salmon fisheries, and a freshness table for every source. Only values that pass the plausibility screen are plotted, readings CMOP marks as bad are left out, and a day is blank when most of its readings, or most of those from the day before to the day after, were bad. Each chart's note counts what was left out, and gaps are left as gaps. The freshness table judges each station by its own newest reading and names stations and sensors that have gone silent. The daily job rebuilds the page after each update.
 
-To see the plume, run `python -m estuary_intelligence.plume_view` and open `outputs/plume/index.html`. For each Sentinel-2 pass recorded in `results/first_scenes` it reads the public imagery over a 62 km box around the mouth (two tiles joined, 30 m) and shows a true-colour image beside a water-colour layer (red-band surface reflectance over classified water, one fixed scale for every pass), with the tide, river flow and wind at the overpass. The layer is an uncalibrated optical proxy and the page says so; it is not measured turbidity. The page has a play button that steps through the passes in date order. Add `--video outputs/plume/plume.mp4` to also write them as an MP4 (needs `pip install -e '.[video]'`); the passes are days to months apart, so the video is a run of separate still pictures with nothing drawn in between.
+To see the plume, run `.venv/bin/python -m estuary_intelligence.plume_view` and open `outputs/plume/index.html`. For each Sentinel-2 pass recorded in `results/first_scenes` it reads the public imagery over a 62 km box around the mouth (two tiles joined, 30 m) and shows a true-colour image beside a water-colour layer (red-band surface reflectance over classified water, one fixed scale for every pass), with the tide, river flow and wind at the overpass. The layer is an uncalibrated optical proxy and the page says so; it is not measured turbidity. The page has a play button that steps through the passes in date order. Add `--video outputs/plume/plume.mp4` to also write them as an MP4 (needs `.venv/bin/python -m pip install -e '.[video]'`); the passes are days to months apart, so the video is a run of separate still pictures with nothing drawn in between.
 
-To keep the data current, run `scripts/install_daily_update.sh`. It installs a per-user launchd job that runs `scripts/daily_update.sh` at 06:15 every day, with logs in `outputs/logs/`; remove it with `--uninstall`. The repo deliberately contains no hosted scheduler. Use the `observations_screened` view to get each value with a `screen_flag` (`pass`, `out_of_plausible_range`, `null_value`, `no_range_defined`). See `docs/SOURCE_INVENTORY.md` for sources and `docs/DATA_DICTIONARY.md` for the schema. Tests in `tests/ingest/` run offline against trimmed real responses.
+To keep the data current, run `scripts/install_daily_update.sh`. It installs a per-user launchd job that runs `scripts/daily_update.sh` at 06:15 every day, with logs in `outputs/logs/`; remove it with `--uninstall`. The job updates the SQLite store and the dashboard, not the PostgreSQL database that the page at `/app` reads. Run `scripts/cei start` before you show that page: it copies the new readings. The repo deliberately contains no hosted scheduler. Use the `observations_screened` view to get each value with a `screen_flag` (`pass`, `out_of_plausible_range`, `null_value`, `no_range_defined`). See `docs/SOURCE_INVENTORY.md` for sources and `docs/DATA_DICTIONARY.md` for the schema. Tests in `tests/ingest/` run offline against trimmed real responses.
 
 ## Information system (IEE 505 term project)
 
