@@ -361,6 +361,18 @@ def test_a_reread_that_starts_after_midnight_utc_is_still_the_reread(store):
     assert (health["state"], health["notes"]) == ("reread", [REREAD_FAILED.format("Dec 21, 2026")])
 
 
+def test_a_failed_reread_planned_before_midnight_utc_and_started_after_it_can_be_made_good(store):
+    """Its first day is then 61 days before its start, and every later re-read goes back only 60."""
+    _reading(store, "ndbc", "46029", "2026-12-21T06:00:00Z")
+    _run(store, "ndbc", "2026-12-19T23:50:00Z", "succeeded", start="2026-12-16", end="2026-12-19")
+    _run(store, "ndbc", "2026-12-20T00:00:05Z", "failed", start="2026-10-20", end="2026-12-19")
+    assert _health(store, "ndbc")["notes"] == [REREAD_FAILED.format("Dec 20, 2026")]
+    _run(store, "ndbc", "2026-12-21T06:00:00Z", "succeeded", start="2026-12-18")
+    assert _health(store, "ndbc")["state"] == "reread"
+    _run(store, "ndbc", "2026-12-21T06:10:00Z", "succeeded", start="2026-10-22")
+    assert (_health(store, "ndbc")["state"], _health(store, "ndbc")["notes"]) == ("current", [])
+
+
 def test_the_next_days_usual_run_is_not_taken_for_a_reread(store):
     """After a gap the usual run starts from the newest stored day, so it can reach further back."""
     _reading(store, "ndbc", "46029", "2026-12-21T06:00:00Z")
