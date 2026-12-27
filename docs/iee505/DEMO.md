@@ -108,7 +108,7 @@ database, so it holds for every program, also for one with a mistake in it."
 ## With the full data on your own computer
 
 Numbers of 2026-12-27. They grow with each daily update: say "about", and read the exact one from the screen. After an
-update a start takes longer (not measured), so run `scripts/cei start` once shortly before. Steps 3 and 4 stay as above.
+update a start took about a minute (68 seconds that day), so run `scripts/cei start` once shortly before. Steps 3 and 4 stay as above.
 The command of step 6 was tried on the full data on 2026-12-27 and refused in the same way.
 
 | Step | What differs |

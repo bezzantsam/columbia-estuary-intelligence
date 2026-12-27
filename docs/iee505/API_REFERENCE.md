@@ -315,8 +315,8 @@ HTML pages (`text/html; charset=utf-8`) for a browser. None takes a parameter.
 | Route | Serves | If the file is missing |
 |---|---|---|
 | `/app` | The page that browses the database, `explorer_template.html`. It is part of the package. | |
-| `/app/dashboard` | `dashboard/index.html` in the pages folder | 404, a short page that names the command: `python -m estuary_intelligence.ingest dashboard` |
-| `/app/plume` | `plume/index.html` in the pages folder | 404, a short page that names the command: `python -m estuary_intelligence.plume_view` |
+| `/app/dashboard` | `dashboard/index.html` in the pages folder | 404, a short page that names the command: `.venv/bin/python -m estuary_intelligence.ingest dashboard` |
+| `/app/plume` | `plume/index.html` in the pages folder | 404, a short page that names the command: `.venv/bin/python -m estuary_intelligence.plume_view` |
 
 - The pages folder is `outputs` in the folder the server was started from, or `--pages-dir`. Only those
   two files are read; no part of a request path is used as a file name.

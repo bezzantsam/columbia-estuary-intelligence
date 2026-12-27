@@ -295,7 +295,7 @@ No `cei_test_…` database remains. Roles named `cei_test…` remaining
   were done by the independent verifier at commit `c80ee9f` (`docs/iee505/working-papers/VERIFICATION.md`).
   They have not been repeated since.
 - **Any finding.** The 30 scene records are real, their features are unvalidated reflectance
-  proxies, and manual review is pending on all of them. No test compares features with conditions.
+  proxies. What a person thinks of a scene is no part of these runs. No test compares features with conditions.
 
 This file is read by the hygiene scans it reports on, so run `tests/pg/test_repo_hygiene.py` once more after
 it has been written.
