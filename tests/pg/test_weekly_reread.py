@@ -39,8 +39,9 @@ def _add_pg_run(store, run_id, mode, first, last, started, status, requests=3, s
     store.ensure_source(source)
     store.db.execute(
         "INSERT INTO cei.ingest_run (run_id, source_id, mode, window_start, window_end, started_at_utc, finished_at_utc,"
-        " status, requests, schema_version, data_origin) VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, 'test', 'real')",
-        (run_id, source, mode, first, last, started, None if status == "running" else started, status, requests))
+        " status, error, requests, schema_version, data_origin) VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s, 'test', 'real')",
+        (run_id, source, mode, first, last, started, None if status == "running" else started, status,
+         "test" if status == "failed" else None, requests))
     store.db.commit()
 
 

@@ -480,6 +480,9 @@ def parse_scene_record(record: Any, *, record_path: str | None = None, record_sh
     review_status = (review_note or "pending").split(":", 1)[0].strip()
     if review_status not in REVIEW_STATES:
         _fail(f"usability.manual_review starts with {review_status!r}; expected one of {REVIEW_STATES}")
+    if review_status != "pending":       # a record has no review time, and a decision needs one (migration 0012)
+        review_note = f'pending: the record file says "{review_note}" and not when; decide with pg review'
+        review_status = "pending"
 
     catalog = _obj(record, "catalog", "record", required=False) or {}
     request_meta = {k: v for k, v in request.items() if k != "aoi"}
@@ -671,6 +674,8 @@ def read_reviews(path: Path) -> dict[tuple[str, str], dict]:
             review = {key: _text(entry, key, "review", required=True)
                       for key in ("provider", "provider_scene_id", "record_sha256", "status")}
             review["note"] = _text(entry, "note", "review", required=review["status"] != "pending")
+            if review["status"] != "pending" and not review["note"].strip():
+                _fail("review.note is blank")
             review["reviewed_at_utc"] = _stamp(entry, "reviewed_at_utc", "review", required=True)
             if review["status"] not in REVIEW_STATES:
                 _fail(f"review.status is {review['status']!r}")

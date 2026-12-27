@@ -106,13 +106,13 @@ BREAKAGES = [
      ["ALTER TABLE cei.scene_condition DROP CONSTRAINT scene_condition_conversion",
       f"UPDATE cei.scene_condition SET original_value = value + 1, original_unit = 'degrees true' "
       f"WHERE scene_id = {SCENE_ID_A} AND variable = 'wind_direction'"], 1),
+    ("condition_unit_conversion_mismatch",      # a pair of units that has no rule
+     ["ALTER TABLE cei.scene_condition DROP CONSTRAINT scene_condition_conversion",
+      f"UPDATE cei.scene_condition SET original_unit = 'knots' "
+      f"WHERE scene_id = {SCENE_ID_A} AND variable = 'wind_speed'"], 1),
     ("values_outside_hard_ranges",
      ["ALTER TABLE cei.scene_condition DROP CONSTRAINT scene_condition_tolerance_finite",
       f"UPDATE cei.scene_condition SET tolerance_minutes = 'NaN' WHERE scene_id = {SCENE_ID_A} "
-      "AND variable = 'discharge'"], 1),
-    ("values_outside_hard_ranges",
-     ["ALTER TABLE cei.scene_condition DROP CONSTRAINT scene_condition_original_value_finite",
-      f"UPDATE cei.scene_condition SET original_value = 'Infinity', original_unit = NULL WHERE scene_id = {SCENE_ID_A} "
       "AND variable = 'discharge'"], 1),
     ("values_outside_hard_ranges",
      ["ALTER TABLE cei.scene DROP CONSTRAINT scene_cloud_cover_source_value_finite",
@@ -165,6 +165,15 @@ def test_one_broken_row_fails_the_named_check(sql_conn, check, statements, offen
     assert not others, f"unrelated checks failed: {others}"
     sql_conn.rollback()
     assert all(result.passed for result in validate.run_checks(sql_conn))      # nothing leaked out
+
+
+def test_an_infinite_original_value_is_out_of_range_and_no_conversion_of_the_value(sql_conn):
+    sql_conn.execute("ALTER TABLE cei.scene_condition DROP CONSTRAINT scene_condition_original_value_finite, "
+                     "DROP CONSTRAINT scene_condition_conversion")
+    sql_conn.execute(f"UPDATE cei.scene_condition SET original_value = 'Infinity' WHERE scene_id = {SCENE_ID_A} "
+                     "AND variable = 'discharge'")
+    failed = {r.name: r.offending for r in validate.run_checks(sql_conn) if r.failed}
+    assert failed == {"values_outside_hard_ranges": 1, "condition_unit_conversion_mismatch": 1}
 
 
 def test_implausible_values_warn_but_do_not_fail(sql_conn):

@@ -20,8 +20,7 @@ import time
 import pytest
 
 from estuary_intelligence.pg import api, cli, scenes, validate
-from estuary_intelligence.pg.query import connect_readonly
-from estuary_intelligence.pg.scenes import load_scene_records
+from estuary_intelligence.pg.scenes import load_scene_records, review_scene
 from estuary_intelligence.pg.store import PgStore, describe, iso_z
 
 from ._readlayer_fixtures import call
@@ -94,17 +93,44 @@ def test_loading_the_same_record_again_keeps_the_review(pg_url, pg_store, record
     assert report.ok and report.reviews_outdated == []
 
 
-def test_a_status_set_by_hand_also_survives_loading_the_same_record(pg_store, record):
-    pg_store.db.execute("UPDATE cei.scene SET manual_review_status = 'rejected', manual_review_note = 'TEST by hand'")
-    pg_store.db.commit()
-    load_scene_records(record, pg_store)
-    assert _stored(pg_store.db)[:3] == ("rejected", "TEST by hand", None)
+@pytest.fixture
+def before_0012(database_factory):
+    """A store in a database of its own, where a decision can still lack its note or time."""
+    with PgStore(database_factory(True)) as store:
+        store.db.execute("ALTER TABLE cei.scene DROP CONSTRAINT scene_decision_has_note_and_time")
+        store.db.commit()
+        yield store
+
+
+def test_a_status_set_by_hand_before_0012_survives_loading_the_same_record(before_0012, tmp_path):
+    store, record = before_0012, _copy_scene(WIND_MATCHED, tmp_path / "records")
+    assert load_scene_records(record, store).ok
+    store.db.execute("UPDATE cei.scene SET manual_review_status = 'rejected', manual_review_note = 'TEST by hand'")
+    store.db.commit()
+    load_scene_records(record, store)
+    assert _stored(store.db)[:3] == ("rejected", "TEST by hand", None)
     for text in ("TEST: other content", "TEST: a third content"):
         _change(record, text)
-        assert load_scene_records(record, pg_store).reviews_outdated == [WIND_MATCHED]
-        status, note, when, _ = _stored(pg_store.db)
+        assert load_scene_records(record, store).reviews_outdated == [WIND_MATCHED]
+        status, note, when, _ = _stored(store.db)
         assert status == "pending" and when is None
         assert "rejected, time not recorded" in note and note.endswith(": TEST by hand")
+
+
+def test_a_decision_written_in_a_record_file_does_not_count_and_is_not_lost(pg_url, pg_store, record, capsys):
+    """A record has no review time, so what it says is not a review. The scene loads as pending, with those words."""
+    content = _json(record)
+    content["usability"]["manual_review"] = "accepted: TEST clear"
+    record.write_text(json.dumps(content), encoding="utf-8")
+    for _ in range(2):
+        assert _load(pg_url, record) == 0
+        status, note, when, _ = _stored(pg_store.db)
+        assert (status, when) == ("pending", None) and note.startswith("pending: ")
+        assert "accepted: TEST clear" in note and "pg review" in note
+    assert _review(pg_url, PROVIDER, WIND_MATCHED, "--status", "accepted", "--note", NOTE) == 0
+    assert _load(pg_url, record) == 0 and _stored(pg_store.db)[:2] == ("accepted", NOTE)
+    capsys.readouterr()
+    assert cli.main(["validate", "--records-dir", str(record.parents[1]), "--database-url", pg_url]) == 0
 
 
 def test_a_changed_record_makes_the_scene_pending_and_keeps_the_earlier_review_in_the_note(
@@ -504,7 +530,8 @@ def test_a_database_that_does_not_confirm_gets_the_review_from_the_file(pg_url, 
 
 
 @pytest.mark.parametrize("change", [
-    "<<<<<<< HEAD", "[]", {"status": "approved"}, {"record_sha256": "abc"}, {"note": None}, {"note": 5},
+    "<<<<<<< HEAD", "[]", {"status": "approved"}, {"record_sha256": "abc"}, {"note": None}, {"note": " "},
+    {"note": 5},
     {"provider": ""}, {"provider_scene_id": None}, {"reviewed_at_utc": "2026-12-27T10:00:00"}, {"reviewed_at_utc": None}])
 def test_a_line_that_cannot_be_read_stops_the_load(pg_url, pg_store, record, reviews_file, capsys, change):
     """It could be the newest decision: loading on would show an older one as if it still held."""
@@ -576,7 +603,7 @@ def test_a_database_without_migration_0010_is_named_as_the_cause(database_factor
     pg_url = database_factory()                     # its own database: pg_url is shared, and this one is altered
     migrate(pg_url, out=lambda text: None)
     conn = connect(pg_url)
-    conn.execute("ALTER TABLE cei.scene DROP COLUMN manual_reviewed_at_utc")
+    conn.execute("ALTER TABLE cei.scene DROP COLUMN manual_reviewed_at_utc CASCADE")
     conn.commit()
     conn.close()
     for command in (["load-scenes", str(record)], ["review", PROVIDER, WIND_MATCHED, "--status", "pending"],
@@ -587,20 +614,20 @@ def test_a_database_without_migration_0010_is_named_as_the_cause(database_factor
         assert "REJECTED" not in captured.err
 
 
-def test_validate_accepts_a_recorded_review_but_not_a_status_without_a_time(pg_url, pg_store, record):
-    """The record always says pending. Only a review made with the command may differ from it."""
-    def result():
-        conn = connect_readonly(pg_url)
-        try:
-            return {r.name: r for r in validate.run_checks(conn, record.parents[1])}["record_scene_fields"]
-        finally:
-            conn.close()
+def test_validate_accepts_a_recorded_review_but_not_a_status_without_a_time(before_0012, tmp_path):
+    store, record = before_0012, _copy_scene(WIND_MATCHED, tmp_path / "records")
+    assert load_scene_records(record, store).ok
 
-    _review(pg_url, PROVIDER, WIND_MATCHED, "--status", "accepted", "--note", NOTE)
+    def result():
+        found = {r.name: r for r in validate.run_checks(store.db, record.parents[1])}["record_scene_fields"]
+        store.db.rollback()
+        return found
+
+    review_scene(store, PROVIDER, WIND_MATCHED, "accepted", NOTE)
     assert result().passed, result().examples
-    pg_store.db.execute("UPDATE cei.scene SET manual_reviewed_at_utc = NULL")
-    pg_store.db.commit()
-    assert result().offending == 1 and "manual_review_status" in result().examples[0]
+    store.db.execute("UPDATE cei.scene SET manual_reviewed_at_utc = NULL")
+    store.db.commit()
+    assert result().offending == 1 and "accepted without a review time" in result().examples[0]
 
 
 def test_the_api_returns_the_review_and_its_time(pg_url, pg_store, record):

@@ -69,9 +69,9 @@ A test compares them with `SITE_RANGES`, so a change in the code needs a new mig
 | `finished_at_utc` | timestamptz | yes | | ≥ start; NULL exactly when `status = 'running'` | | `ingest_runs.finished_at_utc` |
 | `status` | text | no | | `running` \| `succeeded` \| `failed` | | `ingest_runs.status` |
 | `requests`, `observations` | integer | no | count | ≥ 0, default 0 | counts; for `scene_load`: record files read, scenes written; for `sqlite_copy`: 0 requests, rows written | `ingest_runs.requests/.observations` |
-| `error` | text | yes | | | `ExceptionType: message` | `ingest_runs.error` |
+| `error` | text | yes | | not blank when `status = 'failed'` (migration 0012) | `ExceptionType: message` | `ingest_runs.error` |
 | `schema_version` | text | no | | | `core.SCHEMA_VERSION` when the run started | `ingest_runs.schema_version` |
-| `data_origin` | text | no | | `real` \| `synthetic`; unique with `run_id` | origin of everything the run writes | new |
+| `data_origin` | text | no | | `real` \| `synthetic`; unique with `run_id` and `source_id` | origin of everything the run writes | new |
 
 #### `sqlite_copy` — what a copy from the SQLite store covered (migration 0008)
 
@@ -116,7 +116,7 @@ how a later copy uses it.
 | `retrieved_at_utc` | timestamptz | no | | | | `RawPayload.retrieved_at_utc` |
 | `archive_path` | text | yes | | | path of the archived body | `RawPayload.archive_path` |
 | `bytes` | bigint | no | bytes | ≥ 0 | body length | `len(RawPayload.content)` |
-| `run_id` | text | no | | FK `ingest_run` | | argument of `record_raw` |
+| `run_id` | text | no | | FK with `source_id` → `ingest_run` (migration 0012) | run of the same source | argument of `record_raw` |
 | `observations` | integer | no | count | ≥ 0 | rows parsed from this response | argument `n_obs` |
 | `note` | text | yes | | | e.g. provider reported no data | `ParseResult.note` |
 
@@ -135,14 +135,14 @@ how a later copy uses it.
 | `unit` | text | no | | FK with `variable` → must be the canonical unit | | `Observation.unit` |
 | `original_value` | text | yes | | | provider's value text, verbatim | `Observation.original_value` |
 | `original_unit` | text | yes | | | provider's unit as written | `Observation.original_unit` |
-| `latitude`, `longitude` | float8 | yes | degrees, WGS84 | −90..90, −180..180 | | `Observation.latitude/.longitude` |
+| `latitude`, `longitude` | float8 | yes | degrees, WGS84 | −90..90, −180..180; both or neither (migration 0012) | | `Observation.latitude/.longitude` |
 | `vertical_datum` | text | yes | | | `MLLW` for CO-OPS water level | `Observation.vertical_datum` |
 | `depth_m` | float8 | yes | m, positive down | finite or NULL | NULL = the provider states no depth. The zero level differs by mounting (water surface or mean sea level): `docs/DATA_DICTIONARY.md` §1.2 | `Observation.depth_m` |
 | `quality_flag` | text | yes | | | provider quality/approval code | `Observation.quality_flag` |
 | `qualifier` | text | yes | | | provider qualifier text | `Observation.qualifier` |
 | `raw_sha256` | text | yes | | 64 hex | joins `raw_file.sha256` | `Observation.raw_sha256` |
 | `ingested_at_utc` | timestamptz | no | | default `now()` | when this version of the value was ingested. A provider fetch stamps the clock; a copy keeps the time stored in SQLite (a row copied before migration 0008 has the time of that copy until the next copy replaces it, §5.10) | set in `Store.upsert_observations` |
-| `run_id` | text | no | | FK with `data_origin` → `ingest_run` | run that wrote this version | argument of `upsert_observations` |
+| `run_id` | text | no | | FK with `source_id` and `data_origin` → `ingest_run` (migration 0012) | run of the same source that wrote this version | argument of `upsert_observations` |
 | `data_origin` | text | no | | `real` \| `synthetic`, default `real`; must equal the run's | | new |
 
 `time_basis` values, checked against the code and against the existing store
@@ -205,8 +205,8 @@ Record paths use `r` for the parsed `first_scene_record.json`.
 | `min_clear_water_fraction` | float8 | yes | fraction 0–1 | 0..1 | threshold used | `r.usability.min_clear_water_fraction` |
 | `min_water_pixels` | bigint | yes | pixels | ≥ 0 | threshold used | `r.usability.min_water_pixels` |
 | `usable_by_automated_criteria` | boolean | yes | | | all automated checks passed, as the record states | `r.usability.usable_by_automated_criteria` |
-| `manual_review_status` | text | no | | `pending` \| `accepted` \| `rejected`; default `pending` | human review state | `pg review`; until a person reviewed the scene, the text before the first `:` of `r.usability.manual_review` (the code only ever writes `pending: …`) |
-| `manual_review_note` | text | yes | | | what the person wrote | `pg review`; until then `r.usability.manual_review` verbatim |
+| `manual_review_status` | text | no | | `pending` \| `accepted` \| `rejected`; default `pending`; the last two only with a note and a time (migration 0012) | human review state | `pg review`; `pending` until a person reviewed the scene |
+| `manual_review_note` | text | yes | | not blank with `accepted` or `rejected` | what the person wrote | `pg review`; until then `r.usability.manual_review` (the code only ever writes `pending: …`) |
 | `manual_reviewed_at_utc` | timestamptz | yes | UTC | | when a person last set the status; NULL = nobody has (migration 0010). Who it was is not stored | `pg review` |
 | `record_schema_version` | text | no | | not empty | `1.0` (Planet) or `1.2` (Sentinel; `1.1` for records made before 2026-12-26). Stored as written; the loader rejects a record whose version is not in `RECORD_SCHEMA_VERSIONS` (`pg/scenes.py`) | `r.schema_version` |
 | `record_created_at_utc` | timestamptz | yes | | | | `r.created_at_utc` |
@@ -226,8 +226,8 @@ Three columns hold a person's review:
 
 | Column | Type | Null? | Unit | Constraint | Meaning | Maps from |
 |---|---|---|---|---|---|---|
-| `manual_review_status` | text | no | | `pending` \| `accepted` \| `rejected`; default `pending` | human review state | `pg review`; until a person reviewed the scene, the text before the first `:` of `r.usability.manual_review` (the code only ever writes `pending: …`) |
-| `manual_review_note` | text | yes | | | what the person wrote | `pg review`; until then `r.usability.manual_review` verbatim |
+| `manual_review_status` | text | no | | `pending` \| `accepted` \| `rejected`; default `pending`; the last two only with a note and a time (migration 0012) | human review state | `pg review`; `pending` until a person reviewed the scene |
+| `manual_review_note` | text | yes | | not blank with `accepted` or `rejected` | what the person wrote | `pg review`; until then `r.usability.manual_review` (the code only ever writes `pending: …`) |
 | `manual_reviewed_at_utc` | timestamptz | yes | UTC | | when a person last set the status; NULL = nobody has (migration 0010). Who it was is not stored | `pg review` |
 
 **A review belongs to the record it was made of.** `load-scenes` follows one rule (`_REVIEW_RULE` in
@@ -243,15 +243,16 @@ Three columns hold a person's review:
 So an old review never counts for content the person did not see, and its words stay. Any change of the
 file counts, also one that does not touch the image or the numbers: the loader cannot tell which changes
 matter to a person. `load-scenes` names the scenes in that state in a line that starts with `NOTE:`, and
-`scripts/cei start` shows that line as a warning. A status set by hand in SQL, without a time, is kept by
-the same rule and marked `time not recorded` when the record changes; a review in the file below replaces it.
+`scripts/cei start` shows that line as a warning. A decision set by hand in SQL needs a note and a time as
+well (migration 0012). In a database without that migration, one without a time is kept by the same rule and
+marked `time not recorded` when the record changes.
 
 `review` refuses when the record file on disk is not the one that is loaded, or when a changed record is
 loaded while it waits: the person looks at the files, so the stored record has to be the same. It cannot know
 which preview was looked at, so it prints the start of the record's hash and the time it was loaded.
 
-Decisions are made with `pg review`, not in the record file: a decision written into
-`usability.manual_review` by hand is taken once, and later edits of it are ignored.
+Decisions are made with `pg review`, not in the record file, which has no time for one: a scene whose
+`usability.manual_review` says `accepted` or `rejected` is loaded as `pending`, with those words in the note.
 
 **Where a review is kept.** Everything else in this database can be made again from the SQLite store and the
 record files. A review cannot, so `review` also appends it to `results/scene_reviews.jsonl`, one JSON object a
@@ -378,7 +379,7 @@ Rules enforced by CHECK constraints:
 - matched ⇒ `value`, `matched_timestamp_utc` and `offset_minutes` are present and `offset_minutes ≤ tolerance_minutes`;
 - unmatched ⇒ `value`, `matched_timestamp_utc` and `original_value` are NULL;
 - `wind_direction` in 0..360; `wind_speed`, `wind_gust`, `discharge_tidally_filtered` ≥ 0 (the lower bounds of **units** `PLAUSIBLE_RANGES`). Instantaneous `discharge` may be negative: tidal reversal is real (**units** comment);
-- conversion is auditable: when `original_unit = unit` the two numbers are equal; when `original_unit` is `ft^3/s` and `unit` is `m3/s`, `value = original_value × 0.028316846592` (**units** `FT3S_TO_M3S`) to within 1e-9 relative; `degrees true` and `deg_true` are two names of one unit, so the numbers are equal (migration 0010).
+- conversion is auditable: when `original_unit = unit` the two numbers are equal; when `original_unit` is `ft^3/s` and `unit` is `m3/s`, `value = original_value × 0.028316846592` (**units** `FT3S_TO_M3S`) to within 1e-9 relative; `degrees true` and `deg_true` are two names of one unit, so the numbers are equal (migration 0010); `ft` to `m` is × 0.3048 and `cm/s` to `m/s` ÷ 100. Any other pair, or an original value without its unit, is refused (migration 0012).
 
 ### 3.12 `scene_tide_change` — observed water-level change before the overpass
 
