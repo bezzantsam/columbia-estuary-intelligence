@@ -22,8 +22,7 @@ them.
 
 ## 1. Entity-relationship diagrams
 
-Each of the two diagrams fits one printed page (landscape). `ingest_run`, `station` and `variable` are in both: they join
-the two halves.
+`ingest_run`, `station` and `variable` are in both diagrams: they join the two halves.
 
 **Station observations: where each reading came from.**
 
@@ -79,18 +78,11 @@ One row per variable name with the only unit its values may have. 57 of the 88 a
 *flags* a reading; it never refuses one, because an odd reading can be real.
 
 On 2026-12-27 the full store held 3,825 flagged readings among 7,352,486, about 1 in 2,000. All are from the sensors of
-CMOP SATURN (`cmop_saturn`):
+CMOP SATURN (`cmop_saturn`): 1,488 of salinity, 969 each of dissolved oxygen and oxygen saturation, 399 of water temperature.
 
-| Variable | Flagged | Of these below zero |
-|---|---:|---:|
-| `salinity` | 1,488 | 5 |
-| `dissolved_oxygen` | 969 | 969 |
-| `dissolved_oxygen_saturation` | 969 | 969 |
-| `water_temperature` | 399 | 398 |
-
-**Oxygen below zero** cannot be right. It is what the provider sends; the parser converts the unit and changes nothing else.
-The stored value stays as it was sent, and the view `observations_screened` marks it. Why the sensors report such numbers
-was not examined.
+**All flagged oxygen readings are below zero,** which cannot be right. It is what the provider sends; the parser converts the
+unit and changes nothing else. The stored value stays as it was sent, and the view `observations_screened` marks it. Why the
+sensors report such numbers was not examined.
 
 #### `dataset_range` — bounds for one dataset
 
@@ -348,13 +340,13 @@ Two ways lead into `observation`, and they treat an existing row differently:
   row that was ingested later stays. Copying from an old store therefore changes nothing newer.
 
 A repeat asks which SQLite *runs* are new, not which times are later, because a long run can commit rows that were
-stamped before the last copy began. `sqlite_copy` lists the finished runs of each copy, and the next copy leaves their rows
-out. A run that was still going, or that had a row PostgreSQL refused, is not listed and is read again.
+stamped before the last copy began. `sqlite_copy` lists the finished runs of each copy, and the next copy leaves them out. A
+run that was still going, or that had a row PostgreSQL refused, is read again.
 
 **"nothing new" is a statement about runs, not about rows.** A row changed by hand in SQLite under a copied run is not
-noticed. After a copy from a store that holds only part of a run, the rest of that run is left out later, so copy such
-extracts into a scratch database. **The way out of both:** delete the rows of `sqlite_copy`; the next copy reads everything
-again. Rows copied before migration 0008 have rules of their own (appendix, section 5.10).
+noticed, nor is the rest of a run after a copy from a store that holds only part of it. **The way out:** delete the rows of
+`sqlite_copy`; the next copy reads everything again. Rows copied before migration 0008 have rules of their own (appendix,
+section 5.10).
 
 ### 5.11 Normal forms, and where the model stops short on purpose
 
@@ -445,15 +437,15 @@ becomes more than a list.
 
 | SQLite | PostgreSQL (`cei`) | Change |
 |---|---|---|
-| `observations` | `observation` | same key; text times → `timestamptz`; adds `data_origin`, foreign keys and CHECKs |
-| `stations` | `station` | JSON text → `jsonb`; adds `metadata_status`, `data_origin` |
+| `observations` | `observation` | same key; text times become `timestamptz`; adds `data_origin`, foreign keys and CHECKs |
+| `stations` | `station` | adds `metadata_status`, `data_origin` |
 | `raw_files` | `raw_file` | adds a surrogate key and foreign keys |
-| `ingest_runs` | `ingest_run` | adds `data_origin` and the modes `scene_load` and `sqlite_copy` |
-| `schema_info` | `schema_migrations` | one row per applied file with its SHA-256 |
-| views `observations_screened`, `nwfsc_dungeness_per_tow` | views of the same names | same rows; the ranges come from tables |
-| — | `source`, `variable`, `dataset_range`, `sqlite_copy` | new; the vocabulary was only in Python |
-| — | the five scene tables and `season` | new; scenes were JSON files only |
-| `bathymetry_assets` | not ported | outside the scope |
+| `ingest_runs` | `ingest_run` | adds `data_origin` and two modes |
+| `schema_info` | `schema_migrations` | one row for each applied file, with its SHA-256 |
+| two views | views of the same names | same rows; the ranges come from tables |
+| — | the other ten tables | new; the vocabulary was only in Python, and scenes were only JSON files |
+
+`bathymetry_assets` was not ported: it is outside the scope.
 
 ## 7. Supabase notes
 
@@ -478,9 +470,8 @@ refuses to go on if an applied file has changed or is missing. The commands are 
 
 ## 9. Synthetic seed
 
-`db/seeds/synthetic_seed.sql` is optional and every row in it is made up: 3 stations, 2,004 observations over three days and
-4 scenes. Every id starts with `SYNTHETIC_SEED_`. It has the difficult cases on purpose: a NULL reading next to a scene time,
-a gap in the wind, a scene whose date differs between UTC and local time, a cloud cover in percent.
+`db/seeds/synthetic_seed.sql` is optional and every row in it is made up: 3 stations, 2,004 observations and 4 scenes, with
+difficult cases on purpose, such as a NULL reading next to a scene time. Every id starts with `SYNTHETIC_SEED_`.
 
 ## 10. What was verified
 

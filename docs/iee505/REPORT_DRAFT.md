@@ -100,12 +100,9 @@ origin label, the attribution and the caveat. A page at `/app` shows the same da
 
 ## 5. Implementation
 
-The new code is a PostgreSQL store, a scene loader, a copy from SQLite, a migration runner, a validation command, a query
-module, an API with a page, and two scripts; `ARCHITECTURE.md` section 2 has the file of each. The schema is a series of SQL
-migrations. The work reused the existing fetcher, parsers, unit conversions and scene records. In that older code only the
-removal of credentials from error text was changed for this system.
-
-`README.md` has the commands with captured output, and `DEMO.md` a demonstration of ten minutes.
+`ARCHITECTURE.md` section 2 names every part and its file. The work reused the existing fetcher, parsers, unit conversions and
+scene records; in that older code only the removal of credentials from error text was changed for this system. `README.md` has
+the commands with captured output, and `DEMO.md` a demonstration of ten minutes.
 
 ## 6. Verification and validation
 

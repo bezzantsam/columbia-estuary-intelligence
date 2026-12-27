@@ -154,43 +154,43 @@ Each is decided by an automated test unless marked *manual*.
 
 | ID | Criterion | Covers |
 |---|---|---|
-| AC-01 | Given an empty database, when all migrations are applied, then `cei` holds at least the nine tables of FR-01 and lists every migration once. | FR-01, FR-10 |
-| AC-02 | When the migrations are applied again, then there is no error and none is recorded twice. | FR-10, NFR-01 |
-| AC-03 | Given a stored observation, when the same key is written with another value, then one row exists and holds the new value. | FR-02, FR-12 |
-| AC-04 | When a row has an unknown provider, a cloud fraction outside 0–1, an unknown tide direction or a feature for a missing scene, then the database rejects it. | FR-04, FR-09 |
-| AC-05 | When a provider's blank is ingested, then the value is NULL and the original text is kept. | FR-03 |
-| AC-06 | When the record fixtures are loaded, then each gives one scene, one feature row and its conditions, and time, features and conditions equal the JSON. | FR-05, FR-06, FR-07, FR-13, FR-28 |
-| AC-07 | When the same files are loaded again, then the numbers of scenes, feature rows and conditions do not change. | FR-14, NFR-01 |
-| AC-08 | Given one malformed record among valid ones, when they are loaded, then the valid ones are stored, the malformed one leaves no row, its path and reason are reported and the exit status is not zero. | FR-15 |
-| AC-09 | Given a record without a wind match, when it is loaded, then the wind is stored as unmatched and NULL. | FR-16 |
-| AC-10 | Given the seed is loaded, then every seed row is marked synthetic and no row from `results/first_scenes/` is. | FR-17 |
-| AC-11 | Given an ingest that fails part-way, then no row of the failed unit is stored and the run is `failed` with a message. | FR-18, FR-31 |
-| AC-12 | When scenes are asked for by date range and provider, then exactly the matching fixtures come back, in order of acquisition. | FR-19, FR-24 |
-| AC-13 | When scenes are asked for with a falling tide and a minimum tidally filtered discharge, then all scenes that meet both come back, and no other. | FR-20 |
-| AC-14 | When scenes are filtered by season, then only scenes of that season under the documented rule come back. | FR-08, FR-20 |
-| AC-15 | When the scene list and one scene are requested, then the answer is 200, JSON and as documented, with units, usability, failed checks, review status, synthetic marker, attribution and caveat for every scene. | FR-21, FR-25, FR-29, NFR-12 |
-| AC-16 | When POST, PUT, PATCH or DELETE is sent to any path, then the answer is 405 and the database is unchanged. | FR-22 |
-| AC-17 | When a date cannot be read, a provider is unknown or a minimum is above its maximum, then the answer is 400 and names the parameter; for an unknown scene it is 404. | FR-23 |
-| AC-18 | Given more matches than the limit, then the pages do not overlap, hold every match once and report the same total; a limit above the maximum is refused. | FR-24 |
-| AC-19 | When a value contains SQL metacharacters, then the answer is 400 or empty and the database is unchanged. | NFR-08 |
-| AC-20 | When the validation command runs on the loaded fixtures, then it exits zero; with one broken row it exits non-zero and names the check. | FR-27, FR-28 |
-| AC-21 | Given any observation, then its run exists and its raw hash, if it has one, leads to a raw-file row with URL, status and time. Given any scene, then its stored path and SHA-256 are those of the file. | FR-30, FR-31, FR-32, FR-33 |
-| AC-22 | When the complete load runs twice on an empty database, then the count and content digest of every table are the same after both, leaving out ingest times and run rows. | NFR-01 |
-| AC-23 | *Manual, by a verifier who did not build the system.* Given a fresh checkout, an empty database and no network, when the README is followed, then the schema is created, seed and fixtures load and the tests give the recorded result. | NFR-02, NFR-09, NFR-10 |
-| AC-24 | When the repository is scanned for credential patterns and for the values of the variables of NFR-03, then nothing is found; when the database URL is missing or wrong, then the error names the variable and not its value. | NFR-03 |
-| AC-25 | When repository and database are scanned, then there is no imagery raster and no signed URL, and no test or script calls a Planet download. | NFR-04 |
-| AC-26 | When the filtered scene list runs on the fixtures, then it takes under 1 second on the development machine. | NFR-06 |
-| AC-27 | *Manual, with a text scan.* When documents, seed and API contract are read, then NFR-07 holds for each. | NFR-07 |
-| AC-28 | *Manual.* When the migration files are read, then NFR-05 holds for each. | NFR-05 |
-| AC-29 | *Manual.* When the matrix is compared with sections 4 and 5, then NFR-11 holds and every cited test exists. | NFR-11 |
-| AC-30 | When observations are requested for a station, variable and window, then only those rows come back, with units. | FR-26 |
-| AC-31 | Given recorded responses of NOAA CO-OPS and USGS, when the parsers write them to both stores, then both hold the same rows. | FR-11 |
-| AC-32 | Given a variable at two depths of a station, then each depth is a series of its own, a filter on one depth returns only that depth, and a row without a stated depth has NULL, not zero. | FR-34 |
-| AC-33 | Given tows with and without a recorded catch, then each has the status the SQLite store gives it; where the catches of a day were never copied, its tows are `unknown` and their numbers NULL. | FR-35 |
-| AC-34 | When a store is copied again, then no observation is read or changed; when an older store is copied, then no newer value is replaced; when a copy fails part-way, then the next one completes it. | FR-36 |
-| AC-35 | When `/app` is opened, then it loads without a database, sends no request to another host and shows text from the API as text, never as markup; methods other than GET and HEAD are refused. | FR-37 |
-| AC-36 | Given a reviewed scene, when the record is loaded again or the database rebuilt, then the review is still there; when the record changed, then the scene is `pending` and the earlier review stays in the note. | FR-38 |
-| AC-37 | Given a fresh copy of the repository, when the start command runs, then every step runs in order and the address of the page is printed; when it runs again, then a healthy server is left alone; when a step fails, then it stops there with one line that says what to do. | FR-39 |
+| AC-01 | Given an empty database, all migrations in order create at least the nine tables of FR-01 and record each migration once. | FR-01, FR-10 |
+| AC-02 | Applying them again gives no error and records none twice. | FR-10, NFR-01 |
+| AC-03 | Writing a stored key with another value leaves one row, with the new value. | FR-02, FR-12 |
+| AC-04 | The database rejects an unknown provider, a cloud fraction outside 0–1, an unknown tide direction and a feature row for a missing scene. | FR-04, FR-09 |
+| AC-05 | A provider's blank is stored as NULL with its original text. | FR-03 |
+| AC-06 | Each record fixture gives one scene, one feature row and its conditions, and time, features and conditions equal the JSON. | FR-05, FR-06, FR-07, FR-13, FR-28 |
+| AC-07 | Loading the same files again changes no number of scenes, feature rows or conditions. | FR-14, NFR-01 |
+| AC-08 | With one malformed record among valid ones, the valid ones load, the malformed one leaves no row, its path and reason are reported, and the exit status is not zero. | FR-15 |
+| AC-09 | A record without a wind match stores the wind as unmatched and NULL. | FR-16 |
+| AC-10 | Every seed row is marked synthetic, and no row from `results/first_scenes/` is. | FR-17 |
+| AC-11 | An ingest that fails part-way leaves no row of the failed unit, and a run that is `failed` with a message. | FR-18, FR-31 |
+| AC-12 | A date range and provider return exactly the matching fixtures, in order of acquisition. | FR-19, FR-24 |
+| AC-13 | A falling tide and a minimum tidally filtered discharge return all scenes that meet both, and no other. | FR-20 |
+| AC-14 | A season returns only scenes of that season under the documented rule. | FR-08, FR-20 |
+| AC-15 | The scene list and one scene answer 200 with JSON as documented: units, usability, failed checks, review status, synthetic marker, attribution and caveat for every scene. | FR-21, FR-25, FR-29, NFR-12 |
+| AC-16 | POST, PUT, PATCH and DELETE on any path answer 405 and change nothing. | FR-22 |
+| AC-17 | An unreadable date, an unknown provider or a minimum above its maximum answers 400 and names the parameter; an unknown scene answers 404. | FR-23 |
+| AC-18 | With more matches than the limit, the pages do not overlap, hold every match once and report the same total. A limit above the maximum is refused. | FR-24 |
+| AC-19 | A value with SQL metacharacters answers 400 or empty and changes nothing. | NFR-08 |
+| AC-20 | The validation command exits zero on the loaded fixtures; with one broken row it exits non-zero and names the check. | FR-27, FR-28 |
+| AC-21 | The run of every observation exists, and its raw hash, if it has one, leads to a raw-file row with URL, status and time. The stored path and SHA-256 of every scene are those of its file. | FR-30, FR-31, FR-32, FR-33 |
+| AC-22 | The complete load, run twice on an empty database, leaves the same count and content digest of every table, apart from ingest times and run rows. | NFR-01 |
+| AC-23 | *Manual, by a verifier who did not build the system.* With a fresh checkout, an empty database and no network, the README creates the schema, loads seed and fixtures, and the tests give the recorded result. | NFR-02, NFR-09, NFR-10 |
+| AC-24 | The repository holds no credential pattern and no value of the variables of NFR-03. With a missing or wrong database URL, the error names the variable and not its value. | NFR-03 |
+| AC-25 | Repository and database hold no imagery raster and no signed URL, and no test or script calls a Planet download. | NFR-04 |
+| AC-26 | The filtered scene list takes under 1 second on the fixtures, on the development machine. | NFR-06 |
+| AC-27 | *Manual, with a text scan.* NFR-07 holds for documents, seed and API contract. | NFR-07 |
+| AC-28 | *Manual.* NFR-05 holds for every migration file. | NFR-05 |
+| AC-29 | *Manual.* NFR-11 holds for the matrix, and every cited test exists. | NFR-11 |
+| AC-30 | Observations for a station, variable and window are only those rows, with units. | FR-26 |
+| AC-31 | The parsers, run on recorded responses of NOAA CO-OPS and USGS, give the same rows in both stores. | FR-11 |
+| AC-32 | A variable at two depths of a station is two series. A filter on one depth returns only that depth. A row without a stated depth has NULL, not zero. | FR-34 |
+| AC-33 | Each tow has the status the SQLite store gives it. Where the catches of a day were never copied, its tows are `unknown` and their numbers NULL. | FR-35 |
+| AC-34 | Copying a store again reads and changes no observation. Copying an older store replaces no newer value. The copy after a failed one completes it. | FR-36 |
+| AC-35 | `/app` loads without a database, sends no request to another host and shows text from the API as text, never as markup. Methods other than GET and HEAD are refused. | FR-37 |
+| AC-36 | A review is still there after the record is loaded again or the database rebuilt. When the record changed, the scene is `pending` and the earlier review stays in the note. | FR-38 |
+| AC-37 | On a fresh copy of the repository, the start command runs every step in order and prints the address of the page. Run again, it leaves a healthy server alone. When a step fails, it stops there with one line that says what to do. | FR-39 |
 
 ## 8. Scope
 
@@ -242,16 +242,13 @@ Each is decided by an automated test unless marked *manual*.
 | Term | Meaning here |
 |---|---|
 | AOI | Area of interest: the rectangle at the river mouth in `config/aoi.geojson` |
-| Scene | One satellite acquisition over the AOI |
-| Scene record | The JSON file that the existing pipeline writes for a scene (`first_scene_record.json`) |
+| Scene record | The JSON file that the existing pipeline writes for one satellite acquisition over the AOI |
 | Feature | A number computed from the scene's water pixels: median red and green reflectance, median NDWI (a water index), median red/green ratio. An unvalidated reflectance proxy |
 | Condition | An environmental reading matched to the time of a scene |
 | Matched | A reading was found within the tolerance. The nearest one is used; nothing is interpolated |
 | Tide direction | The sign of the change in water level over the three hours before the overpass |
 | Tidally filtered discharge | The river flow with the tidal signal removed, at Port Westward. The instantaneous discharge can be negative on a flood tide |
 | MLLW | Mean lower low water, the zero level of the water levels |
-| Automated usability | The result of the record's automated checks. Passing is necessary, not sufficient |
 | Series | The readings of one dataset, station, variable, aggregation and depth, in order of time |
 | Tow | One haul of the survey net at one place and time |
-| Synthetic | Made up for a test or demonstration; never an observation |
 | Lineage | The stored link from a row to the run that wrote it and the file it came from |

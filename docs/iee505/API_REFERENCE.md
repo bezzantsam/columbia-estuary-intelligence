@@ -246,14 +246,15 @@ when asked, so the time grows with the number of rows.
 
 ### 3.11 `GET /app`, `GET /app/dashboard` and `GET /app/plume`
 
-HTML pages (`text/html; charset=utf-8`) for a browser. None takes a parameter.
+HTML pages for a browser, without parameters.
 
-| Route | Serves | If the file is missing |
-|---|---|---|
-| `/app` | The page that browses the database, `explorer_template.html`. It is part of the package. | |
-| `/app/dashboard` | `dashboard/index.html` in the pages folder | 404, a short page that names the command: `.venv/bin/python -m estuary_intelligence.ingest dashboard` |
-| `/app/plume` | `plume/index.html` in the pages folder | 404, a short page that names the command: `.venv/bin/python -m estuary_intelligence.plume_view` |
+| Route | Serves |
+|---|---|
+| `/app` | The page that browses the database. It is part of the package |
+| `/app/dashboard` | `dashboard/index.html` in the pages folder |
+| `/app/plume` | `plume/index.html` in the pages folder |
 
+- A page that was not built is a 404 that names the command to build it.
 - The pages folder is `outputs`, or `--pages-dir`. Only those two files are read from it.
 - `/app` has four views with an address each: `/app#overview`, `/app#scenes`, `/app#observations` and `/app#crab`. It gets
   everything from the JSON routes of this section and shows the requests it made. Synthetic rows appear only when "Include

@@ -53,9 +53,9 @@ the only licensed path, and it has run on synthetic data only. The source of the
    rolls the window back and marks the run `failed` with the error.
 
 `run_source` works with either store, because `PgStore` has the methods of `Store`. Two ways lead into PostgreSQL:
-`ingest <source>` contacts the provider, and `copy-sqlite` reads an existing SQLite store without a network
-(`DATA_MODEL.md` section 5.10). `ingest <source> --mode update` also reads the last 60 days again once a week for the five
-sources whose values can change or arrive late.
+`ingest <source>` contacts the provider, and `copy-sqlite` reads an existing SQLite store (`DATA_MODEL.md` section 5.10).
+`ingest <source> --mode update` also reads the last 60 days again once a week for the five sources whose values can change
+or arrive late.
 
 ### 3.2 Scenes
 
@@ -64,7 +64,6 @@ sources whose values can change or arrive late.
    `first_scene_record.json` (`docs/FIRST_SCENE.md`).
 2. `load-scenes` checks every record file and writes each in a transaction of its own: the `scene` row is updated in place,
    its checks, features, conditions and tide changes are replaced. It processes no imagery and calls no provider.
-3. A record that is malformed, or that the database refuses, is rejected whole and reported; the others still load.
 
 ## 4. Ingest sequence
 
@@ -144,7 +143,7 @@ The errors of the API are in `API_REFERENCE.md` section 2.
 | Parser | An error page, a wrong station, unexpected columns or units | The run fails. An empty window is a note, never a zero |
 | Store | No database | The message names `CEI_DATABASE_URL` and the class of the error only; exit 2 |
 | Store | A time without a time zone | Refused, not guessed |
-| Scene loader | A malformed record, a second record for one scene, or a row the database refuses | Rejected whole, with path and reason; the others load; exit 1 |
+| Scene loader | A malformed record, a second one for the same scene, or a row the database refuses | Rejected whole, with path and reason; the others load; exit 1 |
 | SQLite copy | A row with an unknown unit, or one that a CHECK refuses | Counted by reason in the report; the copy goes on |
 | SQLite copy | It fails or is killed | The batches already committed stay, nothing is recorded as covered, and the next copy reads those rows again |
 | Migration runner | An applied file changed or is missing; a migration fails | It stops; the failing file is rolled back and not recorded |

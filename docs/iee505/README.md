@@ -135,8 +135,7 @@ that option a review of any database goes into the file above.
 
 ### 5.4 Copy a week of station observations from the SQLite store (optional)
 
-This needs a SQLite store: the public sample (`scripts/cei sample`), or a full one made by the ingestion commands or
-restored from the data-store release (`docs/DATA_STORE.md`). The copy opens it read-only.
+This needs a SQLite store: the public sample, or a full one (`docs/DATA_STORE.md`). The copy opens it read-only.
 
 ```bash
 .venv/bin/python -m estuary_intelligence.pg copy-sqlite --sqlite data/processed/cei.sqlite \
@@ -243,10 +242,9 @@ scripts/pg_local.sh reset      # DELETES every database of the local cluster and
 After a reset, `scripts/cei start` fills it again. The reviews come back from `results/scene_reviews.jsonl`. A review
 that `load-scenes` called "only in this database" does not, so run `review` for it again before the reset.
 
-## 11. Without PostgreSQL: the SQLite fallback
+## 11. Without PostgreSQL
 
-The SQLite store and its commands (`python -m estuary_intelligence.ingest …`) work as before. The scene tables, the API and
-the page need PostgreSQL.
+The SQLite store and its commands (`python -m estuary_intelligence.ingest …`) work as before. The rest needs PostgreSQL.
 
 ## 12. Troubleshooting
 
@@ -255,12 +253,10 @@ the page need PostgreSQL.
 | Symptom | Cause and fix |
 |---|---|
 | `No database URL: set CEI_DATABASE_URL …` | Run the `export` line of section 4 in this shell. |
-| `could not connect to the database (OperationalError)` | `scripts/pg_local.sh status`, then `start`. No message shows the address. |
-| `pg_local: 'initdb' not found on PATH` | Install PostgreSQL or add its `bin` folder to `PATH` (section 2). |
-| `pg_local: server did not start; see …/server.log` | Usually the port is taken. Set `CEI_PG_PORT=55433` for `start` and for `url`, and set `CEI_TEST_DATABASE_URL` for the tests. |
+| `could not connect to the database (OperationalError)` | `scripts/pg_local.sh status`, then `start`. |
+| `pg_local: server did not start; see …/server.log` | Usually the port is taken. Set `CEI_PG_PORT=55433` for `start` and for `url`, and `CEI_TEST_DATABASE_URL` for the tests. |
 | the migration runner says that an applied file changed or is missing | Restore the file; an applied migration is never edited. |
-| `/scenes` returns 0 on a database with only the seed | Add `include_synthetic=true`. |
-| `copy-sqlite` says `nothing new`, but rows are missing | See the way out in `DATA_MODEL.md` §5.10. |
+| `copy-sqlite` says `nothing new`, but rows are missing | `DATA_MODEL.md` §5.10 has the way out. |
 | `validate` fails on `record_files_vs_scenes` | A scene came from another folder (section 8), or a record file changed after loading. |
 
 ## 13. Map of the code
