@@ -584,7 +584,7 @@ def list_sources(conn, *, include_synthetic: bool = False) -> dict:
                        ORDER BY o.timestamp_utc DESC LIMIT 1) last
                    WHERE s.variable NOT LIKE '%%\_predicted' GROUP BY s.source_id) newest USING (source_id)
         WHERE %(synthetic)s OR src.data_origin = 'real'
-        ORDER BY src.source_id""", {"synthetic": include_synthetic})
+        ORDER BY src.source_id COLLATE "C" """, {"synthetic": include_synthetic})      # the same order on every server
     return {"total": len(rows), "items": [
         {"source_id": r["source_id"], "title": r["title"], "stations": r["stations"],
          "observations": r["observations"], "newest_reading_utc": _iso(r["newest"]),

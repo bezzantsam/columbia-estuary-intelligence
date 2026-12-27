@@ -30,7 +30,17 @@ def _node(*args: str, page: str = "") -> subprocess.CompletedProcess:
                           capture_output=True, text=True, encoding="utf-8", timeout=60, check=False)
 
 
-CASES = _node().stdout.splitlines() if NODE else ["every case"]
+def _cases() -> list[str]:
+    """The names of the cases. A file that node cannot run, or that lists nothing, must not pass as "nothing to test"."""
+    if NODE is None:
+        return ["every case"]
+    done = _node()
+    if done.returncode or not done.stdout.strip():
+        raise RuntimeError(f"explorer_page_cases.js lists no cases: {done.stderr.strip()}")
+    return done.stdout.splitlines()
+
+
+CASES = _cases()
 
 
 class _Body(HTMLParser):

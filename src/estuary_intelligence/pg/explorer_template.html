@@ -534,7 +534,7 @@ function sceneDetail(scene) {
       'It is a map of the water index (NDWI), not a photograph. Green: above 0, counted as water, with a black outline. Brown: below 0. ' +
       'Paler: closer to 0. White: left out by the quality mask, or outside the study area. The index is an unvalidated proxy.'),
     picture(scene, '/app/scene-mask', 'Quality mask', 'Map of the same area that shows which pixels were kept and which were left out.',
-      'Blue: cloud-free water, by the same index. Tan: cloud-free, not water. Grey: left out (cloud, shadow, dark area, snow or an unusable value). ' +
+      'Blue: cloud-free water, by the same index. Tan: cloud-free, not water. Grey: left out (cloud, shadow, dark area, snow, unclassified or an unusable value). ' +
       'White: outside the study area. "Clear" in the picture\'s own legend means cloud-free.'),
     el('h4', {}, 'Station readings matched to the image'),
     el('div', { class: 'tablewrap tight', tabindex: '0', role: 'region', 'aria-label': 'Matched readings' },
