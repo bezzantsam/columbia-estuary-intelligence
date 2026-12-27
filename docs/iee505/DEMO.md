@@ -1,8 +1,9 @@
 # A 10-minute demonstration
 
 It runs on one computer, on the small public sample, and without a network once step 0 is done. Every step was carried
-out on 2026-12-27 on a fresh copy of the repository; the numbers are from that run. Under each step are three questions
-a professor may ask, with a short answer and where it is written down. **If your computer holds the full data, read the
+out on 2026-12-27 on a fresh copy of the repository; the numbers are from that run. The steps fill
+the 10 minutes; questions come on top. Under each step are three that a professor may ask, with a short answer and where
+it is written down. **If your computer holds the full data, read the
 last part first: some numbers differ.**
 
 **Step 0, the day before.** Install what [README.md](README.md) section 2 lists. Then, in the folder of the repository:
@@ -18,8 +19,8 @@ scripts/cei start      # first start: also installs the Python packages
 **Say:** "One command applies the database migrations, loads the scene records, copies the station readings, runs 15
 checks and starts the API. I ran it before, so this time it found nothing new."
 
-- *Does a second run make duplicates?* No. A reading and a scene each have a natural key. DATA_MODEL.md 5.1 and 5.10.
-- *What if a step fails?* It stops there with one line that says what to do. REQUIREMENTS.md AC-37.
+- *Does a second run make duplicates?* No. A reading and a scene each have a natural key. DATA_MODEL.md 5.1 and 3.8.
+- *What if a step fails?* It stops there with one line that says what to do. TRACEABILITY.md AC-37, and gap 13 for its limit.
 - *Why PostgreSQL, if there was SQLite?* For enforced relationships and constraints. ARCHITECTURE.md section 5, D1.
 
 ## 2. The overview (1 minute)
@@ -42,29 +43,32 @@ comes from the read-only API, and it shows which requests it made."
 | River discharge, tidally filtered: least 5000 m³/s | 5 |
 | Automated checks: All passed | 2 |
 
-**Say:** "Which scenes were taken on a falling tide with a high river, and are good enough to look at? Before, that
-meant opening 30 files and converting units by hand."
+**Say:** "Which scenes were taken on a falling tide, with at least 5,000 m³/s in the river, and pass the automated
+checks? The 5,000 is a value I chose, not a definition of high water. Before, this meant opening 30 files and converting
+units by hand."
 
 - *How is "falling" decided?* From two readings three hours apart at a tide station. DATA_MODEL.md 3.12.
-- *Why do 12 of the 30 scenes fail the checks?* Haze or sun glint, no wind reading, or both. DATA_MODEL.md 3.9.
+- *Why do 12 of the 30 fail the checks?* 6 only haze or sun glint, 3 only no wind reading, 3 both. REPORT_DRAFT.md section 7.
 - *How do you know that the filter is right?* A test with known scenes. TRACEABILITY.md AC-13, and gap 11 for its limit.
 
 ## 4. One scene (2 minutes)
 
 **Do:** click the scene of 2026-01-24. **Show:** each matched reading with its station and its distance in minutes, the
 two pictures, and the line "No person has reviewed this image yet". **Say:** "The nearest reading is used, never an
-estimate between two. The pictures are maps of a water index, not photographs. The image numbers are unvalidated
-proxies, and I draw no conclusion from them."
+estimate between two. One picture maps a water index, the other shows which pixels were left out; neither is a photograph.
+The numbers from the image are only in the JSON. They are unvalidated proxies, and I draw no conclusion from them."
 
-- *How close must a reading be?* 10 minutes for water level, 60 for the others. DATA_MODEL.md 3.11.
-- *And if there is none?* It is stored as not matched, with no value. REQUIREMENTS.md FR-16, AC-09.
+- *How close must a reading be?* 10 minutes for water level, 60 for the others; else "not matched". DATA_MODEL.md 3.11.
+- *Is it the same reading as under "Observations"?* It is the scene's own copy, from its record file. "Observations" has
+  only the days that were loaded; the sample has 6 to 19 December 2026. DATA_MODEL.md 3.11.
 - *What do the image numbers mean?* That is not established; the plan for it has not been run. `docs/VALIDATION_TARGET.md`.
 
 ## 5. One reading and its origin (2 minutes)
 
 **Do:** open "Observations". It starts with the water level at Astoria. **Show:** the chart, the table, and in "Open the
-JSON" the fields `original_value`, `run_id` and `raw_sha256`. **Say:** "Each value keeps what the provider sent and
-leads back to the run that stored it and to the file it came from."
+JSON" the fields `original_value`, `run_id` and `raw_sha256`. **Say:** "Each value keeps what the provider
+sent. It leads back to the run that stored it, and by a hash to the address and time of the provider's file. The file
+itself is in `data/raw` on the computer that fetched it; the sample has none."
 
 - *Is this table normalized?* Only to the first normal form, on purpose. DATA_MODEL.md 5.11 shows both designs.
 - *What stops a wrong unit?* A foreign key on variable and unit together. DATA_MODEL.md 5.3.
@@ -75,11 +79,11 @@ leads back to the run that stored it and to the file it came from."
 **Do:** try to store a cloud cover of 150 %, then stop the system.
 
 ```bash
-psql "$(scripts/pg_local.sh url)" -c "UPDATE cei.scene SET cloud_cover_fraction = 1.5"
+psql "$(scripts/pg_local.sh url)" -c "UPDATE cei.scene SET cloud_cover_source_value = 150, cloud_cover_fraction = 1.5"
 scripts/cei stop
 ```
 
-**Show:** `violates check constraint "scene_cloud_cover_conversion"`; nothing was changed. **Say:** "The rule is in the
+**Show:** `violates check constraint "scene_cloud_cover_fraction_check"`; nothing was changed. **Say:** "The rule is in the
 database, so it holds for every program, also for one with a mistake in it."
 
 - *Which rules are there?* Keys, units, ranges, labels for synthetic data. DATA_MODEL.md sections 2, 3.11 and 5.8.
@@ -95,17 +99,18 @@ database, so it holds for every program, also for one with a mistake in it."
 ## With the full data on your own computer
 
 Numbers of 2026-12-27. They grow with each daily update: say "about", and read the exact one from the screen. After an
-update a start takes longer (not measured), so run `scripts/cei start` once shortly before. Steps 3, 4 and 6 stay as above.
+update a start takes longer (not measured), so run `scripts/cei start` once shortly before. Steps 3 and 4 stay as above; step 6 was not tried.
 
 | Step | What differs |
 |---|---|
 | 0 | `scripts/cei sample` refuses: a store is there. The first start, with installation: 15 minutes. |
 | 1 | 7.35 million observations, **one warning**. A start with nothing new took 12 seconds. |
 | 2 | 16 sources with rows, not 3. About 1,090 stations: each of the 972 survey tows counts as one. |
-| 5 | About 262,000 rows since 2024, not 3,360. The chart shows the newest four days. |
+| 5 | About 262,000 rows since 2024, not 3,360. To show the file: `find data/raw -name "<raw_sha256>*"`. |
 
 **The warning,** `observation_values_outside_plausible_range`: "About 3,800 readings, 1 in 2,000, are outside the plausible
-range. All are from the CMOP SATURN sensors; half are oxygen below zero. They are kept and flagged." DATA_MODEL.md 3.2.
+range. All are from the CMOP SATURN sensors; half are oxygen below zero, which cannot be right. They are kept as sent, and
+flagged. Why the sensors report them was not examined." DATA_MODEL.md 3.2.
 
 **"Satellite images"** opens. It says 21 passed and 9 did not, step 3 says 18 and 12. Both are right: step 3 also asks for a
 wind reading, and three scenes fail only for that. "Image rejected" is an automated check, not a person. The colours are
