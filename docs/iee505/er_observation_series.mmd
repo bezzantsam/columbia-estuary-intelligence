@@ -15,7 +15,7 @@ erDiagram
     observation }o..|| series : "would split into"
     series ||--o{ reading : "has"
     observation["observation (built)"] {
-        text source_id PK, FK
+        text source_id PK, FK "also fixed by ingest_run"
         text dataset PK
         text station_id PK, FK
         timestamptz timestamp_utc PK
@@ -39,11 +39,11 @@ erDiagram
     }
     series["series (not built)"] {
         bigint series_id PK
-        text source_id FK
-        text dataset
-        text station_id FK
-        text variable FK
-        text aggregation
+        text source_id FK, UK
+        text dataset UK
+        text station_id FK, UK
+        text variable FK, UK
+        text aggregation UK
         text time_basis
         text vertical_datum
         float8 depth_m

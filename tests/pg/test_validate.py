@@ -74,7 +74,7 @@ BREAKAGES = [
      [f"DELETE FROM cei.scene_condition WHERE scene_id = {SCENE_ID_A}"], 4),
     ("matched_conditions_null_or_beyond_tolerance",
      ["ALTER TABLE cei.scene_condition DROP CONSTRAINT scene_condition_matched_has_value",
-      f"UPDATE cei.scene_condition SET value = NULL, original_value = NULL "
+      f"UPDATE cei.scene_condition SET value = NULL, original_value = NULL, original_unit = NULL "
       f"WHERE scene_id = {SCENE_ID_A} AND variable = 'water_level'"], 1),
     ("matched_conditions_null_or_beyond_tolerance",
      ["ALTER TABLE cei.scene_condition DROP CONSTRAINT scene_condition_matched_has_value",
@@ -106,13 +106,16 @@ BREAKAGES = [
      ["ALTER TABLE cei.scene_condition DROP CONSTRAINT scene_condition_conversion",
       f"UPDATE cei.scene_condition SET original_value = value + 1, original_unit = 'degrees true' "
       f"WHERE scene_id = {SCENE_ID_A} AND variable = 'wind_direction'"], 1),
+    ("condition_unit_conversion_mismatch",      # a pair of units that has no rule
+     ["ALTER TABLE cei.scene_condition DROP CONSTRAINT scene_condition_conversion",
+      f"UPDATE cei.scene_condition SET original_unit = 'knots' "
+      f"WHERE scene_id = {SCENE_ID_A} AND variable = 'wind_speed'"], 1),
+    ("condition_unit_conversion_mismatch",      # a unit of nothing
+     ["ALTER TABLE cei.scene_condition DROP CONSTRAINT scene_condition_conversion",
+      f"UPDATE cei.scene_condition SET original_value = NULL WHERE scene_id = {SCENE_ID_A} AND variable = 'wind_speed'"], 1),
     ("values_outside_hard_ranges",
      ["ALTER TABLE cei.scene_condition DROP CONSTRAINT scene_condition_tolerance_finite",
       f"UPDATE cei.scene_condition SET tolerance_minutes = 'NaN' WHERE scene_id = {SCENE_ID_A} "
-      "AND variable = 'discharge'"], 1),
-    ("values_outside_hard_ranges",
-     ["ALTER TABLE cei.scene_condition DROP CONSTRAINT scene_condition_original_value_finite",
-      f"UPDATE cei.scene_condition SET original_value = 'Infinity', original_unit = NULL WHERE scene_id = {SCENE_ID_A} "
       "AND variable = 'discharge'"], 1),
     ("values_outside_hard_ranges",
      ["ALTER TABLE cei.scene DROP CONSTRAINT scene_cloud_cover_source_value_finite",
@@ -167,6 +170,15 @@ def test_one_broken_row_fails_the_named_check(sql_conn, check, statements, offen
     assert all(result.passed for result in validate.run_checks(sql_conn))      # nothing leaked out
 
 
+def test_an_infinite_original_value_is_out_of_range_and_no_conversion_of_the_value(sql_conn):
+    sql_conn.execute("ALTER TABLE cei.scene_condition DROP CONSTRAINT scene_condition_original_value_finite, "
+                     "DROP CONSTRAINT scene_condition_conversion")
+    sql_conn.execute(f"UPDATE cei.scene_condition SET original_value = 'Infinity' WHERE scene_id = {SCENE_ID_A} "
+                     "AND variable = 'discharge'")
+    failed = {r.name: r.offending for r in validate.run_checks(sql_conn) if r.failed}
+    assert failed == {"values_outside_hard_ranges": 1, "condition_unit_conversion_mismatch": 1}
+
+
 def test_implausible_values_warn_but_do_not_fail(sql_conn):
     sql_conn.execute("""UPDATE cei.observation SET value = 99, original_value = '99'
                         WHERE station_id = 'SYNTHETIC_SEED_TIDE_A' AND variable = 'water_level'
@@ -213,7 +225,7 @@ def test_command_exits_non_zero_and_names_the_failed_check(scratch_url, capsys):
 
     with psycopg.connect(scratch_url) as conn:      # a matched condition set to NULL, committed
         conn.execute("ALTER TABLE cei.scene_condition DROP CONSTRAINT scene_condition_matched_has_value")
-        conn.execute(f"UPDATE cei.scene_condition SET value = NULL, original_value = NULL "
+        conn.execute(f"UPDATE cei.scene_condition SET value = NULL, original_value = NULL, original_unit = NULL "
                      f"WHERE scene_id = {SCENE_ID_A} AND variable = 'water_level'")
     assert validate.main(["--database-url", scratch_url]) == 1
     out = capsys.readouterr().out
@@ -414,9 +426,75 @@ def test_record_file_and_scene_counts_must_agree(record_case, tmp_path):
     empty.mkdir()
     results = record_results(conn, empty)
     assert results["record_files_vs_scenes"].offending == 2            # nothing found, and one scene without its file
+    assert f"{RECORD_SCENE} has a scene row loaded from a record but no file was found" in results["record_files_vs_scenes"].examples
     # An unreadable record file is an offending row, not a crash.
     path.write_text("{ not json", encoding="utf-8")
     assert record_results(conn, directory)["record_files_vs_scenes"].failed
+
+
+def test_a_scene_from_another_folder_is_compared_with_the_file_it_names(record_case, tmp_path, monkeypatch):
+    """README section 8 loads one from outputs/. scripts/cei start checks results/first_scenes and must still start."""
+    conn, directory, record, path = record_case
+    monkeypatch.setattr(validate, "REPO_ROOT", tmp_path)
+    conn.execute("UPDATE cei.scene SET record_path = %s WHERE provider_scene_id = %s",
+                 (path.relative_to(tmp_path).as_posix(), RECORD_SCENE))
+    other = tmp_path / "other" / "S" / validate.RECORD_FILE_NAME             # the folder that is asked for has its own scene
+    other.parent.mkdir(parents=True)
+    other.write_text(json.dumps(dict(record, selection={"rule": "SYNTHETIC", "scene": dict(
+        record["selection"]["scene"], id="SYNTHETIC_TEST_S2_NOT_LOADED")})), encoding="utf-8")
+    results = record_results(conn, tmp_path / "other")
+    assert results["record_files_vs_scenes"].examples == ["SYNTHETIC_TEST_S2_NOT_LOADED has a record file but no scene row"]
+    assert "2 record file(s) read, 1 scene row(s) loaded from a record" in results["record_files_vs_scenes"].description
+    conn.execute(f"UPDATE cei.scene_feature SET water_pixel_count = 499999 WHERE scene_id = {SCENE_R}")
+    assert record_results(conn, tmp_path / "other")["record_feature_values"].failed        # it is compared, not skipped
+
+
+@pytest.mark.parametrize("folder, content, way_out", [
+    # README section 8: its first command run a second time; its folder cleaned up; a branch without the record.
+    ("outputs/first_scene_dry_run", "another", "-m estuary_intelligence.pg load-scenes outputs/first_scene_dry_run"),
+    ("outputs/first_scene_dry_run", None, "docs/iee505/README.md section 4, then both commands of its section 8"),
+    ("results/first_scenes/one", None, "git switch main"),
+    ("outputs/my own", "another", "load-scenes 'outputs/my own'"),
+    ("outputs/my own", None, "Make it again and load it"),
+])
+def test_a_scene_that_differs_from_its_record_file_gets_a_way_out(scratch_url, tmp_path, monkeypatch, capsys, folder, content,
+                                                                  way_out):
+    """scripts/cei start shows these lines as warnings, and goes on when only checks named record_... fail."""
+    import psycopg
+
+    monkeypatch.setattr(validate, "REPO_ROOT", tmp_path)
+    monkeypatch.chdir(tmp_path)
+    record, text = synthetic_record(), json.dumps(synthetic_record())
+    path = tmp_path / folder / validate.RECORD_FILE_NAME
+    with psycopg.connect(scratch_url) as conn:
+        insert_scene_for(conn, record, hashlib.sha256(text.encode()).hexdigest())
+        conn.execute("UPDATE cei.scene SET record_path = %s WHERE provider_scene_id = %s",
+                     (path.relative_to(tmp_path).as_posix(), RECORD_SCENE))
+    path.parent.mkdir(parents=True)
+    checked = tmp_path / "results" / "first_scenes"
+    checked.mkdir(parents=True, exist_ok=True)
+    path.write_text(text, encoding="utf-8")
+    assert validate.main(["--database-url", scratch_url, "--records-dir", str(checked)]) == (0 if folder.startswith("results") else 1)
+    capsys.readouterr()
+    if content is None:
+        path.unlink()
+    else:
+        path.write_text(json.dumps(dict(record, created_at_utc="2026-07-05T00:00:00+00:00")), encoding="utf-8")
+    assert validate.main(["--database-url", scratch_url, "--records-dir", str(checked)]) == 1
+    lines = capsys.readouterr().out.splitlines()
+    failed = lines[-1].removeprefix("FAILED: ").split(", ")
+    assert failed and all(name.startswith("record_") for name in failed)
+    notes = [line for line in lines if line.startswith("NOTE: ")]
+    assert len(notes) == 1 and RECORD_SCENE in notes[0] and way_out in notes[0], notes
+    assert "scripts/cei start" not in notes[0]
+    if folder == "results/first_scenes/one":
+        assert "no longer in results/first_scenes: " in notes[0]             # an older branch lacks many: one line for all
+
+
+def test_only_the_checks_against_record_files_are_named_record(record_case):
+    """scripts/cei tells by this name which failures do not stop the start."""
+    conn, directory, _, _ = record_case
+    assert {r.name for r in validate.run_checks(conn, directory) if r.name.startswith("record_")} == RECORD_CHECKS
 
 
 def test_numeric_tolerance_and_unit_conversion_helpers():

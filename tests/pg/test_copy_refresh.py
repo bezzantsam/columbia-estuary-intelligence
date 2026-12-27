@@ -518,6 +518,8 @@ REFUSED = [
     ({"latitude": 90.5}, "latitude out of range", "observation_latitude_check"),
     ({"longitude": -9e999}, "longitude out of range", "observation_longitude_check"),
     ({"latitude": "north"}, "non-numeric latitude", None),
+    ({"latitude": None}, "longitude without latitude", "observation_lat_lon_both_or_neither"),
+    ({"longitude": None}, "latitude without longitude", "observation_lat_lon_both_or_neither"),
     ({"depth_m": 9e999}, "non-finite or non-numeric depth_m", "observation_depth_finite"),
     ({"depth_m": "deep"}, "non-finite or non-numeric depth_m", None),
     ({"raw_sha256": "abc"}, "raw_sha256 is not 64 hexadecimal characters", "observation_raw_sha256_check"),

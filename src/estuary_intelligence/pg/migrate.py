@@ -202,7 +202,8 @@ def main(argv: list[str] | None = None) -> int:
                 conn.close()
             print(f"seed loaded: {Path(args.seed).name}")
     except MigrationError as exc:
-        print(f"MIGRATION FAILED: {exc}", file=sys.stderr)
+        sys.stdout.flush()              # in a log the reason comes last, and in one line: scripts/cei shows the last line
+        print("MIGRATION FAILED:", " ".join(str(exc).split()), file=sys.stderr)
         return 1
     return 0
 

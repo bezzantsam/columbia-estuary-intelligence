@@ -17,6 +17,8 @@ import os
 from pathlib import Path
 import re
 import shutil
+import threading
+import time
 import uuid
 
 import pytest
@@ -578,6 +580,24 @@ def test_the_baseline_rows_used_by_the_rejection_tests_are_accepted(base):
     assert _count(conn, "scene_condition") == 2 and _count(conn, "observation") == 1
 
 
+@pytest.mark.parametrize("table, builder, changes", [
+    ("scene", _scene, {"manual_review_note": None}),                                           # never reviewed
+    ("scene", _scene, {"manual_reviewed_at_utc": T0}),                                         # a review taken back
+    ("scene", _scene, {"manual_reviewed_at_utc": T0, "manual_review_note": "SYNTHETIC: the record changed"}),
+    ("scene", _scene, {"manual_review_status": "accepted", "manual_reviewed_at_utc": T0, "manual_review_note": "x"}),
+    ("ingest_run", _run, {"status": "failed", "error": "SYNTHETIC test error"}),
+    ("ingest_run", _run, {"status": "running", "finished_at_utc": None}),                      # also a killed one
+    ("observation", _observation, {"latitude": 46.2, "longitude": -123.8}),
+], ids=["pending", "taken_back", "outdated", "decided", "failed", "running", "position"])
+def test_a_row_that_keeps_the_rules_of_0012_is_accepted(base, table, builder, changes):
+    conn, _ = base
+    key = {"scene": {"provider_scene_id": SCENE + "_X"}, "ingest_run": {"run_id": RUN + "_X"}}.get(table, {})
+    before = _count(conn, table)
+    _insert(conn, table, builder(**key, **changes))
+    conn.commit()
+    assert _count(conn, table) == before + 1
+
+
 REAL_SCENE = {"data_origin": "real", "record_mode": "live", "provider": "sentinel-2-l2a",
               "provider_scene_id": "TEST_REFUSED_SCENE", "record_path": "refused/first_scene_record.json",
               "record_sha256": SHA}
@@ -624,6 +644,15 @@ REJECTED_ROWS = [
      {"provider_scene_id": SCENE + "_X", "clear_water_fraction": 1.2}, "scene_clear_water_fraction_check"),
     ("scene_record_sha_not_a_sha256", "scene", _scene, {"provider_scene_id": SCENE + "_X", "record_sha256": "abc"},
      "scene_record_sha256_check"),
+    ("scene_accepted_without_a_note", "scene", _scene,
+     {"provider_scene_id": SCENE + "_X", "manual_review_status": "accepted", "manual_reviewed_at_utc": T0},
+     "scene_decision_has_note_and_time"),
+    ("scene_rejected_with_a_blank_note", "scene", _scene,
+     {"provider_scene_id": SCENE + "_X", "manual_review_status": "rejected", "manual_reviewed_at_utc": T0,
+      "manual_review_note": " \t\n"}, "scene_decision_has_note_and_time"),
+    ("scene_accepted_without_a_time", "scene", _scene,
+     {"provider_scene_id": SCENE + "_X", "manual_review_status": "accepted", "manual_review_note": "SYNTHETIC test note"},
+     "scene_decision_has_note_and_time"),
     ("scene_load_run_unknown", "scene", _scene, {"provider_scene_id": SCENE + "_X", "load_run_id": "SYNTHETIC_none"},
      "scene_load_run_id_fkey"),
     # --- scene_feature ---
@@ -666,6 +695,18 @@ REJECTED_ROWS = [
     ("condition_discharge_unconverted", "scene_condition", _condition,
      {"variable": "discharge", "unit": "m3/s", "value": 250000.0, "original_value": 250000.0,
       "original_unit": "ft^3/s"}, "scene_condition_conversion"),
+    ("condition_unit_pair_without_a_rule", "scene_condition", _condition,
+     {"variable": "wind_speed", "unit": "m/s", "value": 5.0, "original_value": 5.0, "original_unit": "knots"},
+     "scene_condition_conversion"),
+    ("condition_feet_stored_unconverted", "scene_condition", _condition,
+     {"value": 1.0, "original_value": 1.0, "original_unit": "ft"}, "scene_condition_conversion"),
+    ("condition_original_value_without_its_unit", "scene_condition", _condition,
+     {"value": 1.0, "original_value": 3.0}, "scene_condition_conversion"),
+    ("condition_unit_without_an_original_value", "scene_condition", _condition,
+     {"value": 1.0, "original_unit": "m"}, "scene_condition_conversion"),
+    ("condition_unmatched_with_an_original_unit", "scene_condition", _condition,
+     {"matched": False, "value": None, "matched_timestamp_utc": None, "offset_minutes": None, "original_unit": "m"},
+     "scene_condition_conversion"),
     ("condition_unknown_station", "scene_condition", _condition, {"station_id": "SYNTHETIC_TEST_NO_STATION"},
      "scene_condition_station_fk"),
     ("condition_for_a_scene_that_does_not_exist", "scene_condition", _condition, {"scene_id": -1},
@@ -697,6 +738,12 @@ REJECTED_ROWS = [
      "observation_run_fk"),
     ("observation_unknown_run", "observation", _observation, {"run_id": "SYNTHETIC_TEST_no_run"},
      "observation_run_fk"),
+    ("observation_from_a_run_of_another_source", "observation", _observation, {"source_id": "noaa_coops"},
+     "observation_run_fk"),
+    ("observation_latitude_without_longitude", "observation", _observation, {"latitude": 46.2},
+     "observation_lat_lon_both_or_neither"),
+    ("observation_longitude_without_latitude", "observation", _observation, {"longitude": -123.8},
+     "observation_lat_lon_both_or_neither"),
     ("observation_unknown_source", "observation", _observation, {"source_id": "SYNTHETIC_TEST_no_source"},
      "observation_source_id_fkey"),
     ("observation_unknown_station", "observation", _observation, {"station_id": "SYNTHETIC_TEST_NO_STATION"},
@@ -731,6 +778,10 @@ REJECTED_ROWS = [
     ("run_status_unknown", "ingest_run", _run, {"run_id": RUN + "_X", "status": "done"},
      "ingest_run_status_check"),
     ("run_mode_unknown", "ingest_run", _run, {"run_id": RUN + "_X", "mode": "replay"}, "ingest_run_mode_check"),
+    ("run_failed_without_an_error", "ingest_run", _run, {"run_id": RUN + "_X", "status": "failed"},
+     "ingest_run_failed_has_error"),
+    ("run_failed_with_a_blank_error", "ingest_run", _run, {"run_id": RUN + "_X", "status": "failed", "error": " \n"},
+     "ingest_run_failed_has_error"),
     ("run_window_reversed", "ingest_run", _run, {"run_id": RUN + "_X", "window_end": "2026-06-30"},
      "ingest_run_window_ordered"),
     ("run_finished_before_it_started", "ingest_run", _run,
@@ -740,7 +791,8 @@ REJECTED_ROWS = [
     ("run_unknown_source", "ingest_run", _run, {"run_id": RUN + "_X", "source_id": "SYNTHETIC_TEST_no_source"},
      "ingest_run_source_id_fkey"),
     ("raw_file_http_status_out_of_range", "raw_file", _raw_file, {"http_status": 99}, "raw_file_http_status_check"),
-    ("raw_file_unknown_run", "raw_file", _raw_file, {"run_id": "SYNTHETIC_TEST_no_run"}, "raw_file_run_id_fkey"),
+    ("raw_file_unknown_run", "raw_file", _raw_file, {"run_id": "SYNTHETIC_TEST_no_run"}, "raw_file_run_fk"),
+    ("raw_file_from_a_run_of_another_source", "raw_file", _raw_file, {"source_id": "noaa_coops"}, "raw_file_run_fk"),
     ("raw_file_sha_not_a_sha256", "raw_file", _raw_file, {"sha256": "xyz"}, "raw_file_sha256_check"),
     ("source_synthetic_id_labelled_real", "source", _source, {"source_id": SRC + "_X", "data_origin": "real"},
      "source_synthetic_prefix_labeled"),
@@ -1008,6 +1060,150 @@ def test_migration_0010_applies_to_the_real_records_and_the_seed_and_names_rows_
         assert load_scene_records(REPO_ROOT / real.path, store).ok
     with psycopg.connect(url) as conn:
         assert conn.execute(stored).fetchall() == before
+
+
+def _hold_back_0012(migrations_copy: Path) -> Path:
+    """Leave 0001-0011 in the copy; the file that is returned puts 0012 there when it is renamed to ``.sql``."""
+    for later in MIGRATION_FILES[12:]:
+        (migrations_copy / later).unlink()
+    assert MIGRATION_FILES[11].startswith("0012_")
+    return (migrations_copy / MIGRATION_FILES[11]).rename(migrations_copy / f"{MIGRATION_FILES[11]}.later")
+
+
+def test_migration_0012_applies_to_the_real_records_and_the_seed_and_names_rows_that_break_it(
+        database_factory, migrations_copy, tmp_path):
+    """The upgrade path: 0001-0011 with the 30 real scene records and the seed, one row against each rule, then 0012."""
+    import psycopg
+    from estuary_intelligence.pg.migrate import DEFAULT_SEED, MigrationError, connect, migrate, run_sql_file
+    from estuary_intelligence.pg.scenes import load_scene_records, review_scene
+    from estuary_intelligence.pg.store import PgStore
+
+    held_back = _hold_back_0012(migrations_copy)
+    url = database_factory()
+    migrate(url, migrations_copy, out=lambda text: None)
+    with PgStore(url) as store:
+        report = load_scene_records(REPO_ROOT / "results" / "first_scenes", store)
+        assert report.ok and len(report.loaded) == 30
+    conn = connect(url)
+    run_sql_file(conn, DEFAULT_SEED)
+    conn.close()
+    view = "SELECT to_jsonb(v) - 'manual_reviewed_at_utc' FROM cei.v_scene_conditions v ORDER BY provider_scene_id"
+    river, tide = "SYNTHETIC_SEED_RUN_river", "SYNTHETIC_SEED_RUN_tide_met"
+    real = report.loaded[0]
+    with PgStore(url) as store:
+        before = store.db.execute(view).fetchall()
+    with psycopg.connect(url) as conn:
+        decided = "UPDATE cei.scene SET manual_review_status = 'accepted' WHERE provider_scene_id = %s"
+        for scene in (real.provider_scene_id, "SYNTHETIC_SEED_PS_20260701_A"):
+            assert conn.execute(decided, (scene,)).rowcount == 1
+        moved = conn.execute("UPDATE cei.observation SET run_id = %s WHERE source_id = 'SYNTHETIC_SEED_river'",
+                             (tide,)).rowcount
+        assert moved > 100 and conn.execute("UPDATE cei.raw_file SET run_id = %s WHERE source_id ="
+                                            " 'SYNTHETIC_SEED_river'", (tide,)).rowcount == 1
+        half = conn.execute("UPDATE cei.observation SET longitude = NULL WHERE source_id = 'SYNTHETIC_SEED_tide_met'"
+                            " AND variable = 'wind_gust'").rowcount
+        conn.execute("UPDATE cei.ingest_run SET status = 'failed' WHERE run_id = %s", (river,))
+        unit = ("UPDATE cei.scene_condition SET original_unit = %s WHERE variable = 'wind_speed' AND matched AND scene_id ="
+                " (SELECT scene_id FROM cei.scene WHERE provider_scene_id = 'SYNTHETIC_SEED_PS_20260701_A')")
+        assert conn.execute(unit, ("knots",)).rowcount == 1
+        alone = ("UPDATE cei.scene_condition SET original_value = %s WHERE variable = 'discharge' AND matched AND scene_id ="
+                 " (SELECT scene_id FROM cei.scene WHERE provider_scene_id = %s) RETURNING original_unit")
+        flow = conn.execute("SELECT c.original_value FROM cei.scene_condition c JOIN cei.scene USING (scene_id) WHERE variable"
+                            " = 'discharge' AND provider_scene_id = %s", (real.provider_scene_id,)).fetchone()[0]
+        assert conn.execute(alone, (None, real.provider_scene_id)).fetchone() == ("ft^3/s",)
+    held_back.rename(migrations_copy / MIGRATION_FILES[11])
+    with pytest.raises(MigrationError) as refused:
+        migrate(url, migrations_copy, out=lambda text: None)
+    message = str(refused.value)
+    for part in (real.provider_scene_id, "SYNTHETIC_SEED_PS_20260701_A", "pg review", "manual_review_status = 'pending'",
+                 f"{moved} observation(s) of SYNTHETIC_SEED_river name run {tide} of SYNTHETIC_SEED_tide_met",
+                 f"1 raw file(s) of SYNTHETIC_SEED_river name run {tide} of SYNTHETIC_SEED_tide_met",
+                 f"{half} observation(s) of SYNTHETIC_SEED_tide_met", "only one of latitude and longitude",
+                 f"run {river} failed", "knots", "wind_speed", "migrate again",
+                 f"{real.provider_scene_id} discharge: (no original value) ft^3/s became"):
+        assert part in message, message
+    with psycopg.connect(url) as conn:                 # nothing of the refused migration stayed behind
+        assert conn.execute("SELECT count(*) FROM cei.schema_migrations").fetchone()[0] == 11
+    # What the message advises, in a database that is still at 0011.
+    with PgStore(url) as store:
+        review_scene(store, real.provider, real.provider_scene_id, "accepted", "TEST note", reviews_file=tmp_path / "r")
+    with psycopg.connect(url) as conn:
+        conn.execute("UPDATE cei.scene SET manual_review_status = 'pending' WHERE provider_scene_id ="
+                     " 'SYNTHETIC_SEED_PS_20260701_A'")
+        for table in ("observation", "raw_file"):
+            conn.execute(f"UPDATE cei.{table} SET run_id = %s WHERE source_id = 'SYNTHETIC_SEED_river'", (river,))
+        conn.execute("UPDATE cei.observation SET longitude = -123.8 WHERE longitude IS NULL AND latitude IS NOT NULL")
+        conn.execute("UPDATE cei.ingest_run SET error = 'SYNTHETIC: the reason is not known' WHERE run_id = %s", (river,))
+        conn.execute(unit, ("m/s",))
+        conn.execute(alone, (flow, real.provider_scene_id))
+    assert migrate(url, migrations_copy, out=lambda text: None) == [MIGRATION_FILES[11]]
+    with PgStore(url) as store:
+        assert store.db.execute(
+            "SELECT provider_scene_id, manual_review_note FROM cei.v_scene_conditions"
+            " WHERE manual_reviewed_at_utc IS NOT NULL").fetchall() == [(real.provider_scene_id, "TEST note")]
+        review_scene(store, real.provider, real.provider_scene_id, "pending",
+                     "pending: inspect the preview for cloud, haze, glint and footprint before using this scene",
+                     reviews_file=tmp_path / "r")
+        assert store.db.execute(view).fetchall() == before
+
+
+def test_migration_0012_takes_all_its_locks_at_once(database_factory, migrations_copy):
+    """While it works it asks for no lock it lacks. A request of the page holds the view and waits for its tables;
+    if the migration then asked for the view, PostgreSQL would end one of the two."""
+    import psycopg
+    from estuary_intelligence.pg.migrate import migrate
+
+    text = _hold_back_0012(migrations_copy).read_text(encoding="utf-8")
+    first = text.index("$$;") + 3
+    url = database_factory()
+    migrate(url, migrations_copy, out=lambda text: None)
+    held = ("SELECT c.relname, l.mode FROM pg_locks l JOIN pg_class c ON c.oid = l.relation WHERE pid ="
+            " pg_backend_pid() AND relnamespace = 'cei'::regnamespace AND relkind IN ('r', 'v') AND l.mode NOT IN"
+            " ('AccessShareLock', 'RowShareLock', 'RowExclusiveLock')")
+    with psycopg.connect(url) as conn:
+        conn.execute(text[:first])
+        at_once = set(conn.execute(held))
+        conn.execute(text[first:])
+        exclusive = {name for name, mode in at_once if mode == "AccessExclusiveLock"}
+        assert {name for name, _ in conn.execute(held)} == exclusive, "asked for later"
+        assert {"observation", "raw_file", "ingest_run", "scene", "scene_condition", "v_scene_conditions"} <= exclusive
+        conn.rollback()
+
+
+@pytest.mark.parametrize("first, then", [
+    ("raw_file", "observation"), ("observation", "raw_file"), ("ingest_run", "observation"), ("scene", "ingest_run")],
+    ids=["ingest_after_an_empty_answer", "ingest", "copy_reads_its_runs", "load_scenes"])
+def test_migration_0012_and_a_running_writer_do_not_block_each_other(base, database_factory, migrations_copy, first, then):
+    """The migration starts between two statements of a writer. The writer goes on, and the migration follows."""
+    import psycopg
+    from estuary_intelligence.pg.migrate import MigrationError, migrate
+
+    held_back = _hold_back_0012(migrations_copy)
+    url = database_factory()
+    migrate(url, migrations_copy, out=lambda text: None)
+    held_back.rename(migrations_copy / MIGRATION_FILES[11])
+    result = []
+
+    def upgrade():
+        try:
+            result.append(migrate(url, migrations_copy, out=lambda text: None))
+        except MigrationError as exc:
+            result.append(str(exc))
+
+    migration = threading.Thread(target=upgrade)
+    with psycopg.connect(url) as writer, psycopg.connect(url, autocommit=True) as watcher:
+        writer.execute(f"UPDATE cei.{first} SET data_origin = data_origin" if first != "raw_file"
+                       else "UPDATE cei.raw_file SET note = note")
+        migration.start()
+        deadline = time.monotonic() + 10
+        while not watcher.execute("SELECT 1 FROM pg_stat_activity WHERE datname = current_database() AND application_name ="
+                                  " 'cei-migrate' AND (wait_event_type = 'Lock' OR wait_event = 'PgSleep')").fetchone():
+            assert time.monotonic() < deadline, "the migration does not wait for the writer"
+            time.sleep(0.01)
+        writer.execute(f"SELECT count(*) FROM cei.{then}")
+        writer.commit()
+    migration.join(timeout=30)
+    assert result == [[MIGRATION_FILES[11]]]
 
 
 # --------------------------------------------------------------------------- nearest_observation
@@ -1679,14 +1875,27 @@ def test_source_table_contains_every_registered_ingestion_source(pg_database_url
 
 
 def test_scene_condition_conversion_factor_is_the_one_in_units_py(base):
-    """NFR-12: ft^3/s -> m3/s uses ``units.FT3S_TO_M3S``; the schema accepts exactly that conversion."""
+    """NFR-12: a unit added to ``units.py`` needs a rule in the schema too, or the loader's rows are refused."""
+    import psycopg
     from estuary_intelligence.ingest import units
+    from estuary_intelligence.pg.scenes import CONDITION_KEYS
 
     conn, scene_id = base
     assert units.FT3S_TO_M3S == 0.028316846592
-    cfs = 250000.0
-    _insert(conn, "scene_condition", _condition(scene_id, variable="discharge", unit="m3/s",
-                                                value=cfs * units.FT3S_TO_M3S, original_value=cfs,
-                                                original_unit="ft^3/s"))
-    conn.commit()
-    assert _count(conn, "scene_condition", "variable = 'discharge'") == 1
+    tried = set()
+    for variable in {v for _, v, _, _ in CONDITION_KEYS.values()} | {"wind_gust"}:
+        unit = units.CANONICAL_UNITS[variable]
+        written = [w for w, u in units._ALIASES.items() if u == unit] + [w for w, u in units._CONVERTERS if u == unit]
+        for original_unit in written:
+            for original in (250000.0, 1.7, 0.0):
+                value, _ = units.to_canonical(variable, original, original_unit)
+                row = _condition(scene_id, variable=variable, unit=unit, value=value, original_value=original,
+                                 original_unit=original_unit)
+                _insert(conn, "scene_condition", row)
+                conn.rollback()
+                with pytest.raises(psycopg.errors.CheckViolation) as refused:
+                    _insert(conn, "scene_condition", {**row, "value": value * 1.000001 + 1e-6})
+                conn.rollback()
+                assert refused.value.diag.constraint_name == "scene_condition_conversion", (variable, original_unit)
+            tried.add((original_unit, unit))
+    assert tried >= {("ft^3/s", "m3/s"), ("ft3/s", "m3/s"), ("m3/s", "m3/s"), ("m", "m"), ("m/s", "m/s")}

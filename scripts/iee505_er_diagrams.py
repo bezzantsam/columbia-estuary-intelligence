@@ -6,6 +6,7 @@
 
 The tables, columns, types, keys and lines come from the catalog of a migrated database. Only two
 things are chosen here: which columns the two printed diagrams show, and the words on the lines.
+PK, FK and UK mark every column of a key; UK is a unique key that is not the primary key.
 A foreign key without words stops the script, so a new one cannot be left out unseen.
 ``tests/pg/test_er_diagrams.py`` compares the committed files with the schema.
 """
@@ -86,16 +87,22 @@ _KEYS = """
 SELECT k.contype::text, c.relname, p.relname,
        ARRAY(SELECT attname::text FROM pg_attribute WHERE attrelid = k.conrelid AND attnum = ANY(k.conkey))
   FROM pg_constraint k JOIN pg_class c ON c.oid = k.conrelid LEFT JOIN pg_class p ON p.oid = k.confrelid
- WHERE k.connamespace = 'cei'::regnamespace AND k.contype IN ('p', 'f', 'u')
+ WHERE k.connamespace = 'cei'::regnamespace AND k.contype IN ('p', 'f')
  ORDER BY c.relname, p.relname"""
+# Read from the indexes, so that a unique index without a constraint counts too.
+_UNIQUE = """
+SELECT c.relname, ARRAY(SELECT attname::text FROM pg_attribute WHERE attrelid = c.oid AND attnum = ANY(x.indkey::int2[]))
+  FROM pg_index x JOIN pg_class c ON c.oid = x.indrelid
+ WHERE c.relnamespace = 'cei'::regnamespace AND x.indisunique AND NOT x.indisprimary
+ ORDER BY x.indexrelid"""
 
 
 def _type(name: str) -> str:
     return TYPES.get(name, name).replace("[]", "_list").replace(" ", "_")
 
 
-def _schema(conn) -> tuple[dict, dict, dict, list]:
-    """Columns ``{table: [(name, type)]}``, primary and foreign key columns by table, and the lines."""
+def _schema(conn) -> tuple[dict, dict, dict, dict, list]:
+    """Columns ``{table: [(name, type)]}``, primary, foreign and unique keys by table, and the lines."""
     columns: dict[str, list] = {}
     for table, name, kind in conn.execute(_COLUMNS):
         columns.setdefault(table, []).append((name, _type(kind)))
@@ -111,16 +118,22 @@ def _schema(conn) -> tuple[dict, dict, dict, list]:
             raise SystemExit(f"no words for the foreign key {parent} -> {child}: add them to WORDS")
         end = "o|" if set(names) == primary[child] else "o{"           # one child row at most, or many
         lines.append((parent, child, end))
-    return columns, primary, foreign, lines
+    unique: dict[str, list] = {}
+    for table, names in conn.execute(_UNIQUE):
+        unique.setdefault(table, []).append(set(names))
+    return columns, primary, foreign, unique, lines
 
 
-def _entity(table: str, shown, columns, primary, foreign) -> list[str]:
+def _entity(table: str, shown, columns, primary, foreign, unique) -> list[str]:
     rows = [f"    {table} {{"]
+    names = {name for name, _ in columns[table]} if shown is ALL else set(shown)
+    whole = {name for key in unique.get(table, ()) if key <= names for name in key}      # half a key says nothing
     if shown is not ALL and set(shown) - {name for name, _ in columns[table]}:
         raise SystemExit(f"{table} has no column {sorted(set(shown) - {name for name, _ in columns[table]})}")
     for name, kind in columns[table]:
         if shown is ALL or name in shown:
-            marks = [mark for mark, keys in (("PK", primary), ("FK", foreign)) if name in keys.get(table, ())]
+            marks = [mark for mark, keys in (("PK", primary.get(table, ())), ("FK", foreign.get(table, ())), ("UK", whole))
+                     if name in keys]
             rows.append(f"        {kind} {name}" + (" " + ", ".join(marks) if marks else ""))
     return rows + ["    }"]
 
@@ -134,7 +147,7 @@ def _head(layout: str, direction: str) -> list[str]:
 
 
 def _diagram(tables: dict, schema, layout: str = "elk", direction: str = "TB") -> str:
-    columns, primary, foreign, lines = schema
+    columns, primary, foreign, unique, lines = schema
     out = _head(layout, direction)
     order = list(tables)                      # the layout follows the order of the lines
     drawn = [line for line in lines if line[0] in tables and line[1] in tables]
@@ -143,24 +156,24 @@ def _diagram(tables: dict, schema, layout: str = "elk", direction: str = "TB") -
     if {"raw_file", "observation"} <= set(tables):
         out.append(BY_HASH)
     for table, shown in tables.items():
-        out += _entity(table, shown, columns, primary, foreign)
+        out += _entity(table, shown, columns, primary, foreign, unique)
     return "\n".join(out) + "\n"
 
 
 # ``observation`` repeats these on every reading although they do not depend on its time. The words say what
-# fixes them (DATA_MODEL.md section 5.11).
+# fixes them (DATA_MODEL.md section 5.11). ``source_id`` is part of the key; the foreign key to the run fixes it as well.
 SERIES_KEY = ["source_id", "dataset", "station_id", "variable", "aggregation"]
 REPEATED = {"time_basis": "fixed by the series", "vertical_datum": "fixed by the series",
             "depth_m": "fixed by dataset, station", "unit": "fixed by variable", "latitude": "fixed by station",
-            "longitude": "fixed by station", "data_origin": "fixed by ingest_run"}
+            "longitude": "fixed by station", "data_origin": "fixed by ingest_run", "source_id": "also fixed by ingest_run"}
 IN_SERIES = ["time_basis", "vertical_datum", "depth_m"]
 
 
 def _observation_by_series(schema) -> str:
     """The table as built, and beside it the two tables of a more normalized design."""
-    columns, primary, foreign, _ = schema
+    columns, primary, foreign, unique, _ = schema
     kinds = dict(columns["observation"])
-    built = _entity("observation", ALL, columns, primary, foreign)[1:]
+    built = _entity("observation", ALL, columns, primary, foreign, unique)[1:]
     built = [f'{row} "{REPEATED[row.split()[1]]}"' if len(row.split()) > 1 and row.split()[1] in REPEATED else row
              for row in built]
     in_series = SERIES_KEY + IN_SERIES
@@ -169,8 +182,8 @@ def _observation_by_series(schema) -> str:
         *_head("elk", "LR"), '    observation }o..|| series : "would split into"', '    series ||--o{ reading : "has"',
         '    observation["observation (built)"] {', *built,
         '    series["series (not built)"] {', "        bigint series_id PK",
-        *(f"        {kinds[name]} {name}" + (" FK" if name in ("source_id", "station_id", "variable") else "")
-          for name in in_series), "    }",
+        *(f"        {kinds[name]} {name}" + (" FK, UK" if name in ("source_id", "station_id", "variable") else
+                                             " UK" if name in SERIES_KEY else "") for name in in_series), "    }",
         '    reading["reading (not built)"] {', "        bigint series_id PK, FK",
         "        timestamptz timestamp_utc PK",
         *(f"        {kind} {name}" + (" FK" if name == "run_id" else "") for name, kind in columns["observation"]

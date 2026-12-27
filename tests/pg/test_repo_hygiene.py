@@ -25,9 +25,9 @@ import pytest
 
 REPO_ROOT = Path(__file__).resolve().parents[2]
 DOCS = REPO_ROOT / "docs" / "iee505"
-WORKING_PAPERS = DOCS / "working-papers"      # dated records; the documents to read and grade are DOCS/*.md
+HISTORY = REPO_ROOT / "docs" / "history"      # dated records, outside the folder that is handed in
 # The files this project added (the scan scope given in the test brief).
-SCOPE_PREFIXES = ("db/", "docs/iee505/", "src/estuary_intelligence/pg/", "tests/pg/")
+SCOPE_PREFIXES = ("db/", "docs/iee505/", "docs/history/", "src/estuary_intelligence/pg/", "tests/pg/")
 SCOPE_FILES = ("scripts/pg_local.sh", "pyproject.toml")
 PG_CODE_PREFIXES = ("src/estuary_intelligence/pg/", "tests/pg/")
 
@@ -323,7 +323,7 @@ FEATURE_TERMS = re.compile(r"\b(features?|prox(y|ies)|reflectance|ndwi|red[/\s-]
                            r"imagery|pixels?)\b", re.IGNORECASE)
 INLINE_CODE = re.compile(r"`[^`\n]*`")
 # Reviewed exceptions: "validated" used for an input check on a timestamp, nothing to do with features.
-#   docs/iee505/working-papers/API_ACCESS.md  "validated by `provenance.acquisition_timestamp_utc`"
+#   docs/history/API_ACCESS.md  "validated by `provenance.acquisition_timestamp_utc`"
 #   docs/iee505/DATA_MODEL.md  "(validated by **prov** `acquisition_timestamp_utc`)"
 REVIEWED_PHRASES = [re.compile(r"validated by (\*\*prov\*\* )?`(provenance\.)?acquisition_timestamp_utc`")]
 
@@ -392,8 +392,8 @@ def test_the_claim_scan_catches_a_claim_and_passes_a_caveat():
 
 
 def test_deliverable_documents_make_no_affirmative_feature_claim():
-    """AC-27 text scan over every document, the working papers too. A manual review is still required."""
-    documents = sorted(DOCS.rglob("*.md"))
+    """AC-27 text scan over every document, the dated records too. A manual review is still required."""
+    documents = [*sorted(DOCS.rglob("*.md")), *sorted(HISTORY.glob("*.md"))]
     assert len(documents) >= 5
     findings = []
     for path in documents:
@@ -452,7 +452,7 @@ UNVALIDATED_STATEMENT = re.compile(r"\bunvalidated\b[^.\n]{0,80}\bprox(y|ies)\b|
 
 
 def _documents_that_mention_features() -> list[Path]:
-    return [path for path in sorted(DOCS.rglob("*.md"))
+    return [path for path in [*sorted(DOCS.rglob("*.md")), *sorted(HISTORY.glob("*.md"))]
             if MENTIONS_SCENE_FEATURES.search(path.read_text(encoding="utf-8"))]
 
 
@@ -571,7 +571,7 @@ def test_every_acceptance_criterion_covers_known_requirements_and_every_requirem
 def test_every_test_cited_in_the_documents_exists():
     """AC-29: each ``tests/...py::test_name`` cited is a test function in that file.
 
-    The working papers are records of their date, so a test they name may have been renamed since.
+    The dated records are left out: a test they name may have been renamed since.
     """
     assert len(set(NODE_ID.findall(TRACEABILITY.read_text(encoding="utf-8")))) >= 30
     missing = [f"{document.name}: {path}::{name}" for document in sorted(DOCS.glob("*.md"))
@@ -590,18 +590,19 @@ def test_acceptance_criteria_cited_in_the_matrix_exist():
 
 GRADED = {"README.md", "REQUIREMENTS.md", "DATA_MODEL.md", "ARCHITECTURE.md", "API_REFERENCE.md", "TRACEABILITY.md",
           "TEST_RESULTS.md", "REPORT_DRAFT.md", "DEMO.md"}
+APPENDIX = "working-papers/COLUMN_DICTIONARY.md"
 # A file named in the text: a Markdown link target, or a path in backticks that ends in a known suffix.
 _LINK = re.compile(r"\]\((?!https?://|#)([^)#\s]+)(?:#[^)]*)?\)")
 _NAMED_DOCUMENT = re.compile(r"`((?:[\w.\-]+/)*[\w.\-]+\.(?:md|mmd))`")
 
 
 def test_the_documents_to_grade_are_a_small_fixed_set():
-    """Everything else is a working paper. Adding a page here is a decision, so it changes this test."""
-    assert {path.name for path in DOCS.glob("*.md")} == GRADED
+    """Beside them stands the appendix of the data model. Adding a page here is a decision, so it changes this test."""
+    assert {path.relative_to(DOCS).as_posix() for path in DOCS.rglob("*.md")} == GRADED | {APPENDIX}
 
 
-def test_every_working_paper_says_first_that_it_is_a_dated_record():
-    papers = sorted(WORKING_PAPERS.glob("*.md"))
+def test_every_record_in_the_history_says_first_that_it_is_a_dated_record():
+    papers = sorted(HISTORY.glob("*.md"))
     assert len(papers) >= 5
     for path in papers:
         first = path.read_text(encoding="utf-8").splitlines()[0]

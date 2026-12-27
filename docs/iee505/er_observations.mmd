@@ -30,8 +30,8 @@ erDiagram
         text data_origin
     }
     variable {
-        text variable PK
-        text canonical_unit
+        text variable PK, UK
+        text canonical_unit UK
         float8 plausible_min
         float8 plausible_max
     }
@@ -78,12 +78,12 @@ erDiagram
         text run_id FK
     }
     ingest_run {
-        text run_id PK
-        text source_id FK
+        text run_id PK, UK
+        text source_id FK, UK
         text mode
         timestamptz started_at_utc
         text status
-        text data_origin
+        text data_origin UK
     }
     sqlite_copy {
         text run_id PK, FK

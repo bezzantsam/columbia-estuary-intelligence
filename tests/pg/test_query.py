@@ -138,7 +138,7 @@ def _tide_filter_results(url: str) -> dict:
 
 
 def test_tide_direction_defaults_to_the_water_level_station_and_another_only_by_tide_station_id(scratch_url):
-    """FR-20 (working-papers/VERIFICATION.md M-5): one scene, two tide stations whose recorded directions DIFFER.
+    """FR-20 (docs/history/VERIFICATION.md M-5): one scene, two tide stations whose recorded directions DIFFER.
 
     Without ``tide_station_id`` the filter tests the direction at the station of the scene's
     water-level condition and nothing else; the other station's direction counts only when

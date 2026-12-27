@@ -120,6 +120,24 @@ def test_the_page_never_writes_text_from_the_api_as_html(app):
 
 # ----------------------------------------------------------------- the two built pages
 
+def header(app) -> str:
+    return re.search(r"</h1>(.*?)<noscript>", call(app, "/app").text, re.DOTALL).group(1)
+
+
+@pytest.mark.parametrize("path, name", BUILT.items())
+def test_the_header_links_only_to_pages_that_are_built(app, pages, path, name):
+    other = next(p for p in BUILT if p != path)
+    assert header(app).count("<a ") == 3 and "not built" not in header(app)
+    (pages / name / "index.html").unlink()                       # looked up for each request, not when the server starts
+    text = header(app)
+    assert f'href="{path}"' not in text and f'href="{other}"' in text and 'href="/openapi.json"' in text
+    label = {"dashboard": "Dashboard", "plume": "Satellite images"}[name]
+    assert re.search(rf"<summary>{label}: not built yet</summary>", text)
+    assert f"<code>{COMMANDS[path]}</code>" in text              # how to build it, one click away
+    (pages / name / "index.html").write_text("built", encoding="utf-8")
+    assert f'<a href="{path}">{label}</a>' in header(app)
+
+
 @pytest.mark.parametrize("path, name", BUILT.items())
 def test_a_built_page_is_served_and_its_link_leads_to_the_other_route(app, path, name):
     response = call(app, path)

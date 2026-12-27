@@ -3,7 +3,7 @@
 Reads the Sentinel-2 record (schema 1.1 or 1.2, ``first_scene_sentinel.py``) and the PlanetScope
 record (schema 1.0, ``first_scene.py``) and writes ``scene``, ``scene_check``,
 ``scene_feature``, ``scene_condition`` and ``scene_tide_change`` exactly as mapped in
-``docs/iee505/DATA_MODEL.md`` sections 3.8-3.12.
+``docs/iee505/working-papers/COLUMN_DICTIONARY.md`` sections 3.8-3.12.
 
 Rules:
 
@@ -54,7 +54,7 @@ DEFAULT_SCENE_DIR = REPO_ROOT / "results" / "first_scenes"
 REVIEWS_FILE = REPO_ROOT / "results" / "scene_reviews.jsonl"
 
 # first_scene_sentinel.TIDE_LOOKBACK_HOURS / TIDE_MATCH_MINUTES: an error entry of
-# tide_context omits them (DATA_MODEL.md 3.12). A test keeps these equal to that module.
+# tide_context omits them (COLUMN_DICTIONARY.md 3.12). A test keeps these equal to that module.
 TIDE_LOOKBACK_HOURS = 3
 TIDE_MATCH_MINUTES = 10
 
@@ -445,7 +445,7 @@ def parse_scene_record(record: Any, *, record_path: str | None = None, record_sh
         _fail(f"record.mode is {mode!r}; expected one of {RECORD_MODES}")
     provider = record.get("provider")
     if provider is None and isinstance(record.get("scene_provenance"), dict):
-        provider = "planetscope"     # first_scene.py writes no provider key (DATA_MODEL.md 3.8)
+        provider = "planetscope"     # first_scene.py writes no provider key (COLUMN_DICTIONARY.md 3.8)
     if provider not in ("sentinel-2-l2a", "planetscope"):
         _fail(f"unknown provider {provider!r}: expected 'sentinel-2-l2a', or a PlanetScope record "
               "with a scene_provenance object")
@@ -480,6 +480,9 @@ def parse_scene_record(record: Any, *, record_path: str | None = None, record_sh
     review_status = (review_note or "pending").split(":", 1)[0].strip()
     if review_status not in REVIEW_STATES:
         _fail(f"usability.manual_review starts with {review_status!r}; expected one of {REVIEW_STATES}")
+    if review_status != "pending":       # a record has no review time, and a decision needs one (migration 0012)
+        review_note = f'pending: the record file says "{review_note}" and not when; decide with pg review'
+        review_status = "pending"
 
     catalog = _obj(record, "catalog", "record", required=False) or {}
     request_meta = {k: v for k, v in request.items() if k != "aoi"}
@@ -671,6 +674,8 @@ def read_reviews(path: Path) -> dict[tuple[str, str], dict]:
             review = {key: _text(entry, key, "review", required=True)
                       for key in ("provider", "provider_scene_id", "record_sha256", "status")}
             review["note"] = _text(entry, "note", "review", required=review["status"] != "pending")
+            if review["status"] != "pending" and not review["note"].strip():
+                _fail("review.note is blank")
             review["reviewed_at_utc"] = _stamp(entry, "reviewed_at_utc", "review", required=True)
             if review["status"] not in REVIEW_STATES:
                 _fail(f"review.status is {review['status']!r}")

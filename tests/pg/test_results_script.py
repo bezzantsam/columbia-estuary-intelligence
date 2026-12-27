@@ -147,6 +147,19 @@ def test_the_text_around_the_output_names_documents_that_exist_and_counts_no_ski
     assert not re.search(r"thirteen|fourteen|14th|one more result", written, re.IGNORECASE)
 
 
+def test_the_counts_per_file_cover_every_test_file_that_the_matrix_cites(script, monkeypatch, tmp_path):
+    """A requirement whose test file is not listed would have no recorded result of its own."""
+    runner = _stubbed(script, monkeypatch, tmp_path, "")
+    assert script.main() == 0
+    written = (tmp_path / script.RESULTS_FILE).read_text(encoding="utf-8")
+    listed, = re.findall(r"^\.venv/bin/python -m pytest (.+) -v$", written, re.MULTILINE)
+    assert any(f"-m pytest {listed} -v" in command for command in runner.commands)      # the text is what ran
+    matrix = (REPO_ROOT / "docs" / "iee505" / "TRACEABILITY.md").read_text(encoding="utf-8")
+    cited = set(re.findall(r"`(tests/[\w/]+\.py)::", matrix))
+    assert len(cited) >= 10
+    assert [name for name in sorted(cited) if not name.startswith(tuple(listed.split()))] == []
+
+
 def test_a_tree_changed_by_the_runs_is_not_written(script, monkeypatch, tmp_path):
     runner = _stubbed(script, monkeypatch, tmp_path, "")
     calls = {"n": 0}

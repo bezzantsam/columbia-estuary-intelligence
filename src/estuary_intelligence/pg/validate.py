@@ -14,17 +14,18 @@ Checks marked *error* fail the command; checks marked *warning* are reported and
 * ``scenes_missing_expected_conditions`` (error): every scene, of either provider, has a
   ``scene_condition`` row for each variable in :data:`EXPECTED_CONDITION_VARIABLES`. Both
   record writers call the same ``collect_station_context``, which always writes the four
-  ``station_context`` entries (docs/iee505/DATA_MODEL.md section 3.11, the record_key
-  table). ``wind_direction`` and ``wind_gust`` are fields of the wind entry and are not
+  ``station_context`` entries (``docs/iee505/working-papers/COLUMN_DICTIONARY.md`` section 3.11,
+  the record_key table). ``wind_direction`` and ``wind_gust`` are fields of the wind entry and are not
   required: their rows exist only if the loader writes them.
 * ``matched_conditions_null_or_beyond_tolerance`` (error) and
-  ``unmatched_conditions_with_value`` (error): the two matching rules of section 3.11.
+  ``unmatched_conditions_with_value`` (error): the two matching rules of DATA_MODEL.md section 3.11.
 * ``values_outside_hard_ranges`` (error): the CHECK ranges of the schema, re-tested in SQL
   (fractions in 0..1, wind direction 0..360, non-negative wind and filtered discharge,
   NDWI in -1..1, reflectance in (0, 1.5], offsets >= 0, no NaN or Infinity).
 * ``condition_unit_conversion_mismatch`` (error): a discharge stored in m3/s with an
   original value in ft^3/s must equal ``original * 0.028316846592`` (section 3.11); a value
-  in the same unit, or in degrees true for deg_true, must equal the original.
+  in the same unit, or in degrees true for deg_true, must equal the original. A pair of units
+  without a rule is reported as well, and so is an original value without its unit or the reverse.
 * ``usability_flag_disagrees_with_checks`` (error): ``usable_by_automated_criteria`` must
   equal "all recorded checks passed", and must be NULL when no check is recorded.
 * ``fetched_observations_without_raw_file`` (error) and
@@ -47,11 +48,11 @@ Checks marked *error* fail the command; checks marked *warning* are reported and
 
 With ``--records-dir`` (every ``first_scene_record.json`` below the directory), four more
 error checks compare the database with its inputs. The JSON is read here, independently of
-the scene loader, with the field mapping of DATA_MODEL.md sections 3.8-3.12:
+the scene loader, with the field mapping of COLUMN_DICTIONARY.md sections 3.8-3.12:
 
 * ``record_files_vs_scenes``: every record file has exactly one scene row, every scene row
-  that names a record file corresponds to a file found, and the stored ``record_sha256``
-  equals the SHA-256 of the file.
+  that names a record file corresponds to a file found below the directory or where the row says
+  it is, and the stored ``record_sha256`` equals the SHA-256 of the file.
 * ``record_scene_fields``, ``record_feature_values``, ``record_condition_values``: stored
   acquisition time, cloud cover, usability, features, conditions and tide change equal the
   JSON. Discharge is converted ft^3/s -> m3/s with the factor above; Sentinel cloud cover
@@ -69,6 +70,7 @@ import json
 import os
 from pathlib import Path
 import re
+import shlex
 import sys
 
 from . import DATABASE_URL_ENV
@@ -78,9 +80,10 @@ from .store import PgStoreError, require_review_time
 FT3S_TO_M3S = 0.028316846592      # exact; ingest/units.py FT3S_TO_M3S, DATA_MODEL.md section 3.11
 NUMERIC_TOLERANCE = 1e-9
 RECORD_FILE_NAME = "first_scene_record.json"
+REPO_ROOT = Path(__file__).resolve().parents[3]          # a stored record_path is relative to it
 MAX_EXAMPLES = 5
 
-# station_context key -> canonical variable (DATA_MODEL.md section 3.11).
+# station_context key -> canonical variable (COLUMN_DICTIONARY.md section 3.11).
 RECORD_KEY_VARIABLES = {
     "noaa_water_level": "water_level",
     "noaa_wind": "wind_speed",
@@ -127,6 +130,7 @@ class CheckResult:
     offending: int
     description: str
     examples: list[str] = field(default_factory=list)
+    ways_out: list[str] = field(default_factory=list)     # one line each: the scenes, and what to do
 
     @property
     def passed(self) -> bool:
@@ -224,15 +228,18 @@ _SQL_CHECKS: tuple[tuple[str, str, str, str], ...] = (
             WHERE plausible_min IN ('NaN', 'Infinity', '-Infinity') OR plausible_max IN ('NaN', 'Infinity', '-Infinity')
         ) x ORDER BY 1"""),
     ("condition_unit_conversion_mismatch", "error",
-     "conditions whose canonical value does not equal the original value converted (ft^3/s x 0.028316846592) "
-     "or copied (same unit, or degrees true as deg_true)", """
+     "conditions whose canonical value does not equal the original value converted (ft^3/s x 0.028316846592, "
+     "ft x 0.3048, cm/s / 100) or copied (same unit, or degrees true as deg_true), or that have only one of the "
+     "original value and its unit", """
         SELECT 'scene_id ' || c.scene_id || ' ' || c.variable
         FROM cei.scene_condition c
-        WHERE c.value IS NOT NULL AND c.original_value IS NOT NULL AND (
-              ((c.original_unit = c.unit OR (c.original_unit = 'degrees true' AND c.unit = 'deg_true'))
-               AND c.value <> c.original_value)
-           OR (c.original_unit IN ('ft^3/s', 'ft3/s') AND c.unit = 'm3/s'
-               AND abs(c.value - c.original_value * 0.028316846592) > 1e-9 * greatest(abs(c.value), 1.0)))
+        LEFT JOIN (VALUES ('ft^3/s', 'm3/s', 0.028316846592::float8), ('ft3/s', 'm3/s', 0.028316846592),
+                          ('ft', 'm', 0.3048), ('cm/s', 'm/s', 0.01))
+             AS f(original_unit, unit, factor) ON (f.original_unit, f.unit) = (c.original_unit, c.unit)
+        WHERE NOT (c.original_value IS NULL AND c.original_unit IS NULL) AND NOT coalesce(
+              (c.original_unit = c.unit OR (c.original_unit = 'degrees true' AND c.unit = 'deg_true'))
+               AND c.value = c.original_value
+           OR abs(c.value - c.original_value * f.factor) <= 1e-9 * greatest(abs(c.value), 1.0), false)
         ORDER BY 1"""),
     ("usability_flag_disagrees_with_checks", "error",
      "scenes whose usable_by_automated_criteria differs from 'all recorded checks passed', or has no check", """
@@ -381,8 +388,12 @@ def _to_canonical(value, unit):
 
 def read_records(records_dir: Path) -> tuple[list[dict], list[str]]:
     """Parse every record file below ``records_dir``. Returns ``(records, unreadable)``."""
+    return _read_files(sorted(Path(records_dir).rglob(RECORD_FILE_NAME)))
+
+
+def _read_files(paths: list[Path]) -> tuple[list[dict], list[str]]:
     records, unreadable = [], []
-    for path in sorted(Path(records_dir).rglob(RECORD_FILE_NAME)):
+    for path in paths:
         data = path.read_bytes()
         try:
             record = json.loads(data.decode("utf-8"))
@@ -443,9 +454,8 @@ def _scene_field_problems(item: dict, scene: dict) -> list[str]:
     expect("clear_water_fraction", scene["clear_water_fraction"], usability.get("clear_water_fraction"))
     expect("usable_by_automated_criteria", scene["usable_by_automated_criteria"],
            usability.get("usable_by_automated_criteria"))
-    review = usability.get("manual_review")
-    if isinstance(review, str) and scene["manual_reviewed_at_utc"] is None:      # else a person set it with `pg review`
-        expect("manual_review_status", scene["manual_review_status"], review.split(":", 1)[0].strip())
+    if scene["manual_review_status"] != "pending" and scene["manual_reviewed_at_utc"] is None:
+        problems.append(f"{label} is {scene['manual_review_status']} without a review time")
     checks = usability.get("checks") or {}
     if scene["_checks"] != {name: bool(passed) for name, passed in checks.items()}:
         problems.append(f"{label} usability checks differ from the record")
@@ -539,13 +549,40 @@ def _condition_problems(item: dict, scene: dict) -> list[str]:
     return problems
 
 
+def _way_out(path: Path | None, *, found: bool) -> str:
+    """What to do about scenes (``{}``) that differ from their record in the file ``path``, or whose record is not there."""
+    folder = os.path.relpath(path.parent, REPO_ROOT) if path else "a file without a name"
+    if found:
+        return ("differ from their record file: {}. Load it again: CEI_DATABASE_URL=\"$(scripts/pg_local.sh url)\" "
+                f".venv/bin/python -m estuary_intelligence.pg load-scenes {shlex.quote(folder)}")
+    known = [place for place in ("outputs/first_scene_dry_run", "results/first_scenes") if folder.startswith(place)]
+    gone = f"are stored, but their record file is no longer in {(known or [folder])[0]}: {{}}. "      # one line for all of them
+    if folder.startswith("outputs/first_scene_dry_run"):
+        return gone + ("To make it again, run the export line of docs/iee505/README.md section 4, then both commands of "
+                       "its section 8.")
+    if folder.startswith("results/first_scenes"):   # git has these; the file with the reviews, beside them, must stay as it is
+        return gone + "Run: git switch main (and if it is missing there too: git restore results/first_scenes)"
+    return gone + "Make it again and load it with load-scenes."
+
+
 def _record_checks(conn, records_dir: Path) -> list[CheckResult]:
     records, unreadable = read_records(records_dir)
-    files_problems = [f"unreadable record {path}" for path in unreadable]
+    files_problems = []
     if not records and not unreadable:
         files_problems.append(f"no {RECORD_FILE_NAME} found below {records_dir}")
+    with conn.cursor() as cur:
+        cur.execute("SELECT provider, provider_scene_id, record_path FROM cei.scene WHERE record_sha256 IS NOT NULL "
+                    "ORDER BY provider, provider_scene_id")
+        loaded = cur.fetchall()
+    # A scene can also be loaded from another folder: it is compared with the file that its row names, if that is there.
+    found = {(item["provider"], item["scene_id"]) for item in records}
+    elsewhere = [REPO_ROOT / path for *key, path in loaded if tuple(key) not in found and path]
+    more, more_unreadable = _read_files([path for path in elsewhere if path.is_file()])
+    records += more
+    files_problems += [f"unreadable record {path}" for path in unreadable + more_unreadable]
     seen: dict[tuple[str, str], Path] = {}
     scene_problems, feature_problems, condition_problems = [], [], []
+    ways_out: dict[str, list[str]] = {}
     for item in records:
         key = (item["provider"], item["scene_id"])
         if key in seen:
@@ -556,28 +593,29 @@ def _record_checks(conn, records_dir: Path) -> list[CheckResult]:
         if scene is None:
             files_problems.append(f"{item['scene_id']} has a record file but no scene row")
             continue
+        fields, features, conditions = (find(item, scene) for find in
+                                        (_scene_field_problems, _feature_problems, _condition_problems))
         if scene["record_sha256"] != item["sha256"]:
             files_problems.append(f"{item['scene_id']} record_sha256 differs from the file")
-        scene_problems += _scene_field_problems(item, scene)
-        feature_problems += _feature_problems(item, scene)
-        condition_problems += _condition_problems(item, scene)
-    with conn.cursor() as cur:
-        # Scenes that say they came from a record file must have one in the directory.
-        cur.execute("SELECT provider, provider_scene_id FROM cei.scene WHERE record_sha256 IS NOT NULL "
-                    "ORDER BY provider, provider_scene_id")
-        for provider, scene_id in cur.fetchall():
-            if (provider, scene_id) not in seen:
-                files_problems.append(f"{scene_id} has a scene row loaded from a record but no file was found")
-        cur.execute("SELECT count(*) FROM cei.scene WHERE record_sha256 IS NOT NULL")
-        loaded = cur.fetchone()[0]
+        if scene["record_sha256"] != item["sha256"] or fields or features or conditions:
+            ways_out.setdefault(_way_out(item["path"].resolve(), found=True), []).append(item["scene_id"])
+        scene_problems += fields
+        feature_problems += features
+        condition_problems += conditions
+    for provider, scene_id, path in loaded:               # a scene that says it came from a record file must have one
+        if (provider, scene_id) not in seen:
+            files_problems.append(f"{scene_id} has a scene row loaded from a record but no file was found")
+            ways_out.setdefault(_way_out(REPO_ROOT / path if path else None, found=False), []).append(scene_id)
     files_description = (f"record files vs scene rows ({len(records)} record file(s) read, "
-                         f"{loaded} scene row(s) loaded from a record)")
+                         f"{len(loaded)} scene row(s) loaded from a record)")
 
     def result(name: str, description: str, problems: list[str]) -> CheckResult:
         return CheckResult(name, "error", len(problems), description, problems[:MAX_EXAMPLES])
 
+    files = result("record_files_vs_scenes", files_description, files_problems)
+    files.ways_out = [f"{len(scenes)} scene(s) {way.replace('{}', ', '.join(scenes), 1)}" for way, scenes in ways_out.items()]
     return [
-        result("record_files_vs_scenes", files_description, files_problems),
+        files,
         result("record_scene_fields", "stored scene fields that differ from the record JSON", scene_problems),
         result("record_feature_values", "stored feature values that differ from the record JSON", feature_problems),
         result("record_condition_values",
@@ -630,6 +668,8 @@ def run(args: argparse.Namespace) -> int:
         conn.close()
     for item in results:
         print(item.line())
+    for way_out in (way for item in results for way in item.ways_out):
+        print(f"NOTE: {way_out}")                         # scripts/cei start shows these lines as warnings
     failed = [item.name for item in results if item.failed]
     warned = [item.name for item in results if item.status == "WARN"]
     print(f"{len(results)} checks: {len(results) - len(failed) - len(warned)} passed, "

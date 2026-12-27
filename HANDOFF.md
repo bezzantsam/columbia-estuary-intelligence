@@ -5,9 +5,9 @@ For the next person or agent who works on this project. Read this page first, th
 ## Where it stands
 
 `main` is a working system and runs every day on the owner's Mac. It reads 16 public data sources into a SQLite store, copies
-them into PostgreSQL (schema `cei`), and serves a read-only API with web pages: scenes, observations, crab survey, dashboard, and
-the satellite pictures of the river mouth. The owner's copy holds 7,353,113 readings and 30 Sentinel-2 scenes. It is the term project
-for IEE 505. It is not on the internet: everything listens on 127.0.0.1.
+them into PostgreSQL (schema `cei`), and serves a read-only API with web pages: scenes, observations with the origin of each
+reading, crab survey, dashboard, and the satellite pictures of the river mouth. The owner's copy holds 7,353,113 readings and 30 Sentinel-2 scenes. It is the term project
+for IEE 505. It is not on the internet: everything listens on 127.0.0.1. No branch waits to be merged; start new work from `main`.
 
 Not done: no person has reviewed a scene yet, the image numbers are not validated, and no PlanetScope scene has been processed.
 
@@ -45,21 +45,6 @@ with `scripts/install_daily_update.sh`. Only one computer should run it with the
 The two built pages are not in git: `.venv/bin/python -m estuary_intelligence.plume_view` makes `/app/plume` (about 9 minutes, it
 downloads the pictures), `.venv/bin/python -m estuary_intelligence.ingest dashboard` makes `/app/dashboard`.
 
-## Work in progress
-
-An agent session on the owner's Mac is finishing these branches. **Leave them to it until this section is gone from `main`, and start
-new work from `main`.**
-
-| Branch | What it adds | State |
-|---|---|---|
-| `fix/database-rules` | Migration 0012: five rules that only Python kept are now kept by the database. One test runs every source through both stores. | Built, not reviewed |
-| `feature/page-lineage-filters` | Origin of a reading (run and raw file) on the page and in the API, more scene filters, a count of reviewed scenes, all 19 checks at the start, a review command that asks for the note | Being built |
-| `docs/last-round` | Course documents a quarter shorter, unique keys in the diagrams, old notes moved to `docs/history/` | Reviewed; seven wording fixes to come |
-| `integrate/2026-12-27d` | The three together. All 1,831 tests ran with `docs/last-round` alone merged: 1,828 passed, 3 skipped | Waits for the other two |
-
-Left after that: draw the diagrams again with migration 0012, update steps 1, 4 and 5 of `docs/iee505/DEMO.md` and the number of
-migrations in the documents, record `docs/iee505/TEST_RESULTS.md` again with `scripts/iee505_test_results.py`, merge.
-
 ## Taking it live on the internet
 
 Nobody has done this yet. What is known:
@@ -95,7 +80,7 @@ Get the owner's yes for the host, its cost, and which data goes public before th
 - One branch per change, a pull request, three green checks (`postgres-tests`, `tests (3.11)`, `tests (3.12)`), then merge.
 - Tests: `scripts/pg_local.sh start`, then `CEI_TEST_DATABASE_URL="$(scripts/pg_local.sh url)" .venv/bin/python -m pytest -q`. They
   create and drop databases of their own. Without that variable the database tests are skipped or use port 55432.
-- Never edit a migration that is on `main` (0001 to 0011). They are applied to the owner's database. Add the next number.
+- Never edit a migration that is on `main` (0001 to 0012). They are applied to the owner's database. Add the next number.
 - On the owner's Mac, do not build in the folder that runs the system. Use a clone or a worktree with other ports.
 - Real data only. Generated rows are for tests and are never shown as observations.
 - Only the owner marks a scene as reviewed (`pg review`).

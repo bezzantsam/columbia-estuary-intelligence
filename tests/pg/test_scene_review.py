@@ -10,18 +10,22 @@ import fcntl
 import hashlib
 import json
 import os
+import pty
 import resource
+import select
 import shlex
+import shutil
+import signal
 import subprocess
 import sys
+import termios
 import threading
 import time
 
 import pytest
 
 from estuary_intelligence.pg import api, cli, scenes, validate
-from estuary_intelligence.pg.query import connect_readonly
-from estuary_intelligence.pg.scenes import load_scene_records
+from estuary_intelligence.pg.scenes import load_scene_records, review_scene
 from estuary_intelligence.pg.store import PgStore, describe, iso_z
 
 from ._readlayer_fixtures import call
@@ -94,17 +98,44 @@ def test_loading_the_same_record_again_keeps_the_review(pg_url, pg_store, record
     assert report.ok and report.reviews_outdated == []
 
 
-def test_a_status_set_by_hand_also_survives_loading_the_same_record(pg_store, record):
-    pg_store.db.execute("UPDATE cei.scene SET manual_review_status = 'rejected', manual_review_note = 'TEST by hand'")
-    pg_store.db.commit()
-    load_scene_records(record, pg_store)
-    assert _stored(pg_store.db)[:3] == ("rejected", "TEST by hand", None)
+@pytest.fixture
+def before_0012(database_factory):
+    """A store in a database of its own, where a decision can still lack its note or time."""
+    with PgStore(database_factory(True)) as store:
+        store.db.execute("ALTER TABLE cei.scene DROP CONSTRAINT scene_decision_has_note_and_time")
+        store.db.commit()
+        yield store
+
+
+def test_a_status_set_by_hand_before_0012_survives_loading_the_same_record(before_0012, tmp_path):
+    store, record = before_0012, _copy_scene(WIND_MATCHED, tmp_path / "records")
+    assert load_scene_records(record, store).ok
+    store.db.execute("UPDATE cei.scene SET manual_review_status = 'rejected', manual_review_note = 'TEST by hand'")
+    store.db.commit()
+    load_scene_records(record, store)
+    assert _stored(store.db)[:3] == ("rejected", "TEST by hand", None)
     for text in ("TEST: other content", "TEST: a third content"):
         _change(record, text)
-        assert load_scene_records(record, pg_store).reviews_outdated == [WIND_MATCHED]
-        status, note, when, _ = _stored(pg_store.db)
+        assert load_scene_records(record, store).reviews_outdated == [WIND_MATCHED]
+        status, note, when, _ = _stored(store.db)
         assert status == "pending" and when is None
         assert "rejected, time not recorded" in note and note.endswith(": TEST by hand")
+
+
+def test_a_decision_written_in_a_record_file_does_not_count_and_is_not_lost(pg_url, pg_store, record, capsys):
+    """A record has no review time, so what it says is not a review. The scene loads as pending, with those words."""
+    content = _json(record)
+    content["usability"]["manual_review"] = "accepted: TEST clear"
+    record.write_text(json.dumps(content), encoding="utf-8")
+    for _ in range(2):
+        assert _load(pg_url, record) == 0
+        status, note, when, _ = _stored(pg_store.db)
+        assert (status, when) == ("pending", None) and note.startswith("pending: ")
+        assert "accepted: TEST clear" in note and "pg review" in note
+    assert _review(pg_url, PROVIDER, WIND_MATCHED, "--status", "accepted", "--note", NOTE) == 0
+    assert _load(pg_url, record) == 0 and _stored(pg_store.db)[:2] == ("accepted", NOTE)
+    capsys.readouterr()
+    assert cli.main(["validate", "--records-dir", str(record.parents[1]), "--database-url", pg_url]) == 0
 
 
 def test_a_changed_record_makes_the_scene_pending_and_keeps_the_earlier_review_in_the_note(
@@ -181,9 +212,10 @@ def test_the_page_tells_the_four_states_of_a_review_apart(pg_url, pg_store, reco
         address, python, dash_m, module, *arguments = shlex.split(command)
         assert (address, python, dash_m, module) == (
             "CEI_DATABASE_URL=$(scripts/pg_local.sh url)", ".venv/bin/python", "-m", "estuary_intelligence.pg")
-        assert cli.main([*arguments, "--database-url", pg_url]) == 2                   # copied without a note: refused
+        assert "--note" not in arguments                                               # the program asks for it
+        assert cli.main([*arguments, "--database-url", pg_url]) == 2                   # and refuses without a terminal
         assert not reviews_file.exists() and _stored(pg_store.db)[0] == "pending"
-    assert cli.main([*arguments[:-1], NOTE, "--database-url", pg_url]) == 0
+    assert cli.main([*arguments, "--note", NOTE, "--database-url", pg_url]) == 0
     time_shown = f"{_stored(pg_store.db)[2]:%Y-%m-%d %H:%M} UTC"
     reviewed = shown()
     assert reviewed["list"] == "Rejected" and "rejected it" in reviewed["detail"]
@@ -196,6 +228,119 @@ def test_the_page_tells_the_four_states_of_a_review_apart(pg_url, pg_store, reco
     assert _review(pg_url, PROVIDER, WIND_MATCHED, "--status", "pending") == 0
     taken_back = shown()
     assert taken_back["list"] == "Due again" and "a person set it to pending" in taken_back["detail"]
+    _review(pg_url, PROVIDER, WIND_MATCHED, "--status", "pending", "--note", NOTE)
+    _change(record, "TEST: once more")
+    load_scene_records(record, pg_store)
+    both = shown()
+    assert both["list"] == "Due again" and "The earlier review" not in both["detail"]
+    assert "a person set it to pending" in both["detail"] and "record changed after that" in both["detail"]
+    assert both["detail"].endswith(f"Their note: {NOTE}")
+
+
+# ----------------------------------------------------------------- the note that the command asks for
+
+def _listen_to_ctrl_c() -> None:
+    """In the new process: the terminal is its own, and Ctrl-C counts even when the tests run in the background."""
+    fcntl.ioctl(0, termios.TIOCSCTTY, 0)
+    signal.signal(signal.SIGINT, signal.SIG_DFL)
+
+
+# In place of the shell: runs the command, then writes what the shell would read next to a file, half a line included.
+_SHELL = ("import os, select, subprocess, sys, termios, tty; code = subprocess.call(sys.argv[2:]); tty.setcbreak(0, termios.TCSANOW);"
+          "left = os.read(0, 4096) if select.select([0], [], [], 0.5)[0] else b''; open(sys.argv[1], 'wb').write(left); sys.exit(code)")
+
+
+def _in_a_terminal(tmp_path, url, answer: bytes, *arguments, before=b"", shell=False) -> tuple[int, str]:
+    """Run ``pg review`` in a terminal of its own and type ``answer`` when it asks. Returns exit code and screen.
+
+    ``before`` is in the terminal when the command starts. With ``shell``, the file ``left`` gets what a shell would read next.
+
+    Ctrl-C is pressed again after a silence, as a person would: Python can miss one in the moment it starts to wait.
+    """
+    keyboard, terminal = pty.openpty()
+    try:
+        os.write(keyboard, before)
+        process = subprocess.Popen(
+            [*([sys.executable, "-c", _SHELL, str(tmp_path / "left")] if shell else []),
+             sys.executable, "-m", "estuary_intelligence.pg", "review", PROVIDER, WIND_MATCHED, *arguments,
+             "--reviews-file", str(tmp_path / "reviews.jsonl"), "--database-url", url],
+            stdin=terminal, stdout=terminal, stderr=terminal, cwd=REPO_ROOT, start_new_session=True,
+            preexec_fn=_listen_to_ctrl_c,
+            env={**os.environ, "PYTHONPATH": str(REPO_ROOT / "src"), "TERM": "dumb"})
+        os.close(terminal)
+        screen, asked, silences = b"", False, 0
+        while True:
+            if not select.select([keyboard], [], [], 5)[0]:
+                silences += 1
+                if silences < 6:
+                    if asked and answer == b"\x03":
+                        os.write(keyboard, answer)
+                    continue
+                process.kill()
+                raise AssertionError(f"the command waits: {screen!r}")
+            try:
+                part = os.read(keyboard, 4096)
+            except OSError:                                         # how Linux says that the other end is closed
+                part = b""
+            if not part:
+                break
+            screen += part
+            if not asked and b"What did you see?" in screen:
+                asked = True                                        # a thread, because a long answer waits until it is read
+                threading.Thread(target=os.write, args=(keyboard, answer), daemon=True).start()
+        return process.wait(timeout=30), screen.decode("utf-8", "replace")
+    finally:
+        os.close(keyboard)
+
+
+def test_a_typed_note_is_stored_as_it_was_typed(tmp_path, pg_url, pg_store, record):
+    """In the command itself the shell changed these characters, or ran them."""
+    typed = """TEST: 5 % haze, it's "clear" $5 $(date) `date` \\ 3 °C; done!"""
+    code, screen = _in_a_terminal(tmp_path, pg_url, typed.encode() + b"\n", "--status", "accepted")
+    assert code == 0, screen
+    assert _stored(pg_store.db)[:2] == ("accepted", typed)
+    assert _lines(tmp_path / "reviews.jsonl")[0]["note"] == typed
+
+
+@pytest.mark.parametrize("answer", [b"\n", b"  \n", b"\x04", b"\x03"], ids=["enter", "spaces", "ctrl-d", "ctrl-c"])
+def test_an_empty_answer_records_nothing(tmp_path, pg_url, pg_store, record, answer):
+    before = _stored(pg_store.db)
+    code, screen = _in_a_terminal(tmp_path, pg_url, answer, "--status", "rejected")
+    assert code == 2 and "nothing is recorded" in screen and "Traceback" not in screen
+    assert _stored(pg_store.db) == before and not (tmp_path / "reviews.jsonl").exists()
+
+
+@pytest.mark.parametrize("answer", [
+    b"TEST: haze\ntouch pasted\n", b"TEST: haze\ntouch pasted", b"TEST: haze\r\ntouch pasted\r\n", b"TEST: haze\n\n\ntouch pasted\n",
+    b"TEST: haze\n" + b"touch pasted; " * 200 + b"\n"], ids=["two lines", "no end", "windows", "blank lines", "long"])
+def test_more_than_one_line_records_nothing_and_leaves_nothing_for_the_shell(tmp_path, pg_url, pg_store, record, answer):
+    """The shell ran the second line of a pasted note as a command."""
+    before = _stored(pg_store.db)
+    code, screen = _in_a_terminal(tmp_path, pg_url, answer, "--status", "accepted", shell=True)
+    assert code == 2 and "more than one line, so nothing is recorded" in screen and "Traceback" not in screen, screen
+    assert _stored(pg_store.db) == before and not (tmp_path / "reviews.jsonl").exists()
+    assert (tmp_path / "left").read_bytes() == b""
+
+
+def test_a_note_with_only_empty_lines_after_it_is_one_line(tmp_path, pg_url, pg_store, record):
+    assert _in_a_terminal(tmp_path, pg_url, b"TEST: haze\n\n", "--status", "accepted", shell=True)[0] == 0
+    assert _stored(pg_store.db)[:2] == ("accepted", "TEST: haze") and (tmp_path / "left").read_bytes() == b""
+
+
+@pytest.mark.parametrize("before", [b"pasted review --status rejected\n", b"pasted", b"pasted " * 100 + b"\n"],
+                         ids=["a line", "half a line", "long"])
+def test_what_waits_before_the_question_does_not_become_the_note(tmp_path, pg_url, pg_store, record, before):
+    """Both commands of the page pasted at once: the second one was the note of the first."""
+    code, screen = _in_a_terminal(tmp_path, pg_url, b"TEST: typed\n", "--status", "accepted", before=before)
+    assert code == 0, screen
+    assert _stored(pg_store.db)[:2] == ("accepted", "TEST: typed")
+    assert "typed or pasted before" in screen
+
+
+def test_only_a_missing_note_that_is_needed_is_asked_for(tmp_path, pg_url, pg_store, record):
+    for arguments, status in ((("--status", "accepted", "--note", NOTE), 0), (("--status", "pending"), 0), (("--status", "maybe"), 2)):
+        code, screen = _in_a_terminal(tmp_path, pg_url, b"", *arguments)
+        assert code == status and "What did you see?" not in screen, screen
 
 
 # ----------------------------------------------------------------- which record is reviewed
@@ -504,7 +649,8 @@ def test_a_database_that_does_not_confirm_gets_the_review_from_the_file(pg_url, 
 
 
 @pytest.mark.parametrize("change", [
-    "<<<<<<< HEAD", "[]", {"status": "approved"}, {"record_sha256": "abc"}, {"note": None}, {"note": 5},
+    "<<<<<<< HEAD", "[]", {"status": "approved"}, {"record_sha256": "abc"}, {"note": None}, {"note": " "},
+    {"note": 5},
     {"provider": ""}, {"provider_scene_id": None}, {"reviewed_at_utc": "2026-12-27T10:00:00"}, {"reviewed_at_utc": None}])
 def test_a_line_that_cannot_be_read_stops_the_load(pg_url, pg_store, record, reviews_file, capsys, change):
     """It could be the newest decision: loading on would show an older one as if it still held."""
@@ -537,6 +683,42 @@ def test_in_the_log_of_scripts_cei_the_reason_is_the_last_line(database_factory,
                                   **os.environ, "PYTHONPATH": "src", "CEI_DATABASE_URL": database_factory(migrated)},
                               ).returncode
     assert code == (1 if migrated else 2) and words in log.read_text(encoding="utf-8").splitlines()[-1]
+
+
+@pytest.mark.parametrize("unit", ["TEST knots", "TEST\nknots"], ids=["one_line", "a_line_break_in_the_data"])
+def test_scripts_cei_start_shows_why_a_migration_stops_and_what_to_do(database_factory, tmp_path, unit):
+    """The real start script and the real migrations, on a database at 0011 with two rows that break a rule of 0012."""
+    from psycopg.conninfo import conninfo_to_dict
+    from estuary_intelligence.pg.migrate import migrate
+    from test_cei_script import FAKE_PG_LOCAL, Repo, one_line, program
+
+    folder, url = tmp_path / "migrations", database_factory()
+    shutil.copytree(REPO_ROOT / "db" / "migrations", folder)
+    for later in sorted(folder.glob("*.sql"))[11:]:
+        later.unlink()
+    migrate(url, folder, out=lambda text: None)
+    with PgStore(url) as store:
+        assert load_scene_records(_copy_scene(WIND_MATCHED, tmp_path / "records"), store).ok
+        store.db.execute("UPDATE cei.scene SET manual_review_status = 'accepted'")
+        store.db.execute("UPDATE cei.scene_condition SET original_unit = %s WHERE variable = 'wind_speed'", (unit,))
+        store.db.commit()
+
+    (tmp_path / "clone").mkdir()
+    repo = Repo(tmp_path / "clone")
+    program(repo.path, "scripts/pg_local.sh", FAKE_PG_LOCAL.replace(
+        "postgresql://cei@127.0.0.1:${CEI_PG_PORT:-55432}/cei", url))
+    program(repo.path, ".venv/bin/python", f"""#!/bin/sh
+case "$*" in *" migrate") PYTHONPATH="{REPO_ROOT / 'src'}" exec "{sys.executable}" "$@" ;; esac
+exec bin/python3 "$@"
+""")
+    (repo.path / "installed").touch()
+    (repo.path / ".pgdata").mkdir()
+    port = conninfo_to_dict(url).get("port", "5432")
+    (repo.path / ".pgdata" / "postmaster.pid").write_text(f"1\n2\n3\n{port}\n")
+    line = one_line(repo.cei("start", CEI_PG_PORT=None))
+    for words in ("MIGRATION FAILED", "0012_", WIND_MATCHED, "is accepted without", "pg review", "TEST knots", "migrate again"):
+        assert words in line, line
+    assert repo.steps() == ["pg start"], "nothing runs after the step that failed"
 
 
 @pytest.fixture(scope="module")
@@ -576,7 +758,7 @@ def test_a_database_without_migration_0010_is_named_as_the_cause(database_factor
     pg_url = database_factory()                     # its own database: pg_url is shared, and this one is altered
     migrate(pg_url, out=lambda text: None)
     conn = connect(pg_url)
-    conn.execute("ALTER TABLE cei.scene DROP COLUMN manual_reviewed_at_utc")
+    conn.execute("ALTER TABLE cei.scene DROP COLUMN manual_reviewed_at_utc CASCADE")
     conn.commit()
     conn.close()
     for command in (["load-scenes", str(record)], ["review", PROVIDER, WIND_MATCHED, "--status", "pending"],
@@ -587,20 +769,20 @@ def test_a_database_without_migration_0010_is_named_as_the_cause(database_factor
         assert "REJECTED" not in captured.err
 
 
-def test_validate_accepts_a_recorded_review_but_not_a_status_without_a_time(pg_url, pg_store, record):
-    """The record always says pending. Only a review made with the command may differ from it."""
-    def result():
-        conn = connect_readonly(pg_url)
-        try:
-            return {r.name: r for r in validate.run_checks(conn, record.parents[1])}["record_scene_fields"]
-        finally:
-            conn.close()
+def test_validate_accepts_a_recorded_review_but_not_a_status_without_a_time(before_0012, tmp_path):
+    store, record = before_0012, _copy_scene(WIND_MATCHED, tmp_path / "records")
+    assert load_scene_records(record, store).ok
 
-    _review(pg_url, PROVIDER, WIND_MATCHED, "--status", "accepted", "--note", NOTE)
+    def result():
+        found = {r.name: r for r in validate.run_checks(store.db, record.parents[1])}["record_scene_fields"]
+        store.db.rollback()
+        return found
+
+    review_scene(store, PROVIDER, WIND_MATCHED, "accepted", NOTE)
     assert result().passed, result().examples
-    pg_store.db.execute("UPDATE cei.scene SET manual_reviewed_at_utc = NULL")
-    pg_store.db.commit()
-    assert result().offending == 1 and "manual_review_status" in result().examples[0]
+    store.db.execute("UPDATE cei.scene SET manual_reviewed_at_utc = NULL")
+    store.db.commit()
+    assert result().offending == 1 and "accepted without a review time" in result().examples[0]
 
 
 def test_the_api_returns_the_review_and_its_time(pg_url, pg_store, record):

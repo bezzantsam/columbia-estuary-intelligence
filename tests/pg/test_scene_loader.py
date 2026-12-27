@@ -366,6 +366,20 @@ def test_one_malformed_record_is_rejected_whole_and_the_others_load(case, pg_sto
     assert bad.is_file()
 
 
+def test_a_unit_that_only_the_python_side_knows_is_a_rejection_and_the_others_load(pg_url, tmp_path, monkeypatch, capsys):
+    """A converter added to units.py without a rule in the schema: the row is refused by name, not with a traceback."""
+    from estuary_intelligence.ingest import units
+
+    monkeypatch.setitem(units._CONVERTERS, ("knots", "m/s"), lambda v: v * 1852 / 3600)
+    _copy_scene(WIND_UNMATCHED, tmp_path)
+    _copy_scene(WIND_MATCHED, tmp_path, _set("station_context.noaa_wind.observation.units", "knots"))
+    assert cli.main(["load-scenes", str(tmp_path), "--database-url", pg_url]) == 1
+    captured = capsys.readouterr()
+    rejected, = [line for line in captured.err.splitlines() if "REJECTED" in line]
+    assert WIND_MATCHED in rejected and "scene_condition_conversion" in rejected
+    assert "Traceback" not in captured.err and "1 rejected" in captured.out
+
+
 def test_cli_exits_non_zero_when_a_record_is_rejected(pg_url, tmp_path, capsys):
     _copy_scene(WIND_UNMATCHED, tmp_path)
     assert cli.main(["load-scenes", str(tmp_path), "--database-url", pg_url]) == 0
