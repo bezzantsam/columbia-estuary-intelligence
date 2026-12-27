@@ -2,7 +2,8 @@
 
 It runs on one computer, on the small public sample, and without a network once step 0 is done. Every step was carried
 out on 2026-12-27 on a fresh copy of the repository; the numbers are from that run. Under each step are three questions
-a professor may ask, with a short answer and where it is written down.
+a professor may ask, with a short answer and where it is written down. **If your computer holds the full data, read the
+last part first: some numbers differ.**
 
 **Step 0, the day before.** Install what [README.md](README.md) section 2 lists. Then, in the folder of the repository:
 
@@ -87,6 +88,30 @@ database, so it holds for every program, also for one with a mistake in it."
 
 ## Good to know
 
-- The sample has no crab survey, so that view says "No survey tows are stored". The link "Satellite images" leads to
-  a page that has not been built. Leave both out.
+- The sample has no crab survey, so that view says "No survey tows are stored", and the link "Satellite images" leads
+  to a page that has not been built. Leave both out.
 - If something does not work: `scripts/cei status` says what runs, and `scripts/cei start` can always be run again.
+
+## With the full data on your own computer
+
+Numbers of 2026-12-27. They grow with each daily update: say "about", and read the exact one from the screen. After an
+update a start takes longer (not measured), so run `scripts/cei start` once shortly before. Steps 3, 4 and 6 stay as above.
+
+| Step | What differs |
+|---|---|
+| 0 | `scripts/cei sample` refuses: a store is there. The very first start takes 10 to 12 minutes. |
+| 1 | 7.35 million observations, **one warning**. With nothing new: about 15 seconds (sum of its parts). |
+| 2 | 16 sources with rows, not 3. About 1,090 stations: each of the 972 survey tows counts as one. |
+| 5 | About 262,000 rows since 2024, not 3,360. The chart shows the newest four days. |
+
+**The warning,** `observation_values_outside_plausible_range`: "About 3,800 readings, 1 in 2,000, are outside the plausible
+range. All are from the CMOP SATURN sensors; half are oxygen below zero. They are kept and flagged." DATA_MODEL.md 3.2.
+
+**"Satellite images"** opens. It says 21 passed and 9 did not, step 3 says 18 and 12. Both are right: step 3 also asks for a
+wind reading, and three scenes fail only for that. "Image rejected" is an automated check, not a person. The colours are
+an uncalibrated proxy: describe the page, not the water.
+
+**One more minute, if you like: "Crab survey".** 972 tows since 2003. In 2025: 42 tows, 7 of them without crab.
+
+- *Is "no crab" a real zero?* Yes, if that day's catches are stored. DATA_MODEL.md 4.5.
+- *Is the catch related to the river or the images?* Not examined, and not linked. REQUIREMENTS.md section 8.
