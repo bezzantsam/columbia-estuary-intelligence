@@ -273,7 +273,7 @@ def test_the_mask_caption_names_the_colours_the_mask_is_drawn_in(app):
     assert ('MASK_LEGEND = ("outside AOI", "excluded by quality mask", "clear, not NDWI water", "clear NDWI water")'
             in drawing)
     text = call(app, "/app").text
-    for words in ("Blue: cloud-free water", "Tan: cloud-free, not water", "Grey: left out", "White: outside the study area"):
+    for words in ("Blue: cloud-free water", "Tan: cloud-free, not water", "Grey: left out", "unclassified", "White: outside the study area"):
         assert words in text
 
 
