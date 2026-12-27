@@ -191,8 +191,8 @@ from other files, so `review` also writes it there, and `load-scenes` reads it. 
 on this computer only. This repository is public, so the notes are public from then on.
 
 To try the command without touching your own reviews, use a scratch database and give both `load-scenes` and
-`review` a file of their own, for example `--reviews-file outputs/trial_reviews.jsonl`: without that option a
-review of any database goes into the file above.
+`review` a file of their own, for example `--reviews-file outputs/trial_reviews.jsonl` (first `mkdir -p outputs`,
+which a fresh checkout does not have): without that option a review of any database goes into the file above.
 
 ### 5.4 Copy a week of station observations from the SQLite store (optional)
 
