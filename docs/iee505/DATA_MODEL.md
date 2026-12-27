@@ -128,15 +128,8 @@ Four fixed rows with the months of each season (section 5.5).
 ### 3.8 `scene` — one processed satellite scene
 
 One row per record file (`first_scene_record.json`), found by `(provider, provider_scene_id)`. Loading a record again
-updates the row and keeps `scene_id`. What differs between the two kinds of record:
-
-| Column | Sentinel-2 record | PlanetScope record |
-|---|---|---|
-| `provider` | as written | the record has no such field; the loader supplies `planetscope` |
-| `cloud_cover_fraction` | `cloud_cover_percent` ÷ 100 | `cloud_cover`, already a fraction |
-| `platform`, `tile`, `collection`, `sun_elevation_deg` | present | NULL |
-| `item_type`, `instrument`, `quality_category`, `software_git_commit`, `input_files` | NULL | present |
-| `footprint_geojson` | NULL: neither record has it | NULL |
+updates the row and keeps `scene_id`. Some columns exist for one provider only and are NULL for the other, and the two kinds of
+record give the cloud cover in different units (section 5.4); the appendix has the list. No record has a footprint.
 
 `load_run_id`, `record_path` and `record_sha256` lead back to the file. The loader accepts only the record versions it has a
 mapping for (`RECORD_SCHEMA_VERSIONS` in `pg/scenes.py`).
@@ -170,16 +163,8 @@ as water only when green is above 0.
 
 ### 3.11 `scene_condition` — station observation matched to a scene (one row per variable)
 
-Six rows per scene, from the `station_context` of the record:
-
-| `record_key` | Record variable name | `variable` | Canonical unit | Record unit |
-|---|---|---|---|---|
-| `noaa_water_level` | `water_level_mllw` | `water_level` | m | m |
-| `noaa_wind` | `wind_speed` | `wind_speed` | m/s | m/s |
-| `noaa_wind` | field `wind_direction_degrees` | `wind_direction` | deg_true | degrees true |
-| `noaa_wind` | field `wind_gust` | `wind_gust` | m/s | m/s |
-| `usgs_instantaneous_discharge` | `instantaneous_discharge` | `discharge` | m3/s | ft^3/s |
-| `usgs_tidally_filtered_discharge` | `tidally_filtered_discharge` | `discharge_tidally_filtered` | m3/s | ft^3/s |
+Six rows per scene: water level; speed, direction and gust of the wind; the instantaneous and the tidally filtered discharge.
+The appendix (its section 3.11) says which field of the record each comes from.
 
 Rules enforced by CHECK constraints:
 

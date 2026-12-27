@@ -19,7 +19,7 @@ document that has it in full.
 
 Columbia Estuary Intelligence (CEI) is a noncommercial research prototype that looks at satellite-observable change at the
 mouth of the Columbia River alongside river discharge, tide and wind (`docs/PROJECT_CHARTER.md`). Before this project it had
-tested pipelines for 16 public data sources, one SQLite file, and 30 record files of open Sentinel-2 scenes.
+tested pipelines for 16 public data sources, one SQLite file, and record files of open Sentinel-2 scenes (30 today).
 
 That is data, not an information system. A user could not ask "which scenes were acquired on a falling tide with river
 discharge above a value I choose?" without opening every file and converting units by hand. Nothing enforced that a
@@ -47,8 +47,7 @@ providers of the data. `REQUIREMENTS.md` section 2 says what each needs.
 the data model, ingestion, the query module and API, data quality, and lineage: every row leads back to a run and a file. The
 last six (FR-34 to FR-39) were written after those parts were built and wait for the owner's approval.
 
-They come from twelve questions that the system must answer (section 3 there). The same section says what it cannot answer by
-design: what the features mean physically and how they relate to the conditions.
+Section 3 there has the twelve questions that the system must answer, and says what it cannot answer by design: what the features mean physically and how they relate to the conditions.
 
 ## 4. System design
 
@@ -115,7 +114,7 @@ of the features, which has not been done.
   records in four ways, read independently of the loader (`API_REFERENCE.md` section 5).
 - **Requirement coverage.** `TRACEABILITY.md` maps each requirement to its design element and test, and lists the gaps.
 - **Independent re-run of an early version, 2026-12-22.** An AI agent that had not built the system cloned commit `c80ee9f` and
-  followed the README; it also passed with the network denied. It judged 42 of the 45 requirements met and three partly met,
+  followed the README. That also passed with network access denied, apart from DNS. It judged 42 of the 45 requirements met and three partly met,
   and reported no blocker, seven should-fix defects and nine minor ones (`docs/history/VERIFICATION.md`). All but two
   minor items were then fixed. What was built since has tests but no such check. This was not a review by a person.
 
@@ -142,7 +141,7 @@ environmental condition is stated, tested or implied. No result of the earlier f
 
 `ARCHITECTURE.md` section 10 lists what has been done and what has not. The ones that matter most to a reader: no real
 PlanetScope scene was processed, no person had reviewed a scene on 2026-12-27 `[update after your first review — owner]`,
-nothing is hosted, and the full store was tried by one user only.
+nothing is hosted, and the full store was tried once, by one user.
 
 `[owner to supply]` Which of these limits matter most for the use you have in mind, and why.
 
