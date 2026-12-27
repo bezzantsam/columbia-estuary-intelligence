@@ -14,6 +14,8 @@ Schema `cei`, PostgreSQL 15+ (developed on 17.12), Supabase-compatible. Defined 
 | `db/migrations/0007_dataset_screening_ranges.sql` | `dataset_range` with six reference rows (SATURN-02 salinity), its read-only policy and grants; replaces the view `observations_screened` so that it uses them |
 | `db/migrations/0008_crab_per_tow_and_copy_record.sql` | view `nwfsc_dungeness_per_tow`; `sqlite_copy` with its read-only policy and grants; a CHECK that `observation.depth_m` is finite |
 | `db/migrations/0009_sentinel_medians_at_or_below_zero.sql` | no new object: replaces the CHECKs on `scene_feature.median_red_reflectance_water` and `median_red_green_ratio_water`, so that a Sentinel-2 scene may have a median red at or just below 0 (section 3.10) |
+| `db/migrations/0010_review_time_finite_numbers_and_origins.sql` | column `scene.manual_reviewed_at_utc` (section 3.8); CHECKs that refuse NaN and ±Infinity in the twelve number columns that still took them, and equal values for `degrees true` as `deg_true` (section 5.12); `nearest_observation()` with `p_data_origin` (section 4.2); replaces the views `v_scene_nearest_observation` and `nwfsc_dungeness_per_tow` (section 4.5) |
+| `db/migrations/0011_observation_series_index.sql` | index `observation_series` on `observation`, for `/sources` and `/series` |
 | `db/seeds/synthetic_seed.sql` | optional fixture rows, all synthetic (section 9) |
 
 **What is and is not in the database.** The migrations create an empty schema plus vocabulary rows;
@@ -27,7 +29,7 @@ features are **unvalidated reflectance proxies**; no table, view or column here 
 
 Source: `docs/iee505/er_diagram.mmd` (identical to the block below). Rendered with
 `@mermaid-js/mermaid-cli` 12.2.0 to `docs/iee505/er_diagram.svg` and `docs/iee505/er_diagram.png`.
-The diagram shows every column of ten tables and abridges four: `scene` (28 of 47 columns),
+The diagram shows every column of ten tables and abridges four: `scene` (28 of 48 columns),
 `scene_feature` (12 of 24), `scene_condition` (14 of 19) and `scene_tide_change` (11 of 14), which
 keep their keys and main columns. `schema_migrations` is not drawn. The dictionary in section 3
 lists every column.
@@ -259,7 +261,11 @@ erDiagram
 
 One relationship has no foreign key on purpose: `observation.raw_sha256` joins `raw_file.sha256`,
 which is not unique (the same response body fetched twice gives two `raw_file` rows; in the existing
-store 3,583 rows hold 2,450 distinct hashes).
+store 3,583 rows hold 2,450 distinct hashes). `validate` looks for hashes without a `raw_file` row
+instead. For rows of `ingest` that is a failure, because `run_source` stores the observations and their
+raw file in one transaction. For rows of `copy-sqlite` it is a warning: the copy stores the observations
+first and the raw files at the end, and reports a hash the SQLite store cannot explain instead of
+refusing the row. A NULL hash names no file and is not counted.
 
 Indexes beyond the keys: `observation (variable, timestamp_utc)`,
 `observation (station_id, variable, timestamp_utc)`, `observation (run_id)`,
@@ -466,8 +472,9 @@ Record paths use `r` for the parsed `first_scene_record.json`.
 | `min_clear_water_fraction` | float8 | yes | fraction 0–1 | 0..1 | threshold used | `r.usability.min_clear_water_fraction` |
 | `min_water_pixels` | bigint | yes | pixels | ≥ 0 | threshold used | `r.usability.min_water_pixels` |
 | `usable_by_automated_criteria` | boolean | yes | | | all automated checks passed, as the record states | `r.usability.usable_by_automated_criteria` |
-| `manual_review_status` | text | no | | `pending` \| `accepted` \| `rejected`; default `pending` | human review state | text before the first `:` of `r.usability.manual_review`; the code only ever writes `pending: …` |
-| `manual_review_note` | text | yes | | | | `r.usability.manual_review` verbatim |
+| `manual_review_status` | text | no | | `pending` \| `accepted` \| `rejected`; default `pending` | human review state | `pg review`; until a person reviewed the scene, the text before the first `:` of `r.usability.manual_review` (the code only ever writes `pending: …`) |
+| `manual_review_note` | text | yes | | | what the person wrote | `pg review`; until then `r.usability.manual_review` verbatim |
+| `manual_reviewed_at_utc` | timestamptz | yes | UTC | | when a person last set the status; NULL = nobody has (migration 0010). Who it was is not stored | `pg review` |
 | `record_schema_version` | text | no | | not empty | `1.0` (Planet) or `1.2` (Sentinel; `1.1` for records made before 2026-12-26). Stored as written; the loader rejects a record whose version is not in `RECORD_SCHEMA_VERSIONS` (`pg/scenes.py`) | `r.schema_version` |
 | `record_created_at_utc` | timestamptz | yes | | | | `r.created_at_utc` |
 | `record_path` | text | yes | | required for real scenes | path of the record file | loader |
@@ -479,6 +486,52 @@ Record paths use `r` for the parsed `first_scene_record.json`.
 | `provider_metadata` | jsonb | no | | JSON object, default `{}` | anything else worth keeping verbatim (e.g. `r.selection.considered`, `r.scene_provenance.processing`) | loader's choice |
 | `load_run_id` | text | no | | FK `ingest_run` | run that last loaded the row | loader (`ingest_run.mode = 'scene_load'`, source `scene_records`) |
 | `loaded_at_utc` | timestamptz | no | | default `now()` | | loader |
+
+**A review belongs to the record it was made of.** `load-scenes` follows one rule (`_REVIEW_RULE` in
+`pg/scenes.py`), in the same statement that writes the scene:
+
+| The scene | What a load does with the three review columns |
+|---|---|
+| was never reviewed | takes status and note from the record |
+| was reviewed, and the record has the same SHA-256 | keeps all three |
+| was `accepted` or `rejected`, or `pending` with a person's note, and the record has another SHA-256 | sets `pending`; the note becomes `pending: the record changed after this review: <status>, <time>, of record sha256 <old hash>: <the person's note>`; the time stays |
+| was set to `pending` without a note, or is waiting for a new review | keeps all three, whatever the record |
+
+So an old review never counts for content the person did not see, and its words stay. Any change of the
+file counts, also one that does not touch the image or the numbers: the loader cannot tell which changes
+matter to a person. `load-scenes` names the scenes in that state in a line that starts with `NOTE:`, and
+`scripts/cei start` shows that line as a warning. A status set by hand in SQL, without a time, is kept by
+the same rule and marked `time not recorded` when the record changes; a review in the file below replaces it.
+
+`review` refuses when the record file on disk is not the one that is loaded, or when a changed record is
+loaded while it waits: the person looks at the files, so the stored record has to be the same. It cannot know
+which preview was looked at, so it prints the start of the record's hash and the time it was loaded.
+
+Decisions are made with `pg review`, not in the record file: a decision written into
+`usability.manual_review` by hand is taken once, and later edits of it are ignored.
+
+**Where a review is kept.** Everything else in this database can be made again from the SQLite store and the
+record files. A review cannot, so `review` also appends it to `results/scene_reviews.jsonl`, one JSON object a
+line: `provider`, `provider_scene_id`, `record_sha256`, `status`, `note`, `reviewed_at_utc`. The first review
+creates the file. **Commit it to keep the reviews. The repository is public, and so are the notes from then
+on**: no names and no email addresses in them. `load-scenes` brings the newest line of each scene (by time, not
+by place) into the database and applies the rule above to it, so a new database ends in the same state as the
+old one. The file and the database cannot differ without a word:
+
+| What happens | Result |
+|---|---|
+| the file cannot be written, or only in part | `review` leaves the file and the database as they were and says so. It writes under a lock, so two people can review at once |
+| the file is written, but the database does not confirm | `review` says so; the next `load-scenes` takes the review from the file |
+| the file has a review that is newer than the database's, or that was edited | `load-scenes` takes it and names the scene in a `NOTE:` line |
+| the database has a review that is newer than the file's, or that the file lacks | the database keeps it; `load-scenes` names the scene in a `NOTE:` line. Run `review` again to write it |
+| the file has a review of a scene that is not in the database | `load-scenes` names it in a `NOTE:` line: its record is not loaded, or the id is wrong |
+| the newest line of a scene has a date in the future | `review` refuses to add an older one, which the next load would ignore. Correct the date in the file, or the clock |
+| a line of the file cannot be read, for example after a merge conflict | `load-scenes` and `review` stop and name the line: it could be the newest decision |
+| the record gets the content back that was reviewed | the review counts again |
+
+The file belongs to the checkout, not to a database: a review made on a second database of the same checkout
+counts in the first one too. `review` prints the database it wrote to, and `--reviews-file` on `review` and
+`load-scenes` names another file for a trial.
 
 ### 3.9 `scene_check` — automated usability checks
 
@@ -582,7 +635,7 @@ Rules enforced by CHECK constraints:
 - matched ⇒ `value`, `matched_timestamp_utc` and `offset_minutes` are present and `offset_minutes ≤ tolerance_minutes`;
 - unmatched ⇒ `value`, `matched_timestamp_utc` and `original_value` are NULL;
 - `wind_direction` in 0..360; `wind_speed`, `wind_gust`, `discharge_tidally_filtered` ≥ 0 (the lower bounds of **units** `PLAUSIBLE_RANGES`). Instantaneous `discharge` may be negative: tidal reversal is real (**units** comment);
-- conversion is auditable: when `original_unit = unit` the two numbers are equal; when `original_unit` is `ft^3/s` and `unit` is `m3/s`, `value = original_value × 0.028316846592` (**units** `FT3S_TO_M3S`) to within 1e-9 relative.
+- conversion is auditable: when `original_unit = unit` the two numbers are equal; when `original_unit` is `ft^3/s` and `unit` is `m3/s`, `value = original_value × 0.028316846592` (**units** `FT3S_TO_M3S`) to within 1e-9 relative; `degrees true` and `deg_true` are two names of one unit, so the numbers are equal (migration 0010).
 
 ### 3.12 `scene_tide_change` — observed water-level change before the overpass
 
@@ -629,7 +682,7 @@ same flag in both stores; 306 SATURN-02 salinity rows that the general range pas
 Scene conditions record a station but no dataset, so the validation
 check on them uses the general ranges only; salinity is not a scene condition.
 
-### 4.2 `cei.nearest_observation(p_variable text, p_station_id text, p_at timestamptz, p_tolerance interval, p_source_id text DEFAULT NULL)`
+### 4.2 `cei.nearest_observation(p_variable text, p_station_id text, p_at timestamptz, p_tolerance interval, p_source_id text DEFAULT NULL)`, and the same with `p_data_origin text`
 
 Returns zero rows or one row: `source_id, dataset, station_id, variable, aggregation, timestamp_utc,
 value, unit, offset_minutes, original_value, original_unit, vertical_datum, quality_flag, qualifier,
@@ -641,6 +694,11 @@ rows qualify. A tie resolves to the earlier timestamp (what `match_station` does
 rows). `offset_minutes` is rounded to 2 decimals as in the record; the tolerance test uses the
 unrounded difference. One difference from `match_station`: when nothing lies within the tolerance
 the function returns no row, so it cannot report how far the nearest reading was.
+
+Only observations of one `data_origin` are considered (migration 0010). The form with six arguments takes it
+as the last one. The form with five means `real`, except at a station whose id starts with `SYNTHETIC_`,
+which can only hold synthetic rows. Before, a synthetic reading at a real station could be returned as the
+nearest one.
 
 ### 4.3 `cei.v_scene_conditions` (view) — one row per scene
 
@@ -669,7 +727,7 @@ look anything up.
 `live_data_origin`, `live_minus_recorded`.
 
 The `live_*` columns come from `nearest_observation` on the current contents of `observation`,
-with the condition's own variable, station and tolerance. Empty `live_*` columns mean the store
+with the condition's own variable, station and tolerance, and the scene's own `data_origin`. Empty `live_*` columns mean the store
 holds no qualifying observation; a non-zero `live_minus_recorded` means the stored series and the
 record disagree (for example a provisional value that the provider later revised).
 
@@ -696,15 +754,32 @@ leaves out every empty tow and comes out too high. Port of `Store._create_trawl_
 | `catch_status` | When | `crab_count`, `crab_weight_kg`, `crab_cpue_kg_per_ha` | the same with `_filled` |
 |---|---|---|---|
 | `caught` | the tow has a catch row | as recorded | as recorded |
-| `zero_inferred` | no catch row, and catch rows of that year are stored | NULL | 0 |
-| `unknown` | no catch row of that year is stored | NULL | **NULL, never 0** |
+| `zero_inferred` | no catch row, although the catches of that day were fetched or copied, and catch rows of that year are stored | NULL | 0 |
+| `unknown` | the catches of that day are not known to be here | NULL | **NULL, never 0** |
 
 Average a `_filled` column; `avg` leaves the NULL rows out. A caught tow can still have a NULL count:
-the provider sometimes records a weight only. A year counts as stored only from rows of the same
-`data_origin`, so synthetic catches never turn a real unknown tow into a zero. `performance` is the
+the provider sometimes records a weight only. Runs and rows count only for tows of the same
+`data_origin`, so synthetic catches never turn a real unknown tow into a zero.
+
+Each `_filled` column follows its own variable (migration 0010). It is 0 only if that variable has a catch
+stored in that year **and** a complete run covered it on the day of the tow: a succeeded `ingest`, which
+always brings hauls and all three catch variables together, or a copy that lists it in `sqlite_copy`. Before,
+any catch row of the year was enough, so `copy-sqlite` with one catch variable, or with a part of the year,
+turned the rest into zeros. A copy covers only the tows that were ingested before it started: when the store
+gains tows after a full copy and only a haul variable is copied next, the new tows are `unknown`
+(`tests/pg/test_dungeness_tows.py::test_a_tow_that_came_after_the_full_copy_is_unknown_not_zero`). This
+compares two times, so tows that the store was writing while the copy read it can still count as covered;
+the next full copy brings their catches. A copy made before migration 0008 did not write down what it
+covered: its empty tows are `unknown` until `copy-sqlite` is run again. The SQLite view keeps the older rule, because its loader
+cannot reach that state: it stores the hauls and catches of a window in one transaction
+(`tests/pg/test_dungeness_tows.py::test_the_sqlite_loader_never_stores_hauls_without_the_catches_of_their_days`).
+Neither view can know of catches that the provider publishes later for a year already fetched; the next
+fetch of that year brings them.
+
+`performance` is the
 survey's own rating; tows rated `Unsatisfactory` are included, as in SQLite.
 `tests/pg/test_dungeness_tows.py::test_the_view_gives_the_rows_of_the_sqlite_view` holds the two views
-to identical rows on captured responses.
+to identical rows on captured responses after a complete load.
 
 ### 4.6 Season functions
 
@@ -943,12 +1018,27 @@ generated by the database, so they cannot disagree with `acquired_utc`. A CHECK 
 two readings. The four `aoi_*` bounds are copied from `aoi_geojson` so that a box filter needs no
 JSON parsing; nothing in the database compares them.
 
+### 5.12 No number column takes NaN or Infinity
+
+PostgreSQL counts NaN as larger than every number, so `CHECK (x > 0)` lets NaN and Infinity through, and a
+CHECK that compares with a NULL passes whatever the other side is. JSON has no word for either value, so one
+such row would break every API answer that contains it. `observation.value` and `scene_condition.value` were
+closed from the start, `depth_m` by 0008 and the medians by 0009. Migration 0010 closes the other twelve:
+`scene.cloud_cover_source_value`; `scene_condition.tolerance_minutes`, `offset_minutes`, `original_value`;
+`scene_tide_change.lookback_hours`, `tolerance_minutes`, `at_value_m`, `before_value_m`; `plausible_min` and
+`plausible_max` of `variable` and `dataset_range`. The test reads the list of number columns from the catalog,
+so a new column is covered too
+(`tests/pg/test_schema_constraints.py::test_no_number_column_of_any_table_takes_nan_or_infinity`).
+
+If a database already holds such a value, 0010 stops before it changes anything and names the rows. It does
+not correct them, because which number is right is not known to a migration.
+
 ## 6. SQLite ↔ PostgreSQL
 
 | SQLite (`core._DDL`, schema 1.3) | PostgreSQL (`cei`) | Change |
 |---|---|---|
 | `observations` | `observation` | same key; `timestamp_utc`, `ingested_at_utc` TEXT → `timestamptz`; REAL → `float8`; adds `data_origin`; adds FKs to `source`, `station`, `variable`, `ingest_run`; CHECK on `time_basis`, coordinates, finite value |
-| index `obs_var_time` | `observation_variable_time` | plus `observation_station_variable_time`, `observation_run` |
+| index `obs_var_time` | `observation_variable_time` | plus `observation_station_variable_time`, `observation_run`, and `observation_series` (0011) |
 | `stations` | `station` | `extra_json` TEXT → `extra` jsonb; adds `metadata_status`, `data_origin`; coordinate checks |
 | `raw_files` | `raw_file` | adds identity PK `raw_file_id`; `request_params_json` TEXT → `request_params` jsonb; FKs to `source`, `ingest_run` |
 | `ingest_runs` | `ingest_run` | window TEXT → `date`; times → `timestamptz`; CHECK on `mode`, `status`, ordering; adds `data_origin`, modes `scene_load` and `sqlite_copy` |
@@ -1002,6 +1092,8 @@ Nothing in this deliverable has been run against a Supabase project.
   role that can read the view needs `SELECT` on it too, because the views use the caller's rights:
   0007 grants it to the roles that hold `SELECT` on `variable`. 0008 does the same for its view (roles
   that can read `observation`) and for `sqlite_copy` (roles that can read `ingest_run`).
+  Since 0010 the per-tow view also reads `ingest_run` and `sqlite_copy`, so a role that was given `SELECT`
+  on `observation` alone needs it on those two as well. 0010 widens no privilege by itself.
 - The `postgresql://…` pooler URL in transaction mode does not support session features; the
   migration runner uses one advisory transaction lock and plain statements, which is compatible,
   but this is untested.

@@ -25,8 +25,9 @@ ERROR_CHECKS = {
     "matched_conditions_null_or_beyond_tolerance", "unmatched_conditions_with_value",
     "values_outside_hard_ranges", "condition_unit_conversion_mismatch",
     "usability_flag_disagrees_with_checks", "orphan_scene_children", "orphan_station_references",
-    "orphan_run_references", "synthetic_label_mismatch"}
-WARNING_CHECKS = {"observation_values_outside_plausible_range", "condition_values_outside_plausible_range"}
+    "orphan_run_references", "synthetic_label_mismatch", "fetched_observations_without_raw_file"}
+RANGE_WARNINGS = {"observation_values_outside_plausible_range", "condition_values_outside_plausible_range"}
+WARNING_CHECKS = RANGE_WARNINGS | {"copied_observations_without_raw_file"}
 RECORD_CHECKS = {"record_files_vs_scenes", "record_scene_fields", "record_feature_values",
                  "record_condition_values"}
 SCENE_ID_A = "(SELECT scene_id FROM cei.scene WHERE provider_scene_id = 'SYNTHETIC_SEED_PS_20260701_A')"
@@ -53,7 +54,7 @@ def test_command_exits_zero_on_the_clean_seed_and_prints_one_line_per_check(seed
     lines = [line for line in out.splitlines() if line.startswith(("PASS ", "FAIL ", "WARN "))]
     assert len(lines) == len(ERROR_CHECKS | WARNING_CHECKS)
     assert all(line.startswith("PASS") and "offending=0" in line for line in lines)
-    assert "13 checks: 13 passed, 0 warning(s), 0 failed" in out
+    assert "15 checks: 15 passed, 0 warning(s), 0 failed" in out
     assert seeded_url not in out
     assert table_counts(seeded_url) == before
 
@@ -99,6 +100,37 @@ BREAKAGES = [
       f"UPDATE cei.scene_condition SET value = value + 1 WHERE scene_id = {SCENE_ID_A} AND variable = 'discharge'"], 1),
     ("usability_flag_disagrees_with_checks",
      [f"UPDATE cei.scene SET usable_by_automated_criteria = false WHERE scene_id = {SCENE_ID_A}"], 1),
+    ("usability_flag_disagrees_with_checks",      # usable, and no check that says so
+     [f"DELETE FROM cei.scene_check WHERE scene_id = {SCENE_ID_A}"], 1),
+    ("condition_unit_conversion_mismatch",
+     ["ALTER TABLE cei.scene_condition DROP CONSTRAINT scene_condition_conversion",
+      f"UPDATE cei.scene_condition SET original_value = value + 1, original_unit = 'degrees true' "
+      f"WHERE scene_id = {SCENE_ID_A} AND variable = 'wind_direction'"], 1),
+    ("values_outside_hard_ranges",
+     ["ALTER TABLE cei.scene_condition DROP CONSTRAINT scene_condition_tolerance_finite",
+      f"UPDATE cei.scene_condition SET tolerance_minutes = 'NaN' WHERE scene_id = {SCENE_ID_A} "
+      "AND variable = 'discharge'"], 1),
+    ("values_outside_hard_ranges",
+     ["ALTER TABLE cei.scene_condition DROP CONSTRAINT scene_condition_original_value_finite",
+      f"UPDATE cei.scene_condition SET original_value = 'Infinity', original_unit = NULL WHERE scene_id = {SCENE_ID_A} "
+      "AND variable = 'discharge'"], 1),
+    ("values_outside_hard_ranges",
+     ["ALTER TABLE cei.scene DROP CONSTRAINT scene_cloud_cover_source_value_finite",
+      f"UPDATE cei.scene SET cloud_cover_fraction = NULL, cloud_cover_source_value = 'NaN' WHERE scene_id = {SCENE_ID_A}"],
+     1),
+    ("values_outside_hard_ranges",
+     ["ALTER TABLE cei.scene_tide_change DROP CONSTRAINT scene_tide_change_lookback_finite",
+      "UPDATE cei.scene_tide_change SET lookback_hours = 'Infinity' WHERE station_id = 'SYNTHETIC_SEED_TIDE_B'"], 1),
+    ("values_outside_hard_ranges",      # a change with one of its two readings missing compares as NULL, not as wrong
+     ["ALTER TABLE cei.scene_tide_change DROP CONSTRAINT scene_tide_change_needs_both",
+      "UPDATE cei.scene_tide_change SET before_value_m = NULL, before_timestamp_utc = NULL "
+      "WHERE station_id = 'SYNTHETIC_SEED_TIDE_B'"], 1),
+    ("values_outside_hard_ranges",
+     ["ALTER TABLE cei.variable DROP CONSTRAINT variable_plausible_range_finite",
+      "UPDATE cei.variable SET plausible_max = 'Infinity' WHERE variable = 'water_level'"], 1),
+    ("values_outside_hard_ranges",
+     ["ALTER TABLE cei.dataset_range DROP CONSTRAINT dataset_range_plausible_range_finite",
+      "UPDATE cei.dataset_range SET plausible_max = 'Infinity' WHERE ctid = (SELECT min(ctid) FROM cei.dataset_range)"], 1),
     ("orphan_station_references",       # the station foreign key is deferred, so the row exists until COMMIT
      [f"UPDATE cei.scene_condition SET station_id = 'SYNTHETIC_MISSING_STATION' "
       f"WHERE scene_id = {SCENE_ID_A} AND variable = 'water_level'"], 1),
@@ -142,10 +174,36 @@ def test_implausible_values_warn_but_do_not_fail(sql_conn):
     sql_conn.execute(f"""UPDATE cei.scene_condition SET value = 99, original_value = 99
                          WHERE scene_id = {SCENE_ID_A} AND variable = 'water_level'""")
     results = by_name(validate.run_checks(sql_conn))
-    for name in WARNING_CHECKS:
+    for name in RANGE_WARNINGS:
         assert results[name].offending == 1 and results[name].status == "WARN" and not results[name].failed
         assert results[name].line().startswith("WARN")
     assert not [name for name, result in results.items() if result.failed]
+
+
+# ----------------------------------------------------------------- raw files behind the observations (FR-30)
+
+def test_a_missing_raw_file_fails_for_a_fetch_and_warns_for_a_copy(sql_conn):
+    """``ingest`` writes an observation and its raw-file row in one transaction; ``copy-sqlite`` does not promise it."""
+    run_id, held = sql_conn.execute(
+        "SELECT o.run_id, count(*) FROM cei.observation o WHERE station_id = 'SYNTHETIC_SEED_TIDE_A' GROUP BY 1").fetchone()
+    total = sql_conn.execute("SELECT count(*) FROM cei.observation WHERE run_id = %s", (run_id,)).fetchone()[0]
+    assert 0 < held <= total
+    sql_conn.execute("DELETE FROM cei.raw_file WHERE run_id = %s", (run_id,))
+    fetched, copied = "fetched_observations_without_raw_file", "copied_observations_without_raw_file"
+
+    results = by_name(validate.run_checks(sql_conn))
+    assert results[fetched].offending == total and results[fetched].status == "FAIL"          # rows, not runs
+    assert results[fetched].examples == [f"{total} of run {run_id} (SYNTHETIC_SEED_tide_met)"]
+    assert results[copied].passed
+
+    for as_a_copy in ("mode = 'sqlite_copy'", "mode = 'backfill', requests = 0"):             # since 0006, and before
+        sql_conn.execute(f"UPDATE cei.ingest_run SET {as_a_copy} WHERE run_id = %s", (run_id,))
+        results = by_name(validate.run_checks(sql_conn))
+        assert results[copied].offending == total and results[copied].status == "WARN" and results[fetched].passed
+
+    # A raw file stored by another run is the same file; a row that names none is not counted.
+    sql_conn.execute("UPDATE cei.observation SET raw_sha256 = NULL WHERE run_id = %s", (run_id,))
+    assert by_name(validate.run_checks(sql_conn))[copied].passed
 
 
 # ----------------------------------------------------------------- the command on a broken database (AC-20)
@@ -163,7 +221,7 @@ def test_command_exits_non_zero_and_names_the_failed_check(scratch_url, capsys):
     assert len(failing) == 1 and "matched_conditions_null_or_beyond_tolerance" in failing[0]
     assert "offending=1" in failing[0]
     assert "FAILED: matched_conditions_null_or_beyond_tolerance" in out
-    assert "12 passed, 0 warning(s), 1 failed" in out
+    assert "14 passed, 0 warning(s), 1 failed" in out
     assert scratch_url not in out
 
 

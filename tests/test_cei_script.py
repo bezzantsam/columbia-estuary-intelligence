@@ -279,6 +279,23 @@ def test_progress_of_the_copy_is_shown_and_rows_left_out_become_a_warning(repo):
     assert "1 row(s) were not copied" in said and "odd_values" in said
 
 
+@pytest.mark.parametrize("store", [True, False])
+def test_a_scene_that_needs_a_new_review_is_a_warning_with_or_without_a_store(repo, store):
+    if store:
+        repo.store()
+        (repo.path / "copy-sqlite.err").write_text("NOTE: 1 row(s) were not copied.\n")
+    (repo.path / "load-scenes.out").write_text("run 1: 30 record file(s) read, 30 scene(s) loaded\n")
+    (repo.path / "load-scenes.err").write_text(
+        "NOTE: 1 scene(s) need a new review, because the record changed: S2A_ONE.\n"
+        "NOTE: 1 review(s) are only in this database: S2A_TWO.\n")
+    done = repo.cei("start")
+    assert done.returncode == 0
+    lines = done.stdout.splitlines()
+    at = next(i for i, line in enumerate(lines) if line.startswith("  Warnings        1 scene(s) need a new review"))
+    shown = [line.strip() for line in lines[at + 1:-1]]                 # one line each, below one another
+    assert shown == ["1 review(s) are only in this database: S2A_TWO."] + ["1 row(s) were not copied."] * store
+
+
 # ------------------------------------------------------------------ start, again
 
 def test_a_second_start_refreshes_the_data_and_leaves_a_healthy_server_alone(repo):

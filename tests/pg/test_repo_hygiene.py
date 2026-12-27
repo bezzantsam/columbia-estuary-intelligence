@@ -432,11 +432,13 @@ def test_openapi_document_makes_no_affirmative_feature_claim():
         # Variable names of in-situ sensors may appear as enum values or examples.
         if re.fullmatch(r"[a-z][a-z0-9_]*", text):
             continue
+        if text == "/app/plume":                               # the address of a page, exactly; not a statement
+            continue
         findings += claim_findings(f"openapi {where}", text, markdown=False)
     assert findings == []
     keys = {text for where, text in strings if where.endswith("." + text)}
     assert not [k for k in keys if CLAIM_WORDS.search(k.replace("_", " ")) and "unvalidated" not in k
-                and k not in ("turbidity", "turbidity_ntu")]
+                and k not in ("turbidity", "turbidity_ntu", "/app/plume")]
 
 
 # A document "mentions features" when it names the feature table or record block, or speaks of

@@ -8,7 +8,8 @@ How to build the PostgreSQL database, load it, check it and query it from a fres
   `pending` on every scene record. Nothing here is an analysis result or a finding.
 - **The outputs in sections 5, 6 and 7 were captured on 2026-12-26** on a new, empty scratch database,
   with migrations 0001 to 0009 and the 30 scene records rebuilt that day (record schema 1.2). Section 8
-  was run again the same day, with other output folders, and gave the same lines.
+  was run again the same day, with other output folders, and gave the same lines. The outputs of
+  `migrate`, `validate` and `/health` are from 2026-12-27, with migrations 0010 and 0011 and without step 5.4.
 - `VERIFICATION.md`, `STATUS.md` and section 2 of `HANDOFF.md` are dated records of 2026-12-22, with fewer
   migrations and the earlier scene records, so their counts differ from the ones here.
 - **No real PlanetScope scene has been processed.** The only PlanetScope-shaped rows are synthetic.
@@ -118,7 +119,9 @@ They read the connection from `CEI_DATABASE_URL` and print only `host:port/dbnam
   applied 0007_dataset_screening_ranges.sql  sha256 0ae51326…
   applied 0008_crab_per_tow_and_copy_record.sql  sha256 c7e57f7d…
   applied 0009_sentinel_medians_at_or_below_zero.sql  sha256 287e288b…
-9 migration(s) applied, 0 already applied; schema is up to date
+  applied 0010_review_time_finite_numbers_and_origins.sql  sha256 e5cd3273…
+  applied 0011_observation_series_index.sql  sha256 bd147f29…
+11 migration(s) applied, 0 already applied; schema is up to date
 ```
 
 The trimmed first line is `database: host:port/dbname`, naming the database of `CEI_DATABASE_URL`
@@ -129,7 +132,7 @@ Run it again and it changes nothing:
 
 ```text
 …
-nothing to do: all 9 migration(s) already applied
+nothing to do: all 11 migration(s) already applied
 ```
 
 `migrate --status` lists applied and pending files without changing anything.
@@ -142,7 +145,7 @@ nothing to do: all 9 migration(s) already applied
 
 ```text
 …
-nothing to do: all 9 migration(s) already applied
+nothing to do: all 11 migration(s) already applied
 seed loaded: synthetic_seed.sql
 ```
 
@@ -167,6 +170,29 @@ and left 30 scenes. It exits 1 if any record is rejected and prints `REJECTED <p
 **A database loaded with the earlier records needs `load-scenes` again**: all 30 files were rebuilt on
 2026-12-26. Tried on a scratch database that held the 30 records of schema 1.1: `validate --records-dir`
 failed 3 of its 17 checks, `load-scenes` updated the 30 scenes in place, and all 17 passed.
+
+**Record a review** after looking at a scene's preview image. A person does this; no scene of this
+repository has been reviewed. A note is required for `accepted` and `rejected`. The API returns it, so
+put no name or email address in it.
+
+```bash
+.venv/bin/python -m estuary_intelligence.pg review sentinel-2-l2a <provider_scene_id> \
+    --status accepted --note "what you saw"
+```
+
+It prints the review as it was and as it is now, with the start of the record's hash and the time it was
+loaded. If the record file on disk is newer than the loaded one, it stops and asks for `load-scenes` first.
+`load-scenes` keeps a review as long as the record file is the same. If the record changed, the scene is
+`pending` again, the earlier review stays in the note, and `load-scenes` and `scripts/cei start` name the
+scene (`DATA_MODEL.md` §3.8). `--status pending` takes a review back.
+
+**Commit `results/scene_reviews.jsonl` after a review.** A review is a person's work and cannot be made again
+from other files, so `review` also writes it there, and `load-scenes` reads it. Without that commit it exists
+on this computer only. This repository is public, so the notes are public from then on.
+
+To try the command without touching your own reviews, use a scratch database and give both `load-scenes` and
+`review` a file of their own, for example `--reviews-file outputs/trial_reviews.jsonl` (first `mkdir -p outputs`,
+which a fresh checkout does not have): without that option a review of any database goes into the file above.
 
 ### 5.4 Copy a week of station observations from the SQLite store (optional)
 
@@ -259,10 +285,11 @@ PASS  record_files_vs_scenes                         offending=0      record fil
 PASS  record_scene_fields                            offending=0      stored scene fields that differ from the record JSON
 PASS  record_feature_values                          offending=0      stored feature values that differ from the record JSON
 PASS  record_condition_values                        offending=0      stored condition and tide-change values that differ from the record JSON
-17 checks: 17 passed, 0 warning(s), 0 failed
+19 checks: 19 passed, 0 warning(s), 0 failed
 ```
 
-Exit status 0. It passed both before and after step 5.4. Without `--records-dir` only the 13
+Exit status 0. On 2026-12-26 the 17 checks of that day passed both before and after step 5.4; the two
+raw-file checks added since have not been run after that step. Without `--records-dir` only the 15
 database checks run. Exit 1 means a check failed; exit 2 means it could not run. The checks are
 listed in `API_REFERENCE.md` §5. "Passed" here means the stored rows are consistent with the
 schema's rules and equal to the record files; it says nothing about the scientific meaning of the
@@ -278,7 +305,7 @@ values.
 CEI read API on http://127.0.0.1:8765/ (read-only; Ctrl-C to stop)
 ```
 
-(Run here with `--port 8797`; the default is 8765.) The server is local, single-threaded and
+(Run here with `--port 8797`; the default is 8765.) The server is local, uses one thread per request and is
 **unauthenticated**; do not expose the port. In a second terminal:
 
 **Health**
@@ -288,7 +315,7 @@ curl -s http://127.0.0.1:8765/health
 ```
 
 ```json
-{"status":"ok","api_version":"1.1.0","read_only":true,"database":{"reachable":true,"migrations_applied":9,"latest_migration":"0009_sentinel_medians_at_or_below_zero.sql"}}
+{"status":"ok","api_version":"1.2.0","read_only":true,"database":{"reachable":true,"migrations_applied":11,"latest_migration":"0011_observation_series_index.sql"}}
 ```
 
 **Scenes in a date range, filtered by a recorded condition**
@@ -386,7 +413,7 @@ The row is stored as `provider = planetscope`, `data_origin = synthetic`,
 **Consequence for section 6.** After this step, `validate --records-dir results/first_scenes` exits
 1 on `record_files_vs_scenes` ("SYNTHETIC_20260701_B has a scene row loaded from a record but no
 file was found"), because that record file is not under the directory given. This is the check
-working as written, not a data fault. Plain `validate` (13 database checks) still passed.
+working as written, not a data fault. Plain `validate` (13 database checks then, 15 now) still passed.
 
 ## 9. Run the tests
 
@@ -428,7 +455,9 @@ scripts/pg_local.sh reset      # stop, DELETE .pgdata/, start again with an empt
 `stop` on a cluster of its own on another port, `VERIFICATION.md` §1 and §12, and did not run
 `reset`)*; `reset` is the command the data architect
 used for the clean-state checks in `DATA_MODEL.md` §10. `reset` deletes every database in the local
-cluster. After a reset, repeat sections 4–5.
+cluster. After a reset, repeat sections 4–5. The scene reviews come back with `load-scenes` from
+`results/scene_reviews.jsonl`; a review that `load-scenes` called "only in this database" does not, so run
+`review` for it again before the reset.
 
 ## 11. Without PostgreSQL: the SQLite fallback
 
@@ -473,7 +502,7 @@ run. The others are taken from `scripts/pg_local.sh`, `pg/migrate.py` and `pg/st
 | Requirements, user stories, acceptance criteria | `docs/iee505/REQUIREMENTS.md` |
 | Data model, data dictionary | `docs/iee505/DATA_MODEL.md` |
 | ER diagram | `docs/iee505/er_diagram.mmd`, `.svg`, `.png` |
-| Migrations and synthetic seed | `db/migrations/0001…0009_*.sql`, `db/seeds/synthetic_seed.sql` |
+| Migrations and synthetic seed | `db/migrations/0001…0011_*.sql`, `db/seeds/synthetic_seed.sql` |
 | Local database script | `scripts/pg_local.sh` |
 | Access to external providers | `docs/iee505/API_ACCESS.md` |
 | Ingestion layer | `src/estuary_intelligence/pg/store.py`, `scenes.py`, `cli.py`, `migrate.py` |

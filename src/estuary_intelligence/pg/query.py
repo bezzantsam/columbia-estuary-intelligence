@@ -69,10 +69,12 @@ TIDE_DIRECTIONS = ("rising", "falling", "steady")
 
 TOW_NOTE = ("Average the *_filled columns over the tows where they are not null. The columns without _filled "
             "are null for every tow that caught no crab, so their average leaves the empty tows out and is too "
-            "high. catch_status zero_inferred: no catch was recorded and the catches of that year are stored, so "
-            "the filled values are 0. catch_status unknown: no catch of that year is stored, so the filled values "
-            "are null; unknown is not zero. performance is the survey's own rating; no tow is left out for it.")
+            "high. catch_status zero_inferred: no catch was recorded although the catches of that day were fetched, "
+            "so the filled values are 0, each only if its own variable was fetched. catch_status unknown: the "
+            "catches of that day are not known to be stored, so the filled values are null; unknown is not zero. "
+            "performance is the survey's own rating; no tow is left out for it.")
 CATCH_STATUSES = ("caught", "zero_inferred", "unknown")
+RUN_STATUSES = ("running", "succeeded", "failed")
 
 FEATURE_NOTE = ("Unvalidated reflectance proxies, returned as stored. No physical quantity has been "
                 "derived or validated from them, and no comparison between scenes is implied.")
@@ -390,7 +392,7 @@ def _load_scenes(conn, scene_ids: list[int], *, detail: bool) -> list[dict]:
                item_type, instrument, quality_category, selection_rule, aoi_geojson,
                aoi_min_lon, aoi_min_lat, aoi_max_lon, aoi_max_lat,
                clear_water_fraction, min_clear_water_fraction, min_water_pixels,
-               usable_by_automated_criteria, manual_review_status, manual_review_note,
+               usable_by_automated_criteria, manual_review_status, manual_review_note, manual_reviewed_at_utc,
                record_schema_version, record_created_at_utc, record_path, record_sha256,
                software_git_commit, attribution, scientific_caveat, load_run_id, loaded_at_utc
         FROM cei.scene WHERE scene_id = ANY(%s)""", ids)}
@@ -497,6 +499,7 @@ def _scene_payload(s: dict, feature: dict | None, conditions: list[dict], tides:
         "clear_water_fraction": _measure(s["clear_water_fraction"], "fraction"),
         "manual_review_status": s["manual_review_status"],
         "manual_review_note": s["manual_review_note"],
+        "manual_reviewed_at_utc": _iso(s["manual_reviewed_at_utc"]),
         "attribution": s["attribution"],
         "scientific_caveat": s["scientific_caveat"],
         "conditions_recorded": len(conditions),
@@ -529,7 +532,64 @@ def _scene_payload(s: dict, feature: dict | None, conditions: list[dict], tides:
     return payload
 
 
-# --------------------------------------------------------------------------- stations, variables, observations
+# --------------------------------------------------------------------------- sources, stations, variables, observations
+
+def _series(order: tuple[str, ...], where: str) -> str:
+    """SQL that opens with ``series``: each source, dataset, station, variable and aggregation stored, once.
+
+    Reading every row to find a few thousand series takes seconds. This jumps from one series straight to
+    the next larger one, which is quick when an index starts with the columns in ``order``.
+    """
+    columns, last = ", ".join(f"o.{c}" for c in order), ", ".join(f"s.{c}" for c in order)
+    return f"""
+        WITH RECURSIVE series AS (
+            (SELECT {columns} FROM cei.observation o WHERE {where} ORDER BY {columns} LIMIT 1)
+            UNION ALL
+            SELECT later.* FROM series s CROSS JOIN LATERAL (
+                SELECT {columns} FROM cei.observation o WHERE {where} AND ({columns}) > ({last})
+                ORDER BY {columns} LIMIT 1) later)"""
+
+
+# In the order of the primary key, so that a database without migration 0011 is slower and not stuck.
+_ALL_SERIES = _series(("source_id", "dataset", "station_id", "variable", "aggregation"), "true")
+_STATION_SERIES = _series(("station_id", "source_id", "dataset", "variable", "aggregation"),        # index of 0011
+                          "o.station_id = %(station)s")
+# The rows `o` of series `s` that the caller may see.
+_OF_SERIES = """(o.station_id, o.source_id, o.dataset, o.variable, o.aggregation)
+                = (s.station_id, s.source_id, s.dataset, s.variable, s.aggregation)
+            AND (%(synthetic)s OR o.data_origin = 'real')"""
+
+
+def list_sources(conn, *, include_synthetic: bool = False) -> dict:
+    """Every ingestion source with its stored stations and observations, ordered by ``source_id``.
+
+    ``observations`` counts the stored rows, missing values included. ``newest_reading_utc`` is the latest
+    ``timestamp_utc`` that carries a value and is not a prediction (predictions run ahead of today);
+    ``None`` when there is none. For a source that reports by day or week it is a date label.
+    """
+    include_synthetic = bool(_flag("include_synthetic", include_synthetic))
+    # The rows are counted in the index alone; the newest reading of a source is the newest of its series' last ones.
+    rows = _rows(conn, _ALL_SERIES + rf"""
+        SELECT src.source_id, src.title, src.data_origin, coalesce(st.n, 0) AS stations,
+               coalesce(counted.n, 0) AS observations, newest.newest
+        FROM cei.source src
+        LEFT JOIN (SELECT source_id, count(*) AS n FROM cei.station
+                   WHERE %(synthetic)s OR data_origin = 'real' GROUP BY source_id) st USING (source_id)
+        LEFT JOIN (SELECT source_id, count(*) AS n FROM cei.observation
+                   WHERE %(synthetic)s OR data_origin = 'real' GROUP BY source_id) counted USING (source_id)
+        LEFT JOIN (SELECT s.source_id, max(last.timestamp_utc) AS newest
+                   FROM series s CROSS JOIN LATERAL (
+                       SELECT o.timestamp_utc FROM cei.observation o
+                       WHERE {_OF_SERIES} AND o.value IS NOT NULL
+                       ORDER BY o.timestamp_utc DESC LIMIT 1) last
+                   WHERE s.variable NOT LIKE '%%\_predicted' GROUP BY s.source_id) newest USING (source_id)
+        WHERE %(synthetic)s OR src.data_origin = 'real'
+        ORDER BY src.source_id COLLATE "C" """, {"synthetic": include_synthetic})      # the same order on every server
+    return {"total": len(rows), "items": [
+        {"source_id": r["source_id"], "title": r["title"], "stations": r["stations"],
+         "observations": r["observations"], "newest_reading_utc": _iso(r["newest"]),
+         "data_origin": r["data_origin"]} for r in rows]}
+
 
 def list_stations(conn, *, source_id: str | None = None, include_synthetic: bool = False,
                   limit: int = MAX_LIMIT, offset: int = 0) -> dict:
@@ -580,13 +640,26 @@ def list_series(conn, *, station_id: str, variable: str | None = None, include_s
     include_synthetic = bool(_flag("include_synthetic", include_synthetic))
     if name is not None:
         _canonical_unit(conn, name)
-    rows = _rows(conn, "SELECT variable, source_id, dataset, aggregation, time_basis, depth_m, unit, data_origin, "
-                       "count(*) AS n, min(timestamp_utc) AS first_at, max(timestamp_utc) AS last_at "
-                       "FROM cei.observation WHERE station_id = %s AND (%s::text IS NULL OR variable = %s) "
-                       "AND (%s OR data_origin = 'real') "
-                       "GROUP BY variable, source_id, dataset, aggregation, time_basis, depth_m, unit, data_origin "
-                       "ORDER BY variable, source_id, dataset, aggregation, depth_m NULLS FIRST, time_basis, "
-                       "data_origin", [station, name, name, include_synthetic])
+    # `g` reads the rows of a series in the order of the index, so nothing is sorted. In practice a dataset has one
+    # depth and `g` is the answer; only where depths are mixed are the rows read again and split by depth.
+    rows = _rows(conn, _STATION_SERIES + f"""
+        SELECT s.variable, s.source_id, s.dataset, s.aggregation, g.time_basis, d.depth_m, v.canonical_unit AS unit,
+               g.data_origin, d.n, d.first_at, d.last_at
+        FROM series s JOIN cei.variable v USING (variable)
+        CROSS JOIN LATERAL (
+            SELECT o.time_basis, o.data_origin, count(*) AS n, min(o.timestamp_utc) AS first_at,
+                   max(o.timestamp_utc) AS last_at, min(o.depth_m) AS depth_m,
+                   count(o.depth_m) = 0 OR (count(o.depth_m) = count(*) AND min(o.depth_m) = max(o.depth_m)) AS one_depth
+            FROM cei.observation o WHERE {_OF_SERIES} GROUP BY o.time_basis, o.data_origin) g
+        CROSS JOIN LATERAL (
+            SELECT g.depth_m, g.n, g.first_at, g.last_at WHERE g.one_depth
+            UNION ALL
+            SELECT o.depth_m, count(*), min(o.timestamp_utc), max(o.timestamp_utc) FROM cei.observation o
+            WHERE NOT g.one_depth AND {_OF_SERIES}
+              AND o.time_basis = g.time_basis AND o.data_origin = g.data_origin GROUP BY o.depth_m) d
+        WHERE %(variable)s::text IS NULL OR s.variable = %(variable)s
+        ORDER BY s.variable, s.source_id, s.dataset, s.aggregation, d.depth_m NULLS FIRST, g.time_basis,
+                 g.data_origin""", {"station": station, "variable": name, "synthetic": include_synthetic})
     items = [{"source_id": r["source_id"], "dataset": r["dataset"], "variable": r["variable"], "unit": r["unit"],
               "aggregation": r["aggregation"], "time_basis": r["time_basis"], "depth_m": r["depth_m"],
               "observations": r["n"], "first_timestamp_utc": _iso(r["first_at"]),
@@ -638,7 +711,8 @@ def list_observations(conn, *, station_id: str, variable: str, start, end, sourc
     total = _rows(conn, "SELECT count(*) AS n FROM cei.observation o" + clause, params)[0]["n"]
     rows = _rows(conn, "SELECT o.source_id, o.dataset, o.station_id, o.variable, o.aggregation, o.timestamp_utc, "
                        "o.time_basis, o.value, o.unit, o.original_value, o.original_unit, o.vertical_datum, o.depth_m, "
-                       "o.quality_flag, o.qualifier, o.data_origin, o.screen_flag "
+                       "o.quality_flag, o.qualifier, o.data_origin, o.screen_flag, "
+                       "o.run_id, o.raw_sha256, o.ingested_at_utc "
                        "FROM cei.observations_screened o" + clause
                        + " ORDER BY o.timestamp_utc, o.source_id, o.dataset, o.aggregation LIMIT %s OFFSET %s",
                  [*params, limit, offset])           # the primary key without its fixed parts: a total order
@@ -648,7 +722,8 @@ def list_observations(conn, *, station_id: str, variable: str, start, end, sourc
               "aggregation": r["aggregation"], "dataset": r["dataset"], "source_id": r["source_id"],
               "vertical_datum": r["vertical_datum"], "depth_m": r["depth_m"], "quality_flag": r["quality_flag"],
               "qualifier": r["qualifier"], "screen_flag": r["screen_flag"],
-              "data_origin": r["data_origin"]} for r in rows]
+              "data_origin": r["data_origin"], "run_id": r["run_id"], "raw_sha256": r["raw_sha256"],
+              "ingested_at_utc": _iso(r["ingested_at_utc"])} for r in rows]
     return {"station_id": station, "variable": name, "unit": unit,
             "start": _iso(start_at), "end": _iso(end_at),
             "total": total, "limit": limit, "offset": offset, "items": items}
@@ -689,6 +764,30 @@ def list_dungeness_tows(conn, *, year: int | None = None, min_lon: float | None 
             "units": {"crab_count": "count", "crab_weight_kg": "kg", "crab_cpue_kg_per_ha": "kg/ha", "depth_m": "m"},
             "note": TOW_NOTE,
             "items": [{**r, "tow_date": r["tow_date"].astimezone(timezone.utc).date().isoformat()} for r in rows]}
+
+
+def list_runs(conn, *, source_id: str | None = None, status: str | None = None, include_synthetic: bool = False,
+              limit: int = DEFAULT_LIMIT, offset: int = 0) -> dict:
+    """Ingest runs, newest start first (FR-32). ``run_id`` is the one every observation names.
+
+    A run of mode ``sqlite_copy`` copied rows from the SQLite store; the run that fetched them from the
+    provider is recorded there, not here. ``error`` was redacted before it was stored.
+    """
+    limit, offset = _page(limit, offset, maximum=MAX_LIMIT)
+    source = _text("source_id", source_id)
+    state = _choice("status", status, RUN_STATUSES)
+    include_synthetic = bool(_flag("include_synthetic", include_synthetic))
+    clause = (" WHERE (%s OR data_origin = 'real') AND (%s::text IS NULL OR source_id = %s)"
+              " AND (%s::text IS NULL OR status = %s)")
+    params = [include_synthetic, source, source, state, state]
+    total = _rows(conn, "SELECT count(*) AS n FROM cei.ingest_run" + clause, params)[0]["n"]
+    rows = _rows(conn, "SELECT run_id, source_id, mode, status, window_start, window_end, started_at_utc, "
+                       "finished_at_utc, requests, observations, error, schema_version, data_origin "
+                       "FROM cei.ingest_run" + clause
+                       + " ORDER BY started_at_utc DESC, run_id LIMIT %s OFFSET %s", [*params, limit, offset])
+    return {"total": total, "limit": limit, "offset": offset, "items": [
+        {**r, "window_start": r["window_start"].isoformat(), "window_end": r["window_end"].isoformat(),
+         "started_at_utc": _iso(r["started_at_utc"]), "finished_at_utc": _iso(r["finished_at_utc"])} for r in rows]}
 
 
 def migration_status(conn) -> dict:
