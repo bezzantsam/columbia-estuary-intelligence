@@ -15,7 +15,7 @@ What exists before this work (each item cites its evidence):
 
 This project adds what an information system needs on top of that: a relational data model in PostgreSQL, versioned migrations, ingestion into the database with idempotent loads and lineage, a read API, tests, and documentation. It is the owner's term project for IEE 505 (Information Systems Engineering), a course on information systems with database and API access.
 
-**Validation status, stated once and binding on every requirement below.** The optical features are unvalidated reflectance proxies. Manual review is pending on every scene record. The validation plan is a proposal that has not been run (`docs/VALIDATION_TARGET.md`). This system stores and serves records; it does not produce, and must not present, any scientific finding.
+**Validation status, stated once and binding on every requirement below.** The optical features are unvalidated reflectance proxies. On 2026-12-27 manual review was pending on every scene record. The validation plan is a proposal that has not been run (`docs/VALIDATION_TARGET.md`). This system stores and serves records; it does not produce, and must not present, any scientific finding.
 
 ## 2. Stakeholders and users
 
@@ -226,7 +226,7 @@ Each criterion is decided by an automated test unless marked *manual*.
 - Hosted deployment (Supabase project, public API endpoint, DNS), authentication and multi-user access control. The API runs locally.
 - Write operations through the API.
 - New scene processing, new provider pipelines, and changes to the parsers. That work belongs to the research project around this one and went on beside it.
-- The review of the scene previews itself. The system can record a review (FR-38); a person has to do it, and nobody has yet.
+- The review of the scene previews itself. The system can record a review (FR-38); a person has to do it, and on 2026-12-27 nobody had.
 - Commercial use of any kind (`docs/ACCESS_AND_ETHICS.md` item 7).
 
 ## 9. Assumptions, constraints and risks
@@ -269,7 +269,7 @@ For the owner:
 1. Season rule (FR-08): meteorological seasons by UTC month, or a hydrological or fishery-based definition? Until decided, the data architect's documented rule stands.
 2. Should the API exclude synthetic rows unless asked, or return them with the marker? FR-17 and FR-25 hold either way. *Working decision (lead, 2026-12-22): excluded by default, returned with the marker when `include_synthetic=true`; the owner may reverse it.*
 3. Is a hosted Supabase project wanted for the submission? It is out of scope until approved (NFR-05 is checked locally only).
-4. Should a review outcome be recordable in the database? *Answered: yes, with the `review` command (FR-38). The 30 scenes themselves are still waiting for a person's review.*
+4. Should a review outcome be recordable in the database? *Answered: yes, with the `review` command (FR-38). On 2026-12-27 the 30 scenes themselves were still waiting for a person's review.*
 5. Do FR-34 to FR-39 belong in the graded project, or should some be left out of the submission? They were built after the first version was checked.
 
 For the faculty client (to be raised by the owner; nobody has been contacted):
@@ -292,7 +292,7 @@ For the faculty client (to be raised by the owner; nobody has been contacted):
 | Tidally filtered discharge | The USGS discharge series with the tidal signal removed, at Port Westward; distinct from instantaneous discharge, which can be negative on a flood tide (`results/first_scenes/README.md`) |
 | MLLW | Mean lower low water, the datum for the water levels used |
 | Automated usability | The pass/fail result of the record's automated checks. Passing is necessary, not sufficient (`docs/FIRST_SCENE.md` "Usable scene") |
-| Manual review | A person's inspection of the scene preview. Pending on every record |
+| Manual review | A person's inspection of the scene preview. `pending` until a person has done it |
 | Series | The readings of one dataset, station, variable, aggregation and depth, in order of time |
 | Tow | One haul of the survey net at one place and time |
 | Synthetic | Fabricated for testing or demonstration; never an observation |

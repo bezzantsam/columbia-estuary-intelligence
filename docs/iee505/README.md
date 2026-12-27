@@ -15,8 +15,8 @@ database, the programs that fill and check it, a read-only API, and a page to lo
 | see the last full test run | [TEST_RESULTS.md](TEST_RESULTS.md) |
 | read the report, a draft for the owner | [REPORT_DRAFT.md](REPORT_DRAFT.md) |
 
-**What it does not do.** The scene features are **unvalidated reflectance proxies**, no person has reviewed a scene yet,
-and nothing here is a finding. No real PlanetScope scene has been processed; the only rows of that kind are synthetic.
+**What it does not do.** The scene features are **unvalidated reflectance proxies**, no person had reviewed
+a scene on 2026-12-27, and nothing here is a finding. No real PlanetScope scene has been processed; the only rows of that kind are synthetic.
 
 ## 0. Start it with one command
 
@@ -120,8 +120,8 @@ run e313b81780fd4892aa5644b33a45ea4c: 30 record file(s) read, 30 scene(s) loaded
 With no path it reads `results/first_scenes/`. A second run leaves 30 scenes. A record it cannot use is named with the
 reason (`REJECTED <path>: <reason>`), the others are loaded, and the exit status is 1.
 
-**Record a review** after looking at a scene's preview image. A person does this; no scene of this
-repository has been reviewed. A note is required for `accepted` and `rejected`. The API returns it, so
+**Record a review** after looking at a scene's preview image. A person does this; on 2026-12-27 no
+scene of this repository had been reviewed. A note is required for `accepted` and `rejected`. The API returns it, so
 put no name or email address in it.
 
 ```bash
@@ -230,7 +230,8 @@ curl -s "http://127.0.0.1:8765/scenes?provider=landsat"      # HTTP 400
 {"error":{"code":"invalid_parameter","message":"expected one of: planetscope, sentinel-2-l2a","parameter":"provider"}}
 ```
 
-Totals to compare with: `/scenes` 30, `?usable=true` 18, `?usable=false` 12, `?manual_review_status=pending` 30,
+Totals to compare with: `/scenes` 30, `?usable=true` 18, `?usable=false` 12, `?manual_review_status=pending` 30
+as long as no person has reviewed a scene,
 `?provider=planetscope` 0. All routes and parameters are in `API_REFERENCE.md` and at `/openapi.json`.
 
 ## 8. Optional: a synthetic PlanetScope record
@@ -298,4 +299,3 @@ suite. The scene tables, their constraints, the API and the page need PostgreSQL
 | Tests | `tests/pg/`, `tests/ingest/`, `tests/test_cei_script.py` |
 | Diagrams | `docs/iee505/er_*.mmd` (made by `scripts/iee505_er_diagrams.py`), `docs/iee505/architecture.mmd` |
 | Data dictionary: every column, as of 2026-12-27 | [working-papers/COLUMN_DICTIONARY.md](working-papers/COLUMN_DICTIONARY.md) |
-| Older notes, kept as a record and not updated | [working-papers/](working-papers/): access to the providers, first checks, independent verification, handoff |

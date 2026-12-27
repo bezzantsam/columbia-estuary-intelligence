@@ -21,7 +21,7 @@ What the tests run on, so no row is read as more than it is:
 - Observation ingest is tested offline with recorded NOAA CO-OPS and USGS responses
   (`tests/ingest/fixtures`). Live ingest into PostgreSQL was run by hand once, on 2026-12-26 (gap 1).
 - The scene records in `results/first_scenes/` are real Sentinel-2 L2A records. Their features are
-  unvalidated reflectance proxies and manual review is pending on every one. The PlanetScope path
+  unvalidated reflectance proxies, and on 2026-12-27 no person had reviewed one. The PlanetScope path
   has only ever run on synthetic data; no real PlanetScope scene exists. The tests check that values
   are stored and returned as recorded, never what the values mean.
 - The read-layer tests (`test_query.py`, `test_api_contract.py`, `test_validate.py`) run on the
