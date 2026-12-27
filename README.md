@@ -23,6 +23,8 @@ What has not happened yet:
 
 The November pilot notes in [`docs/PILOT_STATUS.md`](docs/PILOT_STATUS.md) are kept as a dated record.
 
+New here, or taking over? Start with [`HANDOFF.md`](HANDOFF.md).
+
 ## Quick start
 
 ### Start it
