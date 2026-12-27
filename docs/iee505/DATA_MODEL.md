@@ -99,9 +99,9 @@ CMOP SATURN (`cmop_saturn`):
 | `water_temperature` | 399 | 398 |
 
 **Oxygen below zero?** Water cannot hold less than no oxygen, so such a number cannot be right. It is what the
-provider sends; the parser converts the unit and changes nothing else. The range of both oxygen variables starts
-at 0, so `observations_screened` marks the reading `out_of_plausible_range`, and it stays in the table with that mark. Why
-the sensors report such numbers was not examined.
+provider sends; the parser converts the unit and changes nothing else. The range of both oxygen variables starts at 0, so
+the view `observations_screened` marks the reading `out_of_plausible_range`. The stored value stays as it was sent. Why the
+sensors report such numbers was not examined.
 
 #### `dataset_range` — bounds for one dataset
 
@@ -168,11 +168,11 @@ not stored.
 
 **A review lapses when the record changes.** It belongs to the record it was made of. Loading a record with another
 SHA-256 sets the scene back to `pending` and keeps the earlier review in the note; loading the same record keeps the
-review.
+review (`_REVIEW_RULE` in `pg/scenes.py`).
 
 `review` also appends each decision to `results/scene_reviews.jsonl`, because it cannot be made again from other files,
 and `load-scenes` reads it from there. What happens when the file and the database differ, case by case, is in
-`working-papers/COLUMN_DICTIONARY.md` §3.8, as of 2026-12-27; the code is `_REVIEW_RULE` in `pg/scenes.py`.
+`working-papers/COLUMN_DICTIONARY.md` §3.8, as of 2026-12-27.
 
 ### 3.9 `scene_check` — automated usability checks
 
@@ -399,7 +399,7 @@ The test for each table: does every column outside the key depend on the whole k
 | `raw_file` | second | `source_id` also follows from `run_id`, and `bytes` from `sha256` |
 | `scene`, `scene_feature` | second | some columns can be computed from others in the row |
 | `scene_condition`, `scene_tide_change` | **first only** | `unit` or `record_key` depends on part of the key |
-| `observation` | **first only** | seven columns depend on part of the key or on the run (below); `value` can be computed |
+| `observation` | **first only** | seven columns depend on part of the key or on the run, and `value` on the original value and unit (below) |
 
 **The choice for observations.** The key without the time names a *series*: source, dataset, station, variable and
 aggregation. Left: the table as it was built, with the columns that repeat on every reading of a series. Right: a more
@@ -425,9 +425,9 @@ same name.
   its own.
 - `vertical_datum` and `time_basis` may depend on less than the whole series too: in the public sample both follow from
   source and dataset alone.
-- `value` can be computed from `original_value` and `original_unit`, and in the public sample `original_unit` never
-  changes within a series. In the third normal form `value` would be computed in a view, and the original
-  unit would move to `series`.
+- In the public sample `value` can be computed from `original_value` and `original_unit`, and `original_unit` never
+  changes within a series. In the third normal form a view would compute `value`, and the original unit would move to
+  `series`.
 
 **Why the wide table was chosen, in five lines:**
 
