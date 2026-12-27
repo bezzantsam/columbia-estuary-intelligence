@@ -24,7 +24,8 @@ Checks marked *error* fail the command; checks marked *warning* are reported and
   NDWI in -1..1, reflectance in (0, 1.5], offsets >= 0, no NaN or Infinity).
 * ``condition_unit_conversion_mismatch`` (error): a discharge stored in m3/s with an
   original value in ft^3/s must equal ``original * 0.028316846592`` (section 3.11); a value
-  in the same unit, or in degrees true for deg_true, must equal the original.
+  in the same unit, or in degrees true for deg_true, must equal the original. A pair of units
+  without a rule is reported as well.
 * ``usability_flag_disagrees_with_checks`` (error): ``usable_by_automated_criteria`` must
   equal "all recorded checks passed", and must be NULL when no check is recorded.
 * ``fetched_observations_without_raw_file`` (error) and
@@ -224,15 +225,17 @@ _SQL_CHECKS: tuple[tuple[str, str, str, str], ...] = (
             WHERE plausible_min IN ('NaN', 'Infinity', '-Infinity') OR plausible_max IN ('NaN', 'Infinity', '-Infinity')
         ) x ORDER BY 1"""),
     ("condition_unit_conversion_mismatch", "error",
-     "conditions whose canonical value does not equal the original value converted (ft^3/s x 0.028316846592) "
-     "or copied (same unit, or degrees true as deg_true)", """
+     "conditions whose canonical value does not equal the original value converted (ft^3/s x 0.028316846592, "
+     "ft x 0.3048, cm/s / 100) or copied (same unit, or degrees true as deg_true)", """
         SELECT 'scene_id ' || c.scene_id || ' ' || c.variable
         FROM cei.scene_condition c
-        WHERE c.value IS NOT NULL AND c.original_value IS NOT NULL AND (
-              ((c.original_unit = c.unit OR (c.original_unit = 'degrees true' AND c.unit = 'deg_true'))
-               AND c.value <> c.original_value)
-           OR (c.original_unit IN ('ft^3/s', 'ft3/s') AND c.unit = 'm3/s'
-               AND abs(c.value - c.original_value * 0.028316846592) > 1e-9 * greatest(abs(c.value), 1.0)))
+        LEFT JOIN (VALUES ('ft^3/s', 'm3/s', 0.028316846592::float8), ('ft3/s', 'm3/s', 0.028316846592),
+                          ('ft', 'm', 0.3048), ('cm/s', 'm/s', 0.01))
+             AS f(original_unit, unit, factor) ON (f.original_unit, f.unit) = (c.original_unit, c.unit)
+        WHERE c.value IS NOT NULL AND c.original_value IS NOT NULL AND NOT coalesce(
+              (c.original_unit = c.unit OR (c.original_unit = 'degrees true' AND c.unit = 'deg_true'))
+               AND c.value = c.original_value
+           OR abs(c.value - c.original_value * f.factor) <= 1e-9 * greatest(abs(c.value), 1.0), false)
         ORDER BY 1"""),
     ("usability_flag_disagrees_with_checks", "error",
      "scenes whose usable_by_automated_criteria differs from 'all recorded checks passed', or has no check", """
@@ -443,9 +446,8 @@ def _scene_field_problems(item: dict, scene: dict) -> list[str]:
     expect("clear_water_fraction", scene["clear_water_fraction"], usability.get("clear_water_fraction"))
     expect("usable_by_automated_criteria", scene["usable_by_automated_criteria"],
            usability.get("usable_by_automated_criteria"))
-    review = usability.get("manual_review")
-    if isinstance(review, str) and scene["manual_reviewed_at_utc"] is None:      # else a person set it with `pg review`
-        expect("manual_review_status", scene["manual_review_status"], review.split(":", 1)[0].strip())
+    if scene["manual_review_status"] != "pending" and scene["manual_reviewed_at_utc"] is None:
+        problems.append(f"{label} is {scene['manual_review_status']} without a review time")
     checks = usability.get("checks") or {}
     if scene["_checks"] != {name: bool(passed) for name, passed in checks.items()}:
         problems.append(f"{label} usability checks differ from the record")

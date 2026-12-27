@@ -344,6 +344,8 @@ def _invalid_reason(row: dict) -> str | None:
                 return f"non-numeric {name}"
             if not -bound <= row[name] <= bound:
                 return f"{name} out of range"
+    if (row["latitude"] is None) != (row["longitude"] is None):
+        return "longitude without latitude" if row["latitude"] is None else "latitude without longitude"
     if row["depth_m"] is not None and not _is_number(row["depth_m"]):
         return "non-finite or non-numeric depth_m"
     sha = row["raw_sha256"]
