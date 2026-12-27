@@ -27,9 +27,9 @@ scripts/cei status    # exit 0 only when the database and the API are healthy
 scripts/cei stop      # stops both; the data stays
 ```
 
-`start` opens <http://127.0.0.1:8765/app>. Without a store in `data/processed/cei.sqlite` it loads the scenes alone. The
-full output is in `outputs/run/`. `CEI_PG_PORT` and `CEI_API_PORT` choose other ports; `CEI_NO_OPEN=1` keeps the
-browser closed. Sections 3 to 7 do the same step by step.
+`start` opens **the page to browse the data, <http://127.0.0.1:8765/app>**, in your browser. Without a store in
+`data/processed/cei.sqlite` it loads the scenes alone. The full output is in `outputs/run/`. `CEI_PG_PORT` and
+`CEI_API_PORT` choose other ports; `CEI_NO_OPEN=1` keeps the browser closed. Sections 3 to 7 do the same step by step.
 
 ## 1. What needs the network
 
@@ -60,10 +60,11 @@ On a Mac: `brew install postgresql@17 zstd && brew link postgresql@17`. The Post
 
 ```bash
 python3 -m venv .venv
-.venv/bin/python -m pip install -e ".[pg]" -r requirements.txt
+.venv/bin/python -m pip install -e ".[pg,pdf]" -r requirements.txt
 ```
 
-The extra `pg` adds `psycopg`, the only package this project needs beyond the older ones.
+`pg` adds `psycopg`, the only package this project needs beyond the older ones. `pdf` adds `pypdf`, which reads the PDF
+reports of ODFW and WDFW. `scripts/cei start` installs the same.
 
 ## 4. Start the local database
 
@@ -204,10 +205,15 @@ follow the rules and equal the files. It says nothing about what the values mean
 ## 7. Serve and query
 
 ```bash
-.venv/bin/python -m estuary_intelligence.pg serve          # http://127.0.0.1:8765/app, Ctrl-C to stop
+.venv/bin/python -m estuary_intelligence.pg serve
 ```
 
-The server is for this computer only: it has **no login**, so do not expose the port. In a second terminal:
+```text
+CEI read API on http://127.0.0.1:8765/ (read-only; Ctrl-C to stop). Page to browse it: http://127.0.0.1:8765/app
+```
+
+**Open <http://127.0.0.1:8765/app> in a browser** to look at the scenes, the readings and the crab survey. The server is for
+this computer only: it has **no login**, so do not expose the port. The same data without the page, in a second terminal:
 
 ```bash
 curl -s http://127.0.0.1:8765/health
