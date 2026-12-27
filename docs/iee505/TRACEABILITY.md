@@ -7,8 +7,8 @@ those of [REQUIREMENTS.md](REQUIREMENTS.md), sections 4, 5 and 7. The result of 
 How to read it:
 
 - **Design element** — the table, view, function or module that carries the requirement, with its file.
-- **Tests** — pytest node ids: the tests that tell most, at most two for a requirement and one for a criterion. More tests
-  cover the same ground; they are not all listed. Each one cited here exists; `tests/pg/test_repo_hygiene.py` checks that
+- **Tests** — pytest node ids: the tests that tell most, at most two for a requirement and one for a
+  criterion, two where one would leave a part without a test. More tests cover the same ground; they are not all listed. Each one cited here exists; `tests/pg/test_repo_hygiene.py` checks that
   on every run (AC-29). A parametrized test is cited once, without its case id.
 - **Status** — `Covered`: at least one automated test exercises the requirement directly.
   `Partial`: automated tests exist but leave a stated part unchecked. `Manual`: decided by a
@@ -21,7 +21,7 @@ What the tests run on, so no row is read as more than it is:
 - Observation ingest is tested offline with recorded NOAA CO-OPS and USGS responses
   (`tests/ingest/fixtures`). Live ingest into PostgreSQL was run by hand once, on 2026-12-26 (gap 1).
 - The scene records in `results/first_scenes/` are real Sentinel-2 L2A records. Their features are
-  unvalidated reflectance proxies and manual review is pending on every one. The PlanetScope path
+  unvalidated reflectance proxies, and on 2026-12-27 no person had reviewed one. The PlanetScope path
   has only ever run on synthetic data; no real PlanetScope scene exists. The tests check that values
   are stored and returned as recorded, never what the values mean.
 - The read-layer tests (`test_query.py`, `test_api_contract.py`, `test_validate.py`) run on the
@@ -113,11 +113,11 @@ The check that tells most about each criterion; for a criterion with several par
 | AC-17 | Bad date, unknown provider, minimum above maximum: 400 naming the parameter; unknown scene: 404 | `tests/pg/test_api_contract.py::test_invalid_parameter_is_400_naming_the_parameter` |
 | AC-18 | Pages do not overlap, cover every match once, report the same total; limit above the maximum refused | `tests/pg/test_query.py::test_pages_do_not_overlap_cover_everything_and_agree_on_total` |
 | AC-19 | A parameter with SQL metacharacters gives 400 or an empty result; the database is unchanged | `tests/pg/test_api_contract.py::test_sql_metacharacters_give_400_or_an_empty_result_and_change_nothing` |
-| AC-20 | Validation command exits zero on a loaded fixture database and non-zero, naming the check, with one broken row | `tests/pg/test_validate.py::test_command_exits_non_zero_and_names_the_failed_check` |
+| AC-20 | Validation command exits zero on a loaded fixture database and non-zero, naming the check, with one broken row | `tests/pg/test_validate.py::test_command_exits_non_zero_and_names_the_failed_check`, `tests/pg/test_validate.py::test_command_exits_zero_on_the_clean_seed_and_prints_one_line_per_check` |
 | AC-21 | Every observation's run exists; a raw hash resolves to a raw-file row with URL, status, time; a scene's stored path and SHA-256 match the file | `tests/pg/test_seed_and_end_to_end.py::test_every_raw_hash_resolves_to_a_raw_file_row_with_url_status_and_time` |
 | AC-22 | The complete load run twice from an empty database: count and content digest of every table identical, excluding ingest timestamps and run rows | `tests/pg/test_seed_and_end_to_end.py::test_every_table_has_the_same_row_count_and_content_digest_after_the_second_load` |
 | AC-23 | Fresh copy, empty database, README commands, no network: the schema is created, seed and fixtures load, the suite gives the recorded result | Manual: a person or agent who did not build the system follows [README.md](README.md) sections 3 to 9. Done on 2026-12-22 for commit `c80ee9f`: pass. Not repeated since |
-| AC-24 | No credential pattern and no value of the named environment variables in the repository; a missing or wrong database URL is reported by variable name without its value | `tests/pg/test_repo_hygiene.py::test_no_credential_pattern_in_the_files_added_on_this_branch` |
+| AC-24 | No credential pattern and no value of the named environment variables in the repository; a missing or wrong database URL is reported by variable name without its value | `tests/pg/test_repo_hygiene.py::test_no_credential_pattern_in_the_files_added_on_this_branch`, `tests/pg/test_api_contract.py::test_missing_database_url_names_the_variable` |
 | AC-25 | No imagery raster or signed download URL in the repository or database; no test or script invokes a Planet download | `tests/pg/test_repo_hygiene.py::test_no_raster_or_archive_file_is_in_the_repository` |
 | AC-26 | The filtered scene-list query completes in under 1 second on the fixture database | `tests/pg/test_seed_and_end_to_end.py::test_filtered_scene_list_on_the_loaded_database_completes_within_one_second` |
 | AC-27 | No feature is described as a measurement of water quality, no relationship between features and conditions is stated, and each document that mentions features says they are unvalidated proxies | Manual: read the documents, the seed and the API contract. Done on 2026-12-22 for commit `c80ee9f`: pass. To be repeated by the owner before handing in. Supporting scan: `tests/pg/test_repo_hygiene.py::test_every_document_that_mentions_features_says_they_are_unvalidated` |
@@ -130,7 +130,7 @@ The check that tells most about each criterion; for a criterion with several par
 | AC-34 | A repeat copy reads and changes nothing; an older store replaces nothing newer; the copy after a failed one completes it | `tests/pg/test_copy_refresh.py::test_a_repeat_copy_reads_no_observation_and_is_recorded` |
 | AC-35 | The page loads without a database, sends no request to another host, shows API text as text; other methods are refused | `tests/pg/test_explorer_page.py::test_the_page_is_served_without_a_database` |
 | AC-36 | A review survives a reload and a rebuild; a changed record makes the scene `pending` and keeps the earlier review in the note | `tests/pg/test_scene_review.py::test_a_review_comes_back_on_a_new_database` |
-| AC-37 | Start runs every step in order, leaves a healthy server alone, stops at the first failure with one line | `tests/test_cei_script.py::test_start_stops_at_the_first_failure_with_one_plain_line` |
+| AC-37 | Start runs every step in order, leaves a healthy server alone, stops at the first failure with one line | `tests/test_cei_script.py::test_start_stops_at_the_first_failure_with_one_plain_line`, `tests/test_cei_script.py::test_a_second_start_refreshes_the_data_and_leaves_a_healthy_server_alone` |
 
 ## 4. Gaps
 

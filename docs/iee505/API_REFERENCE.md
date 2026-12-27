@@ -100,7 +100,8 @@ Scenes with the station conditions recorded for them. Filters combine with AND. 
 - `usable` is the result of the automated minimums, not a review. A scene with no recorded result matches neither value.
 - `season` is a calendar convention (`DATA_MODEL.md` §5.5), not a hydrological or fisheries season.
 - `tide_direction` is the recorded change of the water level before the overpass, at the station of the scene's
-  water-level condition. `tide_station_id` tests it at another station of `scene_tide_change`.
+  water-level condition. `tide_station_id` tests it at another station of `scene_tide_change`. It needs `tide_direction`;
+  alone it is a 400.
 - `discharge` can be negative: the tide reverses the flow.
 
 **A range filter matches only scenes where that condition is matched.** A scene whose record has
@@ -344,7 +345,8 @@ The two pictures that were made with a scene record (`image/png`), for a person 
 
 ## 4. Python query module
 
-`src/estuary_intelligence/pg/query.py` has one function for each route of section 3 that reads data. Each takes the same parameters and returns the
+`src/estuary_intelligence/pg/query.py` has one function for each route of section 3 that reads data. Open the
+connection with `connect_readonly(database_url)` and pass it first. Each function takes the same parameters and returns the
 same dictionaries that the API sends; an invalid argument raises `QueryParameterError`, which names it.
 
 ## 5. Validation command

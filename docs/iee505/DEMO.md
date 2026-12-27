@@ -21,7 +21,8 @@ checks and starts the API. I ran it before, so this time it found nothing new."
 
 - *Does a second run make duplicates?* No. A reading and a scene each have a natural key. DATA_MODEL.md 5.1 and 3.8.
 - *What if a step fails?* It stops there with one line that says what to do. TRACEABILITY.md AC-37, and gap 13 for its limit.
-- *Why PostgreSQL, if there was SQLite?* For enforced relationships and constraints. ARCHITECTURE.md section 5, D1.
+- *Why PostgreSQL, if there was SQLite?* The existing SQLite store has no foreign keys or CHECK rules. I kept it and built
+  the relational model beside it. ARCHITECTURE.md section 5, D1.
 
 ## 2. The overview (1 minute)
 
@@ -54,7 +55,8 @@ units by hand."
 ## 4. One scene (2 minutes)
 
 **Do:** click the scene of 2026-01-24. **Show:** each matched reading with its station and its distance in minutes, the
-two pictures, and the line "No person has reviewed this image yet". **Say:** "The nearest reading is used, never an
+two pictures, and under the checks "Review by a person": what a person decided and when, or that nobody has yet. The two
+commands below that record a review; do not run them during the talk. **Say:** "The nearest reading is used, never an
 estimate between two. One picture maps a water index, the other shows which pixels were left out; neither is a photograph.
 The numbers from the image are only in the JSON. They are unvalidated proxies, and I draw no conclusion from them."
 
@@ -67,8 +69,15 @@ The numbers from the image are only in the JSON. They are unvalidated proxies, a
 
 **Do:** open "Observations". It starts with the water level at Astoria. **Show:** the chart, the table, and in "Open the
 JSON" the fields `original_value`, `run_id` and `raw_sha256`. **Say:** "Each value keeps what the provider
-sent. It leads back to the run that stored it, and by a hash to the address and time of the provider's file. The file
-itself is in `data/raw` on the computer that fetched it; the sample has none."
+sent. It leads back to the run that stored it, and by a hash to the address and time of the provider's file. The files
+are not in the sample; they are kept in archives of their own." (`docs/DATA_STORE.md`)
+
+If asked for the address, put the `raw_sha256` of the reading into this:
+
+```bash
+psql -x "$(scripts/pg_local.sh url)" -c "SELECT request_url, request_params, retrieved_at_utc
+  FROM cei.raw_file WHERE sha256 = '<raw_sha256>'"
+```
 
 - *Is this table normalized?* Only to the first normal form, on purpose. DATA_MODEL.md 5.11 shows both designs.
 - *What stops a wrong unit?* A foreign key on variable and unit together. DATA_MODEL.md 5.3.
@@ -99,14 +108,15 @@ database, so it holds for every program, also for one with a mistake in it."
 ## With the full data on your own computer
 
 Numbers of 2026-12-27. They grow with each daily update: say "about", and read the exact one from the screen. After an
-update a start takes longer (not measured), so run `scripts/cei start` once shortly before. Steps 3 and 4 stay as above; step 6 was not tried.
+update a start takes longer (not measured), so run `scripts/cei start` once shortly before. Steps 3 and 4 stay as above.
+The command of step 6 was tried on the full data on 2026-12-27 and refused in the same way.
 
 | Step | What differs |
 |---|---|
 | 0 | `scripts/cei sample` refuses: a store is there. The first start, with installation: 15 minutes. |
 | 1 | 7.35 million observations, **one warning**. A start with nothing new took 12 seconds. |
 | 2 | 16 sources with rows, not 3. About 1,090 stations: each of the 972 survey tows counts as one. |
-| 5 | About 262,000 rows since 2024, not 3,360. To show the file: `find data/raw -name "<raw_sha256>*"`. |
+| 5 | About 262,000 rows since 2024, not 3,360. The provider's file is on this computer: `find data/raw -name "<raw_sha256>*"`, in the folder of the repository, lists the file and a `.meta.json` with its address and time. |
 
 **The warning,** `observation_values_outside_plausible_range`: "About 3,800 readings, 1 in 2,000, are outside the plausible
 range. All are from the CMOP SATURN sensors; half are oxygen below zero, which cannot be right. They are kept as sent, and

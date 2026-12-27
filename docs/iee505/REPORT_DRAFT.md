@@ -212,7 +212,7 @@ section 5).
 | Validation with the record files | 19 checks, 19 passed, 0 warnings |
 | Scenes that pass all automated checks / do not | 18 / 12 (this is not a review) |
 | Reasons of the 12 | 6 only haze or sun glint, 3 only no wind reading, 3 both |
-| Scenes reviewed by a person | 0 of 30 |
+| Scenes reviewed by a person, on 2026-12-27 | 0 of 30 `[update after your first review — owner]` |
 
 ### What this report does not claim
 
@@ -221,7 +221,8 @@ section 5).
   above describe a database.
 - **No PlanetScope result.** No real PlanetScope scene has been processed. The PlanetScope path has
   run on synthetic data only.
-- **No reviewed scenes.** Manual review is pending on all 30 records.
+- **No reviewed scenes on 2026-12-27.** Manual review was pending on all 30 records that day.
+  `[update after your first review — owner]`
 - **Live ingest into PostgreSQL ran once, by hand.** On 2026-12-26 all 16 sources were fetched into a
   throwaway local database (58,733 rows, each equal to the SQLite store's value). The automated tests
   use recorded responses, and nothing runs this on a schedule: the daily job writes to SQLite.
@@ -271,7 +272,7 @@ section 5).
 
 ## 10. Future work
 
-1. A person's review of the 30 scenes, with the `review` command.
+1. A person's review of each of the 30 scenes that has none yet, with the `review` command.
 2. With the owner's approval: verify the Planet account's entitlements and process one real
    PlanetScope scene through the existing bounded command, then load its record.
 3. If PostgreSQL becomes the main store, run the daily job against it.
