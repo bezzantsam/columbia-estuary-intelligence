@@ -26,6 +26,7 @@ from dataclasses import asdict, dataclass, field
 from datetime import date, timedelta
 import importlib
 import json
+import os
 from pathlib import Path
 import re
 import sqlite3
@@ -146,19 +147,43 @@ def load_scenes_main(argv: list[str] | None = None) -> int:
 
 # --- review ----------------------------------------------------------------
 
+def _take_what_waits() -> bytes:
+    """Read what was typed or pasted and not asked for, until the terminal is quiet. Left there, the shell would run it."""
+    import termios
+
+    terminal, waiting = sys.stdin.fileno(), b""
+    before = termios.tcgetattr(terminal)
+    quiet = termios.tcgetattr(terminal)
+    quiet[3] &= ~(termios.ICANON | termios.ECHO)             # also half a line, and not shown
+    quiet[6][termios.VMIN], quiet[6][termios.VTIME] = 0, 2   # a read gives up after 0.2 seconds
+    try:
+        termios.tcsetattr(terminal, termios.TCSANOW, quiet)
+        while part := os.read(terminal, 4096):
+            waiting += part
+    finally:
+        termios.tcsetattr(terminal, termios.TCSANOW, before)
+    return waiting.strip()
+
+
 def _ask_for_note() -> str:
     """One typed line, as it is. In the command itself the shell would change characters like ! $ ` and quotation marks."""
     from .store import PgStoreError
 
+    more = b""
     try:
         import readline  # noqa: F401 - gives input() the arrow keys, and lines longer than the terminal's 1,024 characters
     except ImportError:
         pass
     try:
-        note = input("What did you see? ")
+        if _take_what_waits():
+            print("What was typed or pasted before this question is not used.")
+        note = input("What did you see? ").rstrip("\r\n")
+        more = _take_what_waits()
     except (EOFError, KeyboardInterrupt):
         print()
         note = ""
+    if more or "\n" in note or "\r" in note:                 # some terminals hand over a pasted text as one answer
+        raise PgStoreError("the note has more than one line, so nothing is recorded; run the command again and type it in one line")
     if not note.strip():
         raise PgStoreError("no note was typed, so nothing is recorded")
     return note

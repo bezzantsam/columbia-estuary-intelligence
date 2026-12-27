@@ -449,6 +449,54 @@ def test_a_scene_from_another_folder_is_compared_with_the_file_it_names(record_c
     assert record_results(conn, tmp_path / "other")["record_feature_values"].failed        # it is compared, not skipped
 
 
+@pytest.mark.parametrize("folder, content, way_out", [
+    # README section 8: its first command run a second time; its folder cleaned up; a branch without the record.
+    ("outputs/first_scene_dry_run", "another", "-m estuary_intelligence.pg load-scenes outputs/first_scene_dry_run"),
+    ("outputs/first_scene_dry_run", None, "docs/iee505/README.md section 4, then both commands of its section 8"),
+    ("results/first_scenes/one", None, "git switch main"),
+    ("outputs/my own", "another", "load-scenes 'outputs/my own'"),
+    ("outputs/my own", None, "Make it again and load it"),
+])
+def test_a_scene_that_differs_from_its_record_file_gets_a_way_out(scratch_url, tmp_path, monkeypatch, capsys, folder, content,
+                                                                  way_out):
+    """scripts/cei start shows these lines as warnings, and goes on when only checks named record_... fail."""
+    import psycopg
+
+    monkeypatch.setattr(validate, "REPO_ROOT", tmp_path)
+    monkeypatch.chdir(tmp_path)
+    record, text = synthetic_record(), json.dumps(synthetic_record())
+    path = tmp_path / folder / validate.RECORD_FILE_NAME
+    with psycopg.connect(scratch_url) as conn:
+        insert_scene_for(conn, record, hashlib.sha256(text.encode()).hexdigest())
+        conn.execute("UPDATE cei.scene SET record_path = %s WHERE provider_scene_id = %s",
+                     (path.relative_to(tmp_path).as_posix(), RECORD_SCENE))
+    path.parent.mkdir(parents=True)
+    checked = tmp_path / "results" / "first_scenes"
+    checked.mkdir(parents=True, exist_ok=True)
+    path.write_text(text, encoding="utf-8")
+    assert validate.main(["--database-url", scratch_url, "--records-dir", str(checked)]) == (0 if folder.startswith("results") else 1)
+    capsys.readouterr()
+    if content is None:
+        path.unlink()
+    else:
+        path.write_text(json.dumps(dict(record, created_at_utc="2026-07-05T00:00:00+00:00")), encoding="utf-8")
+    assert validate.main(["--database-url", scratch_url, "--records-dir", str(checked)]) == 1
+    lines = capsys.readouterr().out.splitlines()
+    failed = lines[-1].removeprefix("FAILED: ").split(", ")
+    assert failed and all(name.startswith("record_") for name in failed)
+    notes = [line for line in lines if line.startswith("NOTE: ")]
+    assert len(notes) == 1 and RECORD_SCENE in notes[0] and way_out in notes[0], notes
+    assert "scripts/cei start" not in notes[0]
+    if folder == "results/first_scenes/one":
+        assert "no longer in results/first_scenes: " in notes[0]             # an older branch lacks many: one line for all
+
+
+def test_only_the_checks_against_record_files_are_named_record(record_case):
+    """scripts/cei tells by this name which failures do not stop the start."""
+    conn, directory, _, _ = record_case
+    assert {r.name for r in validate.run_checks(conn, directory) if r.name.startswith("record_")} == RECORD_CHECKS
+
+
 def test_numeric_tolerance_and_unit_conversion_helpers():
     assert validate.NUMERIC_TOLERANCE == 1e-9 and validate.FT3S_TO_M3S == 0.028316846592
     assert validate._close(1.0, 1.0 + 5e-10) and not validate._close(1.0, 1.0 + 5e-9)
