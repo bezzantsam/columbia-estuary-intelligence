@@ -169,7 +169,7 @@ Each is decided by an automated test unless marked *manual*.
 | AC-13 | A falling tide and a minimum tidally filtered discharge return all scenes that meet both, and no other. | FR-20 |
 | AC-14 | A season returns only scenes of that season under the documented rule. | FR-08, FR-20 |
 | AC-15 | The scene list and one scene answer 200 with JSON as documented: units, usability, failed checks, review status, synthetic marker, attribution and caveat for every scene. | FR-21, FR-25, FR-29, NFR-12 |
-| AC-16 | POST, PUT, PATCH and DELETE on any path answer 405 and change nothing. | FR-22 |
+| AC-16 | POST, PUT, PATCH and DELETE on any documented path answer 405 and change nothing. | FR-22 |
 | AC-17 | An unreadable date, an unknown provider or a minimum above its maximum answers 400 and names the parameter; an unknown scene answers 404. | FR-23 |
 | AC-18 | With more matches than the limit, the pages do not overlap, hold every match once and report the same total. A limit above the maximum is refused. | FR-24 |
 | AC-19 | A value with SQL metacharacters answers 400 or empty and changes nothing. | NFR-08 |

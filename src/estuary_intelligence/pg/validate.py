@@ -14,11 +14,11 @@ Checks marked *error* fail the command; checks marked *warning* are reported and
 * ``scenes_missing_expected_conditions`` (error): every scene, of either provider, has a
   ``scene_condition`` row for each variable in :data:`EXPECTED_CONDITION_VARIABLES`. Both
   record writers call the same ``collect_station_context``, which always writes the four
-  ``station_context`` entries (section 3.11 of the column dictionary beside DATA_MODEL.md, the
-  record_key table). ``wind_direction`` and ``wind_gust`` are fields of the wind entry and are not
+  ``station_context`` entries (``docs/iee505/working-papers/COLUMN_DICTIONARY.md`` section 3.11,
+  the record_key table). ``wind_direction`` and ``wind_gust`` are fields of the wind entry and are not
   required: their rows exist only if the loader writes them.
 * ``matched_conditions_null_or_beyond_tolerance`` (error) and
-  ``unmatched_conditions_with_value`` (error): the two matching rules of section 3.11.
+  ``unmatched_conditions_with_value`` (error): the two matching rules of DATA_MODEL.md section 3.11.
 * ``values_outside_hard_ranges`` (error): the CHECK ranges of the schema, re-tested in SQL
   (fractions in 0..1, wind direction 0..360, non-negative wind and filtered discharge,
   NDWI in -1..1, reflectance in (0, 1.5], offsets >= 0, no NaN or Infinity).
@@ -47,7 +47,7 @@ Checks marked *error* fail the command; checks marked *warning* are reported and
 
 With ``--records-dir`` (every ``first_scene_record.json`` below the directory), four more
 error checks compare the database with its inputs. The JSON is read here, independently of
-the scene loader, with the field mapping of the column dictionary, sections 3.8-3.12:
+the scene loader, with the field mapping of COLUMN_DICTIONARY.md sections 3.8-3.12:
 
 * ``record_files_vs_scenes``: every record file has exactly one scene row, every scene row
   that names a record file corresponds to a file found, and the stored ``record_sha256``
@@ -80,7 +80,7 @@ NUMERIC_TOLERANCE = 1e-9
 RECORD_FILE_NAME = "first_scene_record.json"
 MAX_EXAMPLES = 5
 
-# station_context key -> canonical variable (DATA_MODEL.md section 3.11).
+# station_context key -> canonical variable (COLUMN_DICTIONARY.md section 3.11).
 RECORD_KEY_VARIABLES = {
     "noaa_water_level": "water_level",
     "noaa_wind": "wind_speed",

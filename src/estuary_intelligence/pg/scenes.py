@@ -3,7 +3,7 @@
 Reads the Sentinel-2 record (schema 1.1 or 1.2, ``first_scene_sentinel.py``) and the PlanetScope
 record (schema 1.0, ``first_scene.py``) and writes ``scene``, ``scene_check``,
 ``scene_feature``, ``scene_condition`` and ``scene_tide_change`` exactly as mapped in
-``docs/iee505/DATA_MODEL.md`` sections 3.8-3.12.
+``docs/iee505/working-papers/COLUMN_DICTIONARY.md`` sections 3.8-3.12.
 
 Rules:
 
@@ -54,7 +54,7 @@ DEFAULT_SCENE_DIR = REPO_ROOT / "results" / "first_scenes"
 REVIEWS_FILE = REPO_ROOT / "results" / "scene_reviews.jsonl"
 
 # first_scene_sentinel.TIDE_LOOKBACK_HOURS / TIDE_MATCH_MINUTES: an error entry of
-# tide_context omits them (DATA_MODEL.md 3.12). A test keeps these equal to that module.
+# tide_context omits them (COLUMN_DICTIONARY.md 3.12). A test keeps these equal to that module.
 TIDE_LOOKBACK_HOURS = 3
 TIDE_MATCH_MINUTES = 10
 
@@ -445,7 +445,7 @@ def parse_scene_record(record: Any, *, record_path: str | None = None, record_sh
         _fail(f"record.mode is {mode!r}; expected one of {RECORD_MODES}")
     provider = record.get("provider")
     if provider is None and isinstance(record.get("scene_provenance"), dict):
-        provider = "planetscope"     # first_scene.py writes no provider key (DATA_MODEL.md 3.8)
+        provider = "planetscope"     # first_scene.py writes no provider key (COLUMN_DICTIONARY.md 3.8)
     if provider not in ("sentinel-2-l2a", "planetscope"):
         _fail(f"unknown provider {provider!r}: expected 'sentinel-2-l2a', or a PlanetScope record "
               "with a scene_provenance object")
