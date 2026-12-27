@@ -7,7 +7,7 @@ query module behind it. Access to the external providers (PlanetScope, NOAA, USG
 | | |
 |---|---|
 | Code | `src/estuary_intelligence/pg/api.py` (WSGI app), `src/estuary_intelligence/pg/query.py` (query module), `src/estuary_intelligence/pg/validate.py` (validation command) |
-| Version | `1.1.0` (`api.API_VERSION`, returned by `/health`). 1.1.0 added `/series`, `/dungeness-tows`, and `depth_m` with the filters `dataset`, `depth_min` and `depth_max` on `/observations`. Nothing was removed or renamed, so a client of 1.0.0 keeps working |
+| Version | `1.2.0` (`api.API_VERSION`, returned by `/health`). 1.2.0 added `/runs`, `run_id`, `raw_sha256` and `ingested_at_utc` on `/observations`, and `manual_reviewed_at_utc` on scenes. 1.1.0 added `/series`, `/dungeness-tows`, and `depth_m` with the filters `dataset`, `depth_min` and `depth_max` on `/observations`. Nothing was removed or renamed, so a client of 1.0.0 keeps working |
 | Tests | `tests/pg/test_api_contract.py`, `tests/pg/test_query.py`, `tests/pg/test_depth_and_series.py`, `tests/pg/test_dungeness_tows.py`, `tests/pg/test_validate.py` |
 | Machine-readable contract | `GET /openapi.json` (OpenAPI 3.0.3, built by `api.openapi_document()`; a test asserts it lists exactly the routed paths and every accepted parameter) |
 | Dependencies | Python standard library (`wsgiref`) and `psycopg`; no web framework |
@@ -68,7 +68,7 @@ python -m estuary_intelligence.pg.api --port 9000 --host 127.0.0.1
 
 | Limit | Value | Constant |
 |---|---|---|
-| Scenes, stations or tows per page | default 50 (scenes) / 200 (stations, tows), maximum 200 | `query.DEFAULT_LIMIT`, `query.MAX_LIMIT` |
+| Scenes, runs, stations or tows per page | default 50 (scenes, runs) / 200 (stations, tows), maximum 200 | `query.DEFAULT_LIMIT`, `query.MAX_LIMIT` |
 | Observations per page | default 1000, maximum 5000 | `query.DEFAULT_OBSERVATION_LIMIT`, `query.MAX_OBSERVATION_LIMIT` |
 | Observation window | at most 366 days | `query.MAX_OBSERVATION_WINDOW_DAYS` |
 | Text parameter length | 200 characters, no control characters | `query.MAX_TEXT_LENGTH` |
@@ -89,7 +89,7 @@ the limits above; the error names the parameter. The API applies no rate limit.
 No parameters. Reports whether the database answers and how many migrations are applied.
 
 ```json
-{"status":"ok","api_version":"1.1.0","read_only":true,"database":{"reachable":true,"migrations_applied":9,"latest_migration":"0009_sentinel_medians_at_or_below_zero.sql"}}
+{"status":"ok","api_version":"1.2.0","read_only":true,"database":{"reachable":true,"migrations_applied":10,"latest_migration":"0010_review_time_finite_numbers_and_origins.sql"}}
 ```
 
 ### 3.2 `GET /scenes`
@@ -159,6 +159,7 @@ values are cut at `…`):
   "clear_water_fraction": {"value": 0.5, "unit": "fraction"},
   "manual_review_status": "pending",
   "manual_review_note": "pending: SYNTHETIC seed row, there is no image to review",
+  "manual_reviewed_at_utc": null,
   "attribution": "SYNTHETIC seed data; no imagery or station data source.",
   "scientific_caveat": "SYNTHETIC seed values. Not reflectance, not turbidity, not plume extent, not a result.",
   "conditions_recorded": 6,
@@ -224,6 +225,7 @@ Field notes:
 | Field | Meaning |
 |---|---|
 | `usable_by_automated_criteria`, `failed_checks`, `checks` | The automated minimums stated by the scene record (`scene_check`). They are not a review: see `manual_review_status`. `offshore_haze_measure_within_limit` also fails for sun glint and thin cloud, so its name is not a diagnosis: for most of the nine scenes that fail it today, sun glint fits better than haze (`results/first_scenes/README.md`). The API returns the check, not the value it judged; that is in the record file. |
+| `manual_review_status`, `manual_review_note`, `manual_reviewed_at_utc` | What a person decided after looking at the image (`pg review`), in their words, and when; the time is `null` when nobody has. If the scene record changed after the review, the status is `pending` again and the note holds the earlier review (`DATA_MODEL.md` §3.8). Who reviewed is not stored. |
 | `conditions[]` | One entry per recorded variable (`scene_condition`). `matched: false` means no non-null observation lay within `tolerance_minutes`; `value`, `original_value` and `matched_timestamp_utc` are then `null`. `offset_minutes` is the distance from `acquired_utc`. Nothing is interpolated. |
 | `tide_changes[]` | Difference of two observed water levels (`at_overpass` minus `before`) at one station; `change.value` is `null` when either reading is missing. |
 | `features.values` | The stored columns of `scene_feature`, each `{value, unit}`. Unvalidated proxies; the two providers' numbers are not interchangeable (`feature_extent`, `DATA_MODEL.md` §3.10). |
@@ -277,6 +279,10 @@ several depths share an instant. An unknown station gives an empty list. Values 
 `screen_flag: "null_value"`. Only rows with `time_basis: "instant_utc"` are instants; any other
 basis is a date label stored at 00:00:00Z.
 
+Each row says where it comes from: `run_id` is the run that stored it (`/runs`, §3.10), `ingested_at_utc` when
+this version of the value was ingested (a copy keeps the time of the original fetch), and `raw_sha256` the SHA-256 of the archived provider response it was read from (`null`
+when none was named).
+
 `GET /observations?station_id=SYNTHETIC_SEED_TIDE_A&variable=water_level&start=2026-07-01T19:12:00Z&end=2026-07-01T19:30:00Z&include_synthetic=true`
 (SYNTHETIC seed; the third item is cut):
 
@@ -289,11 +295,13 @@ basis is a date label stored at 00:00:00Z.
     {"timestamp_utc": "2026-07-01T19:12:00Z", "time_basis": "instant_utc", "value": 0.912, "unit": "m",
      "original_value": "0.912", "original_unit": "m", "aggregation": "instantaneous", "dataset": "water_level",
      "source_id": "SYNTHETIC_SEED_tide_met", "vertical_datum": "MLLW", "depth_m": null, "quality_flag": "SYNTHETIC",
-     "qualifier": null, "screen_flag": "pass", "data_origin": "synthetic"},
+     "qualifier": null, "screen_flag": "pass", "data_origin": "synthetic", "run_id": "SYNTHETIC_SEED_RUN_tide_met",
+     "raw_sha256": "4ce02d9ce47e302ed29399d141a41b227e1b6361fec1b07edb2fe083918e24cf", "ingested_at_utc": "2026-07-04T00:00:01Z"},
     {"timestamp_utc": "2026-07-01T19:18:00Z", "time_basis": "instant_utc", "value": null, "unit": "m",
      "original_value": null, "original_unit": "m", "aggregation": "instantaneous", "dataset": "water_level",
      "source_id": "SYNTHETIC_SEED_tide_met", "vertical_datum": "MLLW", "depth_m": null, "quality_flag": "SYNTHETIC",
-     "qualifier": null, "screen_flag": "null_value", "data_origin": "synthetic"},
+     "qualifier": null, "screen_flag": "null_value", "data_origin": "synthetic", "run_id": "SYNTHETIC_SEED_RUN_tide_met",
+     "raw_sha256": "4ce02d9ce47e302ed29399d141a41b227e1b6361fec1b07edb2fe083918e24cf", "ingested_at_utc": "2026-07-04T00:00:01Z"},
     …
   ]
 }
@@ -353,8 +361,11 @@ too high.
 | `catch_status` | Meaning | `crab_*` | `crab_*_filled` |
 |---|---|---|---|
 | `caught` | A catch is recorded. One of its three numbers can still be `null` where the provider left it blank. | as recorded | as recorded |
-| `zero_inferred` | No catch is recorded, and catches of that year are stored: the tow caught none. | `null` | `0` |
-| `unknown` | No catch of that year is stored, so nothing can be said. | `null` | `null` |
+| `zero_inferred` | No catch is recorded, although the catches of that day were fetched: the tow caught none. | `null` | `0` |
+| `unknown` | The catches of that day are not known to be stored, so nothing can be said. | `null` | `null` |
+
+Each `_filled` field follows its own variable: where only the counts were copied, `crab_count_filled` is `0` and
+the other two are `null`.
 
 **To average, take a `_filled` field over the tows where it is not `null`, over all pages.** Never put 0
 in place of a `null`. Averaging the fields without `_filled` repeats the mistake described above.
@@ -390,6 +401,32 @@ mean of `crab_cpue_kg_per_ha_filled` is 11.69 kg/ha, and the mean of `crab_cpue_
 out the 315 empty tows, is 17.34 kg/ha: 48% higher. Both are plain means over the stored tows. They
 describe these rows and are not an estimate of how many crabs there are.
 
+### 3.10 `GET /runs`
+
+The ingest runs (`cei.ingest_run`, `DATA_MODEL.md` §3.3): what was fetched, copied or loaded, when, and how it
+ended.
+
+| Parameter | Meaning |
+|---|---|
+| `source_id` | Only runs of this ingestion source. An unknown one gives an empty list. |
+| `status` | `running` \| `succeeded` \| `failed`. |
+| `include_synthetic` | Default `false`. |
+| `limit`, `offset` | 1–200 (default 50); default 0. |
+
+Newest first: ordered by `started_at_utc` descending, then `run_id`. `window_start` and `window_end` are
+inclusive dates. `requests` and `observations` are counts; for `mode: "scene_load"` they are record files read
+and scenes written. A run of `mode: "sqlite_copy"` copied rows from the SQLite store: the run that fetched
+them from the provider is recorded there, not here. `error` had its secrets removed before it was stored.
+
+`GET /runs?include_synthetic=true&limit=2`, second item (SYNTHETIC seed):
+
+```json
+{"run_id": "SYNTHETIC_SEED_RUN_scenes", "source_id": "SYNTHETIC_SEED_scenes", "mode": "scene_load",
+ "status": "succeeded", "window_start": "2026-07-01", "window_end": "2026-12-01",
+ "started_at_utc": "2026-07-04T00:00:02Z", "finished_at_utc": "2026-07-04T00:00:03Z", "requests": 0,
+ "observations": 4, "error": null, "schema_version": "1.3", "data_origin": "synthetic"}
+```
+
 ## 4. Python query module
 
 `estuary_intelligence.pg.query` returns the same JSON-ready dictionaries the API serializes.
@@ -413,6 +450,7 @@ scene = query.get_scene(conn, "sentinel-2-l2a", page["items"][0]["provider_scene
 | `list_series(conn, *, station_id, variable=None, include_synthetic=False)` | `{"station_id", "total", "items"}` |
 | `list_observations(conn, *, station_id, variable, start, end, source_id=None, dataset=None, depth_min=None, depth_max=None, include_synthetic=False, limit=1000, offset=0)` | page of observations with the window echoed |
 | `list_dungeness_tows(conn, *, year=None, min_lon=None, min_lat=None, max_lon=None, max_lat=None, include_synthetic=False, limit=200, offset=0)` | page of tows with `tows_by_catch_status`, `units` and `note` |
+| `list_runs(conn, *, source_id=None, status=None, include_synthetic=False, limit=50, offset=0)` | page of ingest runs, newest first |
 | `migration_status(conn)` | `{"migrations_applied", "latest_migration"}` |
 
 An invalid argument raises `QueryParameterError`; its `parameter` attribute names the argument
@@ -434,14 +472,19 @@ Prints one line per check (`PASS`/`FAIL`/`WARN`, the check name, `offending=<row
 | `scenes_missing_expected_conditions` | error | scene × expected variable with no `scene_condition` row. Expected for both providers: `water_level`, `wind_speed`, `discharge`, `discharge_tidally_filtered` — the four `station_context` entries both record writers always produce (`DATA_MODEL.md` §3.11). `wind_direction` and `wind_gust` are optional fields of the wind entry. |
 | `matched_conditions_null_or_beyond_tolerance` | error | matched conditions with a NULL value, time or offset, or an offset beyond tolerance |
 | `unmatched_conditions_with_value` | error | unmatched conditions that carry a value |
-| `values_outside_hard_ranges` | error | values outside the schema's CHECK ranges (re-tested in SQL) |
-| `condition_unit_conversion_mismatch` | error | canonical value ≠ original value converted (ft^3/s × 0.028316846592) or copied |
-| `usability_flag_disagrees_with_checks` | error | `usable_by_automated_criteria` ≠ "all recorded checks passed" |
+| `values_outside_hard_ranges` | error | values outside the schema's CHECK ranges, NaN and Infinity included (re-tested in SQL) |
+| `condition_unit_conversion_mismatch` | error | canonical value ≠ original value converted (ft^3/s × 0.028316846592) or copied (same unit, or `degrees true` as `deg_true`) |
+| `usability_flag_disagrees_with_checks` | error | `usable_by_automated_criteria` ≠ "all recorded checks passed", or set where no check is recorded |
+| `fetched_observations_without_raw_file` | error | observations stored by `ingest` whose `raw_sha256` has no row in `cei.raw_file`: both are written in one transaction, so this is a defect. Rows that name no raw file (NULL) are not counted |
+| `copied_observations_without_raw_file` | **warning** | the same for rows brought by `copy-sqlite`, which can hold a hash the SQLite store itself cannot explain |
 | `orphan_scene_children`, `orphan_station_references`, `orphan_run_references` | error | child rows whose parent row is missing |
 | `synthetic_label_mismatch` | error | synthetic rows without a `SYNTHETIC_` id, or a `SYNTHETIC_` id labelled real |
 | `observation_values_outside_plausible_range`, `condition_values_outside_plausible_range` | **warning** | values outside the plausible bounds: for observations `screen_flag`, so a dataset's own bounds count; for conditions `cei.variable` |
 | `record_files_vs_scenes` | error (with `--records-dir`) | record files without a scene row, scene rows naming a record with no file found, duplicate or unreadable records, `record_sha256` ≠ SHA-256 of the file |
 | `record_scene_fields`, `record_feature_values`, `record_condition_values` | error (with `--records-dir`) | stored values that differ from the record JSON |
+
+The raw-file checks read every observation once: 3.3 seconds on 7.35 million generated rows with 30,000
+raw files (PostgreSQL 17, on the owner's Mac, 2026-12-27).
 
 The two plausible-range checks warn and do not fail **by design**: the store screens such values
 (`cei.observations_screened.screen_flag`) and never rejects or alters what a provider reported
