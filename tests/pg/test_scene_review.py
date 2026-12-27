@@ -14,6 +14,7 @@ import pty
 import resource
 import select
 import shlex
+import signal
 import subprocess
 import sys
 import termios
@@ -211,6 +212,12 @@ def test_the_page_tells_the_four_states_of_a_review_apart(pg_url, pg_store, reco
 
 # ----------------------------------------------------------------- the note that the command asks for
 
+def _listen_to_ctrl_c() -> None:
+    """In the new process: the terminal is its own, and Ctrl-C counts even when the tests run in the background."""
+    fcntl.ioctl(0, termios.TIOCSCTTY, 0)
+    signal.signal(signal.SIGINT, signal.SIG_DFL)
+
+
 def _in_a_terminal(tmp_path, url, answer: bytes, *arguments) -> tuple[int, str]:
     """Run ``pg review`` in a terminal of its own and type ``answer`` when it asks. Returns exit code and screen.
 
@@ -222,7 +229,7 @@ def _in_a_terminal(tmp_path, url, answer: bytes, *arguments) -> tuple[int, str]:
             [sys.executable, "-m", "estuary_intelligence.pg", "review", PROVIDER, WIND_MATCHED, *arguments,
              "--reviews-file", str(tmp_path / "reviews.jsonl"), "--database-url", url],
             stdin=terminal, stdout=terminal, stderr=terminal, cwd=REPO_ROOT, start_new_session=True,
-            preexec_fn=lambda: fcntl.ioctl(0, termios.TIOCSCTTY, 0),                                # so that Ctrl-C reaches it
+            preexec_fn=_listen_to_ctrl_c,
             env={**os.environ, "PYTHONPATH": str(REPO_ROOT / "src"), "TERM": "dumb"})
         os.close(terminal)
         screen, asked, silences = b"", False, 0

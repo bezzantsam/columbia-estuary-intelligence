@@ -477,8 +477,10 @@ test('the origin is that of the row chosen last, and new rows take it away', asy
   hold = url => url.includes('run-2');
   await pickRow(2);
   await choose('oLimit', '5000');
+  const before = scrolled;
   await release();
   assert.match(text('obsOrigin'), /^Choose a row/);
+  assert.equal(scrolled, before, 'the page does not jump to an origin that was dropped');
   fail = url => url.startsWith('/raw-files') ? 500 : 0;
   await pickRow(0);
   assert.match(text('obsOrigin'), FAILED);
