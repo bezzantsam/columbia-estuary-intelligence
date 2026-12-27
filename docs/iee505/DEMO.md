@@ -31,7 +31,7 @@ requests behind this view. Click "Open the JSON" on one of them. **Say:** "The p
 comes from the read-only API, and it shows which requests it made."
 
 - *Which other ways in are there?* Any program can use the same routes. API_REFERENCE.md section 3, or `/openapi.json`.
-- *Can a visitor change data?* No: no writing route, and a read-only connection. ARCHITECTURE.md section 5, D7.
+- *Can a visitor change data?* No: no writing route, and a read-only connection. ARCHITECTURE.md section 5, D3.
 - *Whose data is it?* Public agencies and Copernicus. `docs/SOURCE_INVENTORY.md`, `docs/ACCESS_AND_ETHICS.md`.
 
 ## 3. The question the system was built for (3 minutes)
