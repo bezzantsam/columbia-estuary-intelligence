@@ -124,7 +124,8 @@ the note, so put no name or email address in it.
 
 It prints the review as it was and as it is now. If the record file on disk is newer than the loaded one, it stops and asks
 for `load-scenes` first. `--status pending` takes a review back. When a record changes, its review lapses, and `load-scenes`
-names the scene (`DATA_MODEL.md` §3.8).
+names the scene (`DATA_MODEL.md` §3.8). Under "Scenes" the page lists those that wait for a review: filter "Review", value
+"Not yet, or due again".
 
 **Commit `results/scene_reviews.jsonl` after a review.** `review` also writes it there; without that commit it exists on this
 computer only. This repository is public, so the notes are public from then on.

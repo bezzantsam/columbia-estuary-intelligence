@@ -391,6 +391,8 @@ dependencies hold in this data, not that a provider will never move a sensor or 
 which is part of the key of a series. `vertical_datum` and `time_basis` may depend on less than the whole series too. In
 the public sample `original_unit` follows from the series too, and `value` from the original value and unit. The second does
 not hold for every source: in the Buoy 10 reports a printed catch of 0 on a day without anglers is stored as NULL.
+It would also lose a rule: with the source in `series` and the run in `reading`, no foreign key could say that a reading names
+a run of its own source, unless `reading` repeated the source.
 
 **Why the wide table was chosen:**
 

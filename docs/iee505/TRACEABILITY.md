@@ -120,12 +120,12 @@ The one check that tells most; two where one would leave a part without a test.
 
 ## 4. Gaps
 
-1. **FR-11: small recordings.** The tests run each of the 16 sources once into both stores, with responses recorded for
-   one day to one season, and compare every observation, station, raw file and run. They do not show what a provider sends
-   today. On 2026-12-26 every source was fetched live into a throwaway local PostgreSQL database for a short window (3 days
-   to 12 months): 16 runs succeeded and 58,733 rows were stored, each equal to the value in the SQLite store. One row was
-   only in the SQLite store: NOAA leaves out a predicted current event in the last minute of the days asked for, and the
-   daily update reads that day again.
+1. **FR-11: small recordings.** The tests run each of the 16 sources once into both stores, with recorded responses, many of
+   them excerpts, and compare every observation, station, raw file and run. They do not show what a provider sends today. On
+   2026-12-26 every source was fetched live into a throwaway local PostgreSQL database for a short window (3 days to 12
+   months): 16 runs succeeded and 58,733 rows were stored, each equal to the value in the SQLite store. One row was only in the
+   SQLite store: NOAA leaves out a predicted current event in the last minute of the days asked for, and the daily update reads
+   that day again.
 2. **NFR-02, NFR-10, AC-23: the clean run was done once, on an early version** (section 5). Nobody who did not build it has
    checked the version handed in that way.
 3. **NFR-05 (Partial): portability is checked locally only,** on PostgreSQL 17, also as a role that is not a superuser. The
