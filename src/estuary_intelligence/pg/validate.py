@@ -51,8 +51,8 @@ error checks compare the database with its inputs. The JSON is read here, indepe
 the scene loader, with the field mapping of COLUMN_DICTIONARY.md sections 3.8-3.12:
 
 * ``record_files_vs_scenes``: every record file has exactly one scene row, every scene row
-  that names a record file corresponds to a file found, and the stored ``record_sha256``
-  equals the SHA-256 of the file.
+  that names a record file corresponds to a file found below the directory or where the row says
+  it is, and the stored ``record_sha256`` equals the SHA-256 of the file.
 * ``record_scene_fields``, ``record_feature_values``, ``record_condition_values``: stored
   acquisition time, cloud cover, usability, features, conditions and tide change equal the
   JSON. Discharge is converted ft^3/s -> m3/s with the factor above; Sentinel cloud cover
@@ -79,6 +79,7 @@ from .store import PgStoreError, require_review_time
 FT3S_TO_M3S = 0.028316846592      # exact; ingest/units.py FT3S_TO_M3S, DATA_MODEL.md section 3.11
 NUMERIC_TOLERANCE = 1e-9
 RECORD_FILE_NAME = "first_scene_record.json"
+REPO_ROOT = Path(__file__).resolve().parents[3]          # a stored record_path is relative to it
 MAX_EXAMPLES = 5
 
 # station_context key -> canonical variable (COLUMN_DICTIONARY.md section 3.11).
@@ -384,8 +385,12 @@ def _to_canonical(value, unit):
 
 def read_records(records_dir: Path) -> tuple[list[dict], list[str]]:
     """Parse every record file below ``records_dir``. Returns ``(records, unreadable)``."""
+    return _read_files(sorted(Path(records_dir).rglob(RECORD_FILE_NAME)))
+
+
+def _read_files(paths: list[Path]) -> tuple[list[dict], list[str]]:
     records, unreadable = [], []
-    for path in sorted(Path(records_dir).rglob(RECORD_FILE_NAME)):
+    for path in paths:
         data = path.read_bytes()
         try:
             record = json.loads(data.decode("utf-8"))
@@ -543,9 +548,19 @@ def _condition_problems(item: dict, scene: dict) -> list[str]:
 
 def _record_checks(conn, records_dir: Path) -> list[CheckResult]:
     records, unreadable = read_records(records_dir)
-    files_problems = [f"unreadable record {path}" for path in unreadable]
+    files_problems = []
     if not records and not unreadable:
         files_problems.append(f"no {RECORD_FILE_NAME} found below {records_dir}")
+    with conn.cursor() as cur:
+        cur.execute("SELECT provider, provider_scene_id, record_path FROM cei.scene WHERE record_sha256 IS NOT NULL "
+                    "ORDER BY provider, provider_scene_id")
+        loaded = cur.fetchall()
+    # A scene can also be loaded from another folder: it is compared with the file that its row names, if that is there.
+    found = {(item["provider"], item["scene_id"]) for item in records}
+    elsewhere = [REPO_ROOT / path for *key, path in loaded if tuple(key) not in found and path]
+    more, more_unreadable = _read_files([path for path in elsewhere if path.is_file()])
+    records += more
+    files_problems += [f"unreadable record {path}" for path in unreadable + more_unreadable]
     seen: dict[tuple[str, str], Path] = {}
     scene_problems, feature_problems, condition_problems = [], [], []
     for item in records:
@@ -563,17 +578,11 @@ def _record_checks(conn, records_dir: Path) -> list[CheckResult]:
         scene_problems += _scene_field_problems(item, scene)
         feature_problems += _feature_problems(item, scene)
         condition_problems += _condition_problems(item, scene)
-    with conn.cursor() as cur:
-        # Scenes that say they came from a record file must have one in the directory.
-        cur.execute("SELECT provider, provider_scene_id FROM cei.scene WHERE record_sha256 IS NOT NULL "
-                    "ORDER BY provider, provider_scene_id")
-        for provider, scene_id in cur.fetchall():
-            if (provider, scene_id) not in seen:
-                files_problems.append(f"{scene_id} has a scene row loaded from a record but no file was found")
-        cur.execute("SELECT count(*) FROM cei.scene WHERE record_sha256 IS NOT NULL")
-        loaded = cur.fetchone()[0]
+    for provider, scene_id, _ in loaded:                  # a scene that says it came from a record file must have one
+        if (provider, scene_id) not in seen:
+            files_problems.append(f"{scene_id} has a scene row loaded from a record but no file was found")
     files_description = (f"record files vs scene rows ({len(records)} record file(s) read, "
-                         f"{loaded} scene row(s) loaded from a record)")
+                         f"{len(loaded)} scene row(s) loaded from a record)")
 
     def result(name: str, description: str, problems: list[str]) -> CheckResult:
         return CheckResult(name, "error", len(problems), description, problems[:MAX_EXAMPLES])

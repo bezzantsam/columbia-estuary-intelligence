@@ -260,7 +260,7 @@ do_start() {
         echo "No store of station readings here, so only the scenes are loaded; scripts/cei sample downloads a small public one."
     fi
     step "Checking the stored data" "docs/iee505/API_REFERENCE.md section 5 explains each check. $RETRY" \
-        "$PY" -m estuary_intelligence.pg validate
+        "$PY" -m estuary_intelligence.pg validate --records-dir results/first_scenes
     warnings="$(sed -n 's/^NOTE: //p' "$LOG")"      # from the scene records and the copy
     warned="$(sed -n 's/^WARN  *\([^ ]*\).*/\1/p' "$LOG" | tr '\n' ' ')"
     [ -z "$warned" ] || warnings="${warnings:+$warnings$newline}data checks with a warning: ${warned% } (see $LOG)"

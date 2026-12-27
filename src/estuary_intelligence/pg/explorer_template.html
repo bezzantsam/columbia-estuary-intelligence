@@ -40,7 +40,9 @@
   p, figure { margin: 0; }
   small { color: var(--ink-2); display: block; font-size: 12px; }
   .sub { color: var(--ink-2); }
-  .sub a { margin-right: 14px; }
+  .sub a, .sub details { display: inline-block; margin-right: 14px; }
+  .sub details[open] { display: block; margin: 6px 0; }
+  summary { cursor: pointer; }
   .lead { max-width: 78ch; margin: 22px 0 0; }
   .note { color: var(--ink-2); font-size: 12.5px; max-width: 90ch; margin-top: 10px; }
   .card { background: var(--surface); border: 1px solid var(--border); border-radius: 10px; }
@@ -61,6 +63,9 @@
   .tile .value { font-size: 28px; font-weight: 650; margin-top: 2px; letter-spacing: -0.01em; }
 
   form.card { display: flex; flex-wrap: wrap; gap: 12px 14px; align-items: end; padding: 14px 16px; margin-top: 18px; }
+  .fields { display: flex; flex-wrap: wrap; gap: 12px 14px; margin-top: 10px; }
+  #moreFilters { align-self: center; color: var(--ink-2); }
+  #moreFilters[open] { flex: 1 0 100%; }
   .field { display: grid; gap: 4px; min-width: 0; max-width: 420px; }
   .field label { color: var(--ink-2); font-size: 12.5px; }
   .pair { display: flex; gap: 6px; align-items: center; color: var(--ink-2); }
@@ -135,6 +140,12 @@
   .command { font: 12.5px/1.5 ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; white-space: pre-wrap; overflow-wrap: anywhere;
              -webkit-user-select: all; user-select: all; }          /* one click selects all of it */
 
+  #obsOrigin { margin-top: 14px; }
+  #obsOrigin .reqs { margin: 10px 0 0; }
+  .facts { display: grid; grid-template-columns: 180px minmax(0, 1fr); gap: 5px 14px; margin: 0; }
+  .facts dt { color: var(--ink-2); }
+  .facts dd { margin: 0; overflow-wrap: anywhere; }
+
   .legend { display: flex; flex-wrap: wrap; gap: 4px 16px; font-size: 12.5px; color: var(--ink-2); margin: 6px 0; }
   .legend span { display: inline-flex; align-items: center; gap: 6px; }
   .legend svg { width: 14px; height: 10px; }
@@ -156,6 +167,7 @@
     nav a { padding: 9px 4px; flex: 1 1 auto; text-align: center; font-size: 13px; }
     form.card { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); }
     form.card .wide { grid-column: 1 / -1; }
+    .fields { display: grid; }
     input, select { width: 100%; max-width: 100%; font-size: 16px !important; }
     .field { grid-template-columns: minmax(0, 1fr); }
     .pair input { flex: 1 1 0; width: 0; }
@@ -166,6 +178,8 @@
     .tight td.wrap { min-width: 0; }
     .tight th, .tight td { padding: 7px 5px; }
     .tight th { white-space: normal; }
+    .facts { grid-template-columns: minmax(0, 1fr); gap: 0; }
+    .facts dd { margin-bottom: 8px; }
     .tight td:last-child, .tight th:last-child { padding-right: 0; }
   }
 </style>
@@ -173,7 +187,7 @@
 <body>
 <main>
   <h1>Columbia Estuary Intelligence</h1>
-  <p class="sub"><a href="/app/dashboard">Dashboard</a> <a href="/app/plume">Satellite images</a> <a href="/openapi.json">API description</a></p>
+  <div class="sub">__BUILT_PAGES__ <a href="/openapi.json">API description</a></div>
   <noscript><p class="state error">This page needs JavaScript to read the API. The API itself does not: open /openapi.json.</p></noscript>
 
   <div class="topbar">
@@ -213,11 +227,27 @@
         <option value="steady">Steady</option></select></div>
       <div class="field wide"><label for="fUsable">Automated checks</label><select id="fUsable" name="usable">
         <option value="">Any result</option><option value="true">All passed</option><option value="false">At least one failed</option></select></div>
+      <div class="field wide"><label for="fReview">Review</label><select id="fReview" name="manual_review_status">
+        <option value="">Any</option><option value="pending">Not yet, or due again</option><option value="accepted">Accepted</option>
+        <option value="rejected">Rejected</option></select></div>
       <div class="field wide"><label for="fStart">Image taken, from and to (UTC)</label><div class="pair">
         <input type="date" id="fStart" name="start"><input type="date" name="end" aria-label="Image taken, to"></div></div>
       <div class="field wide"><label for="fQmin">River discharge, tidally filtered, least and most (m³/s)</label><div class="pair">
         <input type="number" step="any" id="fQmin" name="discharge_tidally_filtered_min" placeholder="least">
         <input type="number" step="any" name="discharge_tidally_filtered_max" placeholder="most" aria-label="River discharge, most"></div></div>
+      <details class="wide" id="moreFilters"><summary>More filters</summary><div class="fields">
+        <div class="field wide"><label for="fCloud">Cloud cover, at most (fraction, 0 to 1)</label>
+          <input type="number" step="any" id="fCloud" name="max_cloud_cover_fraction" placeholder="most"></div>
+        <div class="field wide"><label for="fWind">Wind speed, least and most (m/s)</label><div class="pair">
+          <input type="number" step="any" id="fWind" name="wind_speed_min" placeholder="least">
+          <input type="number" step="any" name="wind_speed_max" placeholder="most" aria-label="Wind speed, most"></div></div>
+        <div class="field wide"><label for="fLevel">Water level, least and most (m)</label><div class="pair">
+          <input type="number" step="any" id="fLevel" name="water_level_min" placeholder="least">
+          <input type="number" step="any" name="water_level_max" placeholder="most" aria-label="Water level, most"></div></div>
+        <div class="field wide"><label for="fQnow">River discharge, instantaneous, least and most (m³/s)</label><div class="pair">
+          <input type="number" step="any" id="fQnow" name="discharge_min" placeholder="least">
+          <input type="number" step="any" name="discharge_max" placeholder="most" aria-label="Instantaneous river discharge, most"></div></div>
+      </div></details>
       <button class="btn" type="reset">Clear filters</button>
     </form>
     <div class="card reqs" id="sceneReqs"></div>
@@ -257,6 +287,7 @@
       </figure>
       <div class="bar"><h3>Rows in this chart</h3><button class="btn" type="button" id="obsCsv"></button></div>
       <div class="card tablewrap tall" id="obsTable" tabindex="0" role="region" aria-label="Observations table"></div>
+      <div class="card pad" id="obsOrigin" role="region" aria-label="Origin of the chosen row"></div>
     </div>
   </section>
 
@@ -316,6 +347,8 @@ function table(heads, rows) {
   for (const [text, cls] of heads) line.append(el('th', { class: cls, scope: 'col' }, text));
   return el('table', {}, el('thead', {}, line), el('tbody', {}, ...rows));
 }
+const select = row => { for (const other of row.parentNode.children) other.setAttribute('aria-selected', String(other === row)); };
+const facts = lines => el('dl', { class: 'facts' }, ...lines.flatMap(([name, ...what]) => [el('dt', {}, name), el('dd', {}, ...what)]));
 const tile = (label, text, note) => el('div', { class: 'card tile' }, el('div', { class: 'label' }, label), el('div', { class: 'value' }, text),
   note ? el('small', {}, note) : null);
 
@@ -445,7 +478,7 @@ function loadOverview() {
       }
     };
     const numbers = {}, tiles = [['rows', 'Observation rows'], ['stations', 'Stations', 'each survey tow counts as one'], ['tows', 'Survey tows'],
-      ['scenes', 'Satellite scenes'], ['variables', 'Variables']];
+      ['scenes', 'Satellite scenes'], ['reviewed', 'Scenes reviewed', 'by a person'], ['variables', 'Variables']];
     byId('counts').replaceChildren(...tiles.map(([name, label, note]) => {
       const card = tile(label, '', note);
       numbers[name] = card.children[1];
@@ -456,7 +489,11 @@ function loadOverview() {
       `The database is up, with ${many(health.database.migrations_applied, 'schema migration')} applied. The API can only read it.`)));
     part('/stations', { limit: 1 }, [numbers.stations], total('stations'));
     part('/dungeness-tows', { limit: 1 }, [numbers.tows], total('tows'));
-    part('/scenes', { limit: 1 }, [numbers.scenes], total('scenes'));
+    part('/scenes', { limit: 1 }, [numbers.scenes, numbers.reviewed], all => {
+      total('scenes')(all);
+      part('/scenes', { manual_review_status: 'pending', limit: 1 }, [numbers.reviewed], waiting =>
+        numbers.reviewed.replaceChildren(`${num(all.total - waiting.total)} of ${num(all.total)}`));
+    });
     part('/variables', {}, [numbers.variables], total('variables'));
     part('/sources', {}, [numbers.rows, byId('sources')], sources => {
       numbers.rows.replaceChildren(num(sources.items.reduce((n, s) => n + s.observations, 0)));
@@ -473,10 +510,11 @@ function loadOverview() {
 const CONDITION = { discharge: 'River discharge, instantaneous', discharge_tidally_filtered: 'River discharge, tidally filtered' };
 const matched = (scene, name) => scene.conditions.find(c => c.variable === name && c.matched);
 
-const sceneForm = byId('sceneForm');
+const sceneForm = byId('sceneForm'), moreFilters = byId('moreFilters');
 function loadScenes(offset = 0) {
   if (!sceneForm.reportValidity()) return;
-  const filters = Object.fromEntries(new FormData(sceneForm));
+  const filters = Object.fromEntries(new FormData(sceneForm)), folded = [...moreFilters.querySelectorAll('input')].filter(i => i.value).length;
+  moreFilters.querySelector('summary').textContent = 'More filters' + (folded ? ` (${folded} set)` : '');
   return load('scene', async ask => {
     const page = await ask(byId('sceneReqs'), '/scenes', { ...filters, limit: 50, offset: offset || '' });
     return () => {
@@ -520,27 +558,29 @@ const reviewedBefore = scene => scene.manual_reviewed_at_utc !== null || recordC
 function reviewLines(scene) {
   const at = scene.manual_reviewed_at_utc ? `on ${minute(scene.manual_reviewed_at_utc)} UTC` : 'at a time that is not recorded';
   const quote = (whose, note) => note ? el('p', { class: 'caveat' }, `${whose} note: ${note}`) : null;
+  const setBack = `This image waits for a new review: a person set it to pending ${at}, which takes an earlier review back`;
   if (scene.manual_review_status !== 'pending')
     return [el('p', {}, `A person reviewed this image and ${scene.manual_review_status} it, ${at}.`), quote('Their', scene.manual_review_note)];
   if (recordChanged(scene)) {
     const [, decision, words] = scene.manual_review_note.slice(REVIEW_OUTDATED.length).match(/^: (\w+), [^,]*, of record sha256 \w*: ([^]*)$/) || [];
+    if (decision === 'pending') return [el('p', {}, setBack + '. Its record changed after that.'), quote('Their', words)];
     return [el('p', {}, 'This image needs a new review: its record changed after a person reviewed it.'),
       el('p', {}, decision ? `The earlier review: ${decision}, ${at}.` : `The earlier review was ${at}.`),
       quote('Its', words || scene.manual_review_note)];
   }
-  if (reviewedBefore(scene)) return [el('p', {}, `This image waits for a new review: a person set it to pending ${at}, which takes an earlier review back.`),
-    quote('Their', scene.manual_review_note)];
+  if (reviewedBefore(scene)) return [el('p', {}, setBack + '.'), quote('Their', scene.manual_review_note)];
   return [el('p', {}, 'No person has reviewed this image yet.')];
 }
 
-/* The two commands that record a review of this scene, as text. The note is left empty: the command refuses that, so
-   nothing is recorded by a copy that was not filled in. */
+/* The two commands that record a review of this scene, as text. They hold no note: the program asks for it, because a shell
+   would change characters like ! $ ` and quotation marks. */
 function reviewCommands(scene) {
   if (!scene.provenance.record_sha256) return [el('p', {}, 'This scene has no record file, so there is nothing to review.')];
   const word = s => /^\w[\w.-]*$/.test(s) ? s : `'${s.replaceAll("'", "'\\''")}'`;
   const command = status => el('pre', { class: 'caveat command' }, 'CEI_DATABASE_URL="$(scripts/pg_local.sh url)" .venv/bin/python -m ' +
-    `estuary_intelligence.pg review ${word(scene.provider)} ${word(scene.provider_scene_id)} --status ${status} --note ""`);
-  return [el('p', {}, 'Copy one of these into a terminal in the project folder, write what you saw between the last two quotation marks, and run it. Then reload this page.'),
+    `estuary_intelligence.pg review ${word(scene.provider)} ${word(scene.provider_scene_id)} --status ${status}`);
+  return [el('p', {}, 'Copy one of these into a terminal in the project folder and run it. It asks what you saw: type that in one line and press Enter. ' +
+      'An empty answer records nothing. Then reload this page.'),
     command('accepted'), command('rejected'),
     el('p', { class: 'note' }, 'The review is also written to results/scene_reviews.jsonl. Commit that file to keep it. The note is public from then on, ' +
       'so leave out names and email addresses.')];
@@ -548,7 +588,7 @@ function reviewCommands(scene) {
 
 async function showScene(summary, row) {
   const box = byId('sceneDetail');
-  for (const other of row.parentNode.children) other.setAttribute('aria-selected', String(other === row));
+  select(row);
   const reqs = el('div', { class: 'card reqs' });
   const state = el('p', { role: 'status' }), body = el('div');
   const back = el('button', { class: 'btn', type: 'button', id: 'sceneBack' }, 'Back to the list');
@@ -664,6 +704,7 @@ function checkText(name, passed, scene) {
 
 let typing;
 sceneForm.addEventListener('submit', ev => ev.preventDefault());
+sceneForm.addEventListener('invalid', ev => ev.target.closest('details')?.setAttribute('open', ''), true);     // its message needs a field in view
 sceneForm.addEventListener('change', () => { clearTimeout(typing); typing = setTimeout(loadScenes, 0); });
 sceneForm.addEventListener('reset', () => setTimeout(loadScenes, 0));                  // after the fields are empty
 
@@ -779,12 +820,60 @@ function showObservations(page, s) {
     marked ? `${many(marked, 'reading')} here ${marked === 1 ? 'is' : 'are'} marked, left out of the line and kept in the table: ${reasons.join(', ')}.` : ''].filter(Boolean).join(' ');
   const instants = rows.every(r => r.time_basis === 'instant_utc');
   byId('obsTable').replaceChildren(rows.length ? table([[instants ? 'Time (UTC)' : 'Date'], [`Value (${unitText(page.unit) || 'fraction'})`, 'num'], ['Plausibility'],
-    ['Provider flag'], ['Qualifier'], ['Aggregation']], rows.map(r => el('tr', { class: outside(r) || calledBad(r) ? 'flagged' : null },
-      el('td', { class: 'time' }, r.time_basis === 'instant_utc' ? when(r.timestamp_utc) : day(r.timestamp_utc), synthetic(r)),
+    ['Provider flag'], ['Qualifier'], ['Aggregation']], rows.map(r => pickable(r, el('tr', { class: outside(r) || calledBad(r) ? 'pick flagged' : 'pick', 'aria-selected': 'false' },
+      el('td', { class: 'time' }, el('button', { class: 'pickbtn', type: 'button' }, timeOf(r)), synthetic(r)),
       el('td', { class: 'num' }, r.value === null ? 'none' : num(r.value, 4)),
       el('td', {}, outside(r) ? el('span', { class: 'status' }, icon('bad', '✕'), FLAGS[r.screen_flag]) : FLAGS[r.screen_flag] || r.screen_flag),
-      el('td', {}, calledBad(r) ? el('span', { class: 'status' }, icon('bad', '✕'), `${r.quality_flag}, bad`) : r.quality_flag ?? ''), el('td', {}, r.qualifier ?? ''), el('td', {}, words(r.aggregation)))))
+      el('td', {}, calledBad(r) ? el('span', { class: 'status' }, icon('bad', '✕'), `${r.quality_flag}, bad`) : r.quality_flag ?? ''), el('td', {}, r.qualifier ?? ''), el('td', {}, words(r.aggregation))))))
     : el('p', { class: 'pad' }, `Nothing is stored between these dates. ${extent(s)}`));
+  newest.origin = (newest.origin || 0) + 1;                   // drop an origin that is still loading
+  byId('obsOrigin').hidden = !rows.length;
+  byId('obsOrigin').replaceChildren(el('p', { class: 'sub' }, 'Choose a row to see where it comes from: the run that stored it and the raw file it was read from.'));
+}
+const timeOf = r => r.time_basis === 'instant_utc' ? when(r.timestamp_utc) : day(r.timestamp_utc);
+const pickable = (r, row) => { row.addEventListener('click', () => showOrigin(r, row)); return row; };
+
+/* Where one row comes from. A row names its run and, by the hash, the file. */
+async function showOrigin(r, row) {
+  const box = byId('obsOrigin'), reqs = el('div', { class: 'card reqs' }), state = el('p', { role: 'status' }), body = el('div');
+  select(row);
+  box.replaceChildren(el('h3', {}, `Origin of the row of ${timeOf(r)}${r.time_basis === 'instant_utc' ? ' UTC' : ''}`, synthetic(r)), reqs, state, body);
+  const done = await load('origin', async ask => {
+    const runs = await ask(reqs, '/runs', { run_id: r.run_id });
+    const files = r.raw_sha256 ? await ask(reqs, '/raw-files', { sha256: r.raw_sha256, limit: 200 }, { refill: false }) : null;
+    return () => body.replaceChildren(...originOf(r, runs.items[0], files));
+  }, state, body);
+  if (done) box.scrollIntoView({ block: 'nearest' });
+}
+
+const MODES = { backfill: 'Fetched a chosen range of days from the provider.', update: 'Fetched the newest days from the provider.',
+  sqlite_copy: 'Copied from the SQLite store. The run that fetched it from the provider is recorded there, not here.' };
+function originOf(r, run, files) {
+  const time = iso => `${when(iso)} UTC`;
+  const value = (v, unit) => v === null ? 'No value' : `${v} ${unit ?? ''}`;
+  return [
+    el('h4', {}, 'Value'),
+    facts([['As the provider sent it', value(r.original_value, r.original_unit)], ['As it is stored', value(r.value === null ? null : num(r.value, 4), unitText(r.unit))],
+      ['Ingested', time(r.ingested_at_utc)]]),
+    el('h4', {}, 'Run that stored it'),
+    run ? facts([['Run', run.run_id], ['What it did', MODES[run.mode] || words(run.mode)],
+      ['Time', `${time(run.started_at_utc)} to ${run.finished_at_utc ? time(run.finished_at_utc) : 'an end that is not recorded'}`], ['Status', words(run.status)]])
+      : el('p', {}, `The run ${r.run_id} is not recorded in this database.`),
+    el('h4', {}, 'Raw file it was read from'),
+    ...rawFile(r, files),
+  ];
+}
+function rawFile(r, files) {
+  if (!r.raw_sha256) return [el('p', {}, 'No raw file is recorded for this row.')];
+  if (!files.total) return [el('p', { class: 'caveat' }, `The row names a file with the SHA-256 ${r.raw_sha256}, but that file is not recorded in this database.`)];
+  /* The same content can arrive many times. This row was read from the last one that came before it was ingested. */
+  const file = files.items.find(f => Date.parse(f.retrieved_at_utc) <= Date.parse(r.ingested_at_utc)) || files.items[0];
+  const sent = Object.entries(file.request_params || {}).map(([k, v]) => el('div', {}, `${k} = ${typeof v === 'object' ? JSON.stringify(v) : v}`));
+  return [facts([['Address', file.request_url], ['Parameters', ...(sent.length ? sent : ['None beside the address'])], ['Received', `${when(file.retrieved_at_utc)} UTC`],
+    ['HTTP status', file.http_status], ['Content', `${many(file.bytes, 'byte')}, ${many(file.observations, 'row')} read from it`], ['SHA-256', file.sha256]]),
+    files.total > 1 ? el('p', { class: 'note' }, `The same content was received ${num(files.total)} times. This is the last time before the row was ingested; the JSON has them all.`) : null,
+    el('p', { class: 'note' }, 'The file itself is not in the database. On the computer that fetched it, it lies below data/raw and its name begins with this SHA-256.')]
+    .filter(Boolean);
 }
 const kindsOf = page => [...new Set(page.items.map(r => r.aggregation))].sort();
 

@@ -1,6 +1,6 @@
 # Read API reference — Columbia Estuary Intelligence
 
-The system's own read-only HTTP API (version `1.2.0`), the page that uses it, and the validation command. It is for looking
+The system's own read-only HTTP API (version `1.3.0`), the page that uses it, and the validation command. It is for looking
 things up and is not part of the demonstration. **Every route and parameter with its type and allowed values is in
 `GET /openapi.json`**; a test compares that with the routes. This page has what a reader needs beyond it. How the outside
 providers are read is another matter: [docs/history/API_ACCESS.md](../history/API_ACCESS.md).
@@ -49,7 +49,7 @@ one thread for each request and no login. Do not expose the port.
 
 ### Limits
 
-- A page holds 50 scenes or runs, 200 stations or tows, or 1,000 observations, unless `limit` says otherwise. The most is
+- A page holds 50 scenes, runs or raw files, 200 stations or tows, or 1,000 observations, unless `limit` says otherwise. The most is
   200, and 5,000 for observations. `offset` goes up to 1,000,000,000. `/sources`, `/variables` and `/series` have no pages.
 - A window of observations is at most 366 days. Dates run from year 1 to `9999-12-30`.
 - A number in a filter lies between -1e15 and 1e15, a cloud fraction between 0 and 1, longitude and latitude within
@@ -64,7 +64,7 @@ A value outside a limit is **refused**, not capped.
 Whether the database answers, and how many migrations are applied.
 
 ```json
-{"status":"ok","api_version":"1.2.0","read_only":true,"database":{"reachable":true,"migrations_applied":11,"latest_migration":"0011_observation_series_index.sql"}}
+{"status":"ok","api_version":"1.3.0","read_only":true,"database":{"reachable":true,"migrations_applied":11,"latest_migration":"0011_observation_series_index.sql"}}
 ```
 
 ### 3.2 `GET /scenes`
@@ -166,7 +166,8 @@ Ordered by `timestamp_utc`, `source_id`, `dataset`, `aggregation`, so pages neve
 station gives an empty list. Only rows with `time_basis: "instant_utc"` are instants (`DATA_MODEL.md` §3.6).
 
 Each row says where it comes from: `run_id` is the run that stored it (`/runs`, below), `ingested_at_utc` when this version of
-the value was ingested, and `raw_sha256` the hash of the provider's answer it was read from.
+the value was ingested, and `raw_sha256` the hash of the provider's answer it was read from (`/raw-files`, below; `null` when
+none was named).
 
 `GET /observations?station_id=SYNTHETIC_SEED_TIDE_A&variable=water_level&start=2026-07-01T19:12:00Z&end=2026-07-01T19:30:00Z&include_synthetic=true`
 (SYNTHETIC seed; the first of three items):
@@ -183,10 +184,33 @@ the value was ingested, and `raw_sha256` the hash of the provider's answer it wa
 
 #### `GET /runs`
 
-What was fetched, copied or loaded, when, and how it ended (`DATA_MODEL.md` §3.3). **Filters:** `source_id` and `status`
-(`running`, `succeeded` or `failed`). Newest first. `requests` and `observations` are counts; for `mode: "scene_load"` they are
+What was fetched, copied or loaded, when, and how it ended (`DATA_MODEL.md` §3.3). **Filters:** `run_id`, `source_id` and
+`status` (`running`, `succeeded` or `failed`). Newest first. `requests` and `observations` are counts; for `mode: "scene_load"` they are
 record files read and scenes written. For `mode: "sqlite_copy"` the run that fetched the rows from the provider is recorded
 in the SQLite store, not here.
+
+#### `GET /raw-files`
+
+The recorded answers of the providers (`DATA_MODEL.md` §3.5): which address was asked with which parameters, when, and what
+came back. With `/runs` it answers question Q11: which run wrote a row, and which raw file it came from.
+
+**Required:** `sha256`, the `raw_sha256` of an observation, or `run_id`; with both, a file must match both. Newest first. The
+same content received again is one more row with the same `sha256`; an observation was read from the last one at or before its
+`ingested_at_utc`. `observations` counts the rows read from the answer. The value of a key or password in `request_url` and
+`request_params` is `REDACTED`. `archive_path` is not returned, because it can name folders of the computer, and the API does
+not serve the file.
+
+`GET /raw-files?sha256=4ce02d9ce47e302ed29399d141a41b227e1b6361fec1b07edb2fe083918e24cf&include_synthetic=true` (SYNTHETIC seed):
+
+```json
+{"total": 1, "limit": 50, "offset": 0, "items": [
+    {"sha256": "4ce02d9ce47e302ed29399d141a41b227e1b6361fec1b07edb2fe083918e24cf", "source_id": "SYNTHETIC_SEED_tide_met",
+     "dataset": "synthetic_seed", "station_id": null, "request_url": "synthetic://seed/SYNTHETIC_SEED_tide_met",
+     "request_params": {"synthetic": true}, "http_status": 200, "retrieved_at_utc": "2026-07-04T00:00:00Z", "bytes": 0,
+     "observations": 1641, "note": "SYNTHETIC seed: no HTTP request was made and no file was archived",
+     "run_id": "SYNTHETIC_SEED_RUN_tide_met", "data_origin": "synthetic"}
+]}
+```
 
 ### 3.7 `GET /` and `GET /openapi.json`
 
@@ -258,7 +282,7 @@ HTML pages for a browser, without parameters.
 - The pages folder is `outputs`, or `--pages-dir`. Only those two files are read from it.
 - `/app` has four views with an address each: `/app#overview`, `/app#scenes`, `/app#observations` and `/app#crab`. It gets
   everything from the JSON routes of this section and shows the requests it made. Synthetic rows appear only when "Include
-  synthetic rows" is ticked, with a label.
+  synthetic rows" is ticked, with a label. Its header links to the other two pages only when their file is there.
 - Every page has a `Content-Security-Policy`: `/app` may only call this API, and the two built pages may call nothing.
 - The pages load without a database; `/app` then says that it is not reachable.
 
@@ -303,5 +327,5 @@ rows). Exit `0`: no check failed; `1`: one did; `2`: it could not run.
 | `orphan_scene_children`, `orphan_station_references`, `orphan_run_references` | rows whose parent row is missing |
 | `synthetic_label_mismatch` | synthetic rows without a `SYNTHETIC_` id, or such an id labelled real |
 | `observation_values_outside_plausible_range`, `condition_values_outside_plausible_range` | values outside the plausible range. **A warning by design:** they are flagged, never rejected (`DATA_MODEL.md` §3.2) |
-| `record_files_vs_scenes` (with `--records-dir`) | record files without a scene, scenes whose file is not found or has another SHA-256, duplicate or unreadable records |
+| `record_files_vs_scenes` (with `--records-dir`) | record files without a scene, scenes whose file is not found (there, or where the row says it is) or has another SHA-256, duplicate or unreadable records |
 | `record_scene_fields`, `record_feature_values`, `record_condition_values` (with `--records-dir`) | stored values that differ from the record, read here without the scene loader. Numbers are equal when `abs(a − b) ≤ 1e-9 × max(1, abs(a), abs(b))` |

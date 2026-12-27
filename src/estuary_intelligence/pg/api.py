@@ -51,7 +51,7 @@ from .query import QueryConnectionError, QueryParameterError
 from .scenes import REVIEW_OUTDATED
 from ..ingest.dashboard import BAD_FLAGS
 
-API_VERSION = "1.2.0"
+API_VERSION = "1.3.0"
 DEFAULT_HOST = "127.0.0.1"
 DEFAULT_PORT = 8765
 ALLOWED_METHODS = "GET, HEAD"
@@ -61,6 +61,7 @@ PNG_TYPE = "image/png"
 EXPLORER_TEMPLATE = Path(__file__).with_name("explorer_template.html")
 BAD_FLAGS_MARKER = "__BAD_FLAGS__"       # replaced by the dashboard's list, so the two pages mark the same readings
 REVIEW_OUTDATED_MARKER = "__REVIEW_OUTDATED__"      # replaced by the words that load-scenes puts before an earlier review
+BUILT_PAGES_MARKER = b"__BUILT_PAGES__"               # replaced by the links to the two pages, for each request
 DEFAULT_PAGES_DIR = Path("outputs")
 DEFAULT_SCENES_DIR = Path("results/first_scenes")
 
@@ -113,11 +114,19 @@ STATION_PARAMETERS = (
     ("offset", "integer", f"Number of rows to skip, 0 to {query.MAX_OFFSET} (default 0)."),
 )
 RUN_PARAMETERS = (
+    ("run_id", "string", "Only this run; the run_id of an observation."),
     ("source_id", "string", "Only runs of this ingestion source."),
     ("status", ("enum", query.RUN_STATUSES), "Only runs in this state."),
     _INCLUDE_SYNTHETIC,
     ("limit", "integer", f"Page size, 1 to {query.MAX_LIMIT} (default {query.DEFAULT_LIMIT})."),
     ("offset", "integer", f"Number of runs to skip, 0 to {query.MAX_OFFSET} (default 0)."),
+)
+RAW_FILE_PARAMETERS = (
+    ("sha256", "string", "SHA-256 of the file; the raw_sha256 of an observation. Required unless run_id is given."),
+    ("run_id", "string", "Only files of this ingest run. Required unless sha256 is given."),
+    _INCLUDE_SYNTHETIC,
+    ("limit", "integer", f"Page size, 1 to {query.MAX_LIMIT} (default {query.DEFAULT_LIMIT})."),
+    ("offset", "integer", f"Number of files to skip, 0 to {query.MAX_OFFSET} (default 0)."),
 )
 SERIES_PARAMETERS = (
     ("station_id", "string", "Station identifier (required)."),
@@ -160,7 +169,8 @@ _REQUIRED = {"/series": ("station_id",), "/observations": ("station_id", "variab
 PAGE_ROUTES = ("/app", "/app/dashboard", "/app/plume")          # HTML
 PICTURE_ROUTES = ("/app/scene-preview", "/app/scene-mask")      # PNG; every other route answers JSON
 ROUTES = ("/", "/openapi.json", "/health", "/sources", "/scenes", "/scenes/{provider}/{provider_scene_id}",
-          "/stations", "/variables", "/series", "/observations", "/dungeness-tows", "/runs", *PAGE_ROUTES, *PICTURE_ROUTES)
+          "/stations", "/variables", "/series", "/observations", "/dungeness-tows", "/runs", "/raw-files", *PAGE_ROUTES,
+          *PICTURE_ROUTES)
 
 
 def _parse_value(name: str, kind, text: str):
@@ -363,6 +373,8 @@ def openapi_document() -> dict:
             "/variables": get("Variable vocabulary with canonical units", (), "/variables", "VariableList",
                               codes=("400", "500", "503")),
             "/runs": get("Ingest runs, newest first", RUN_PARAMETERS, "/runs", "RunPage"),
+            "/raw-files": get("Archived provider responses, newest first: by hash or by run", RAW_FILE_PARAMETERS,
+                              "/raw-files", "RawFilePage"),
             "/series": get("Datasets and depths stored for one station, with their extent in time",
                            SERIES_PARAMETERS, "/series", "SeriesList"),
             "/observations": get("Stored observations for one station and variable in a time window",
@@ -428,6 +440,19 @@ def openapi_document() -> dict:
                 "error": {"type": "string", "nullable": True}, "schema_version": {"type": "string"},
                 "data_origin": {"type": "string"}}},
             "RunPage": page("#/components/schemas/Run"),
+            "RawFile": {"type": "object", "properties": {
+                "sha256": {"type": "string"}, "source_id": {"type": "string"}, "dataset": {"type": "string"},
+                "station_id": {"type": "string", "nullable": True},
+                "request_url": {"type": "string", "description": "Address that was asked; a key in it is replaced."},
+                "request_params": {"type": "object", "nullable": True, "description":
+                                   "Parameters sent with the address; the value of a key is replaced."},
+                "http_status": {"type": "integer"},
+                "retrieved_at_utc": {"type": "string", "format": "date-time"}, "bytes": {"type": "integer"},
+                "observations": {"type": "integer", "description": "Rows read from this response."},
+                "note": {"type": "string", "nullable": True},
+                "run_id": {"type": "string", "description": "The ingest run that stored this record; see /runs."},
+                "data_origin": {"type": "string", "description": "That of the run."}}},
+            "RawFilePage": page("#/components/schemas/RawFile"),
             "Observation": {"type": "object", "properties": {
                 "timestamp_utc": {"type": "string", "format": "date-time"},
                 "time_basis": {"type": "string", "description": "Only instant_utc rows are instants."},
@@ -441,7 +466,7 @@ def openapi_document() -> dict:
                 "screen_flag": {"type": "string"}, "data_origin": {"type": "string"},
                 "run_id": {"type": "string", "description": "The ingest run that stored this row; see /runs."},
                 "raw_sha256": {"type": "string", "nullable": True, "description":
-                               "SHA-256 of the archived provider response the value was read from."},
+                               "SHA-256 of the archived provider response the value was read from; see /raw-files."},
                 "ingested_at_utc": {"type": "string", "format": "date-time"}}},
             "Series": {"type": "object", "properties": {
                 "source_id": {"type": "string"}, "dataset": {"type": "string"},
@@ -496,14 +521,15 @@ def openapi_document() -> dict:
 
 # --------------------------------------------------------------------------- HTML pages and scene pictures
 
-# Route -> (file under the pages folder, command that writes it, what else to know). A request only ever picks a
-# key. The commands use the Python that scripts/cei sets up: outside it there may be none, and not this package.
+# Route -> (name in the header of /app, file under the pages folder, command that writes it, what else to know). A request
+# only ever picks a key. The commands use the Python that scripts/cei sets up: outside it there may be none, and not this
+# package.
 _BUILT_PAGES = {
-    "/app/dashboard": ("dashboard/index.html", ".venv/bin/python -m estuary_intelligence.ingest dashboard",
+    "/app/dashboard": ("Dashboard", "dashboard/index.html", ".venv/bin/python -m estuary_intelligence.ingest dashboard",
                        ("It is made from the station readings. If there are none on this computer yet, run "
                         "<code>scripts/cei sample</code> and then <code>scripts/cei start</code>, which also builds "
                         "this page.")),
-    "/app/plume": ("plume/index.html", ".venv/bin/python -m estuary_intelligence.plume_view",
+    "/app/plume": ("Satellite images", "plume/index.html", ".venv/bin/python -m estuary_intelligence.plume_view",
                    "It reads public satellite images over the internet, which can take a quarter of an hour."),
 }
 # Route -> file name in the folder of one scene record.
@@ -549,16 +575,25 @@ def _own_code_only(html: str) -> _Page:
 
 def _built_page(route: str, pages_dir: Path):
     """``(status, page)`` for one of the two pages that other commands write."""
-    name, command, more = _BUILT_PAGES[route]
+    _, name, command, more = _BUILT_PAGES[route]
     try:
         html = (pages_dir / name).read_bytes()
     except (FileNotFoundError, NotADirectoryError):
         return 404, _own_code_only(_NOT_BUILT.format(command=command, more=more))
     # On disk the two pages link to each other's file; here each has a route instead.
-    for other, (file, *_) in _BUILT_PAGES.items():
+    for other, (_, file, *_) in _BUILT_PAGES.items():
         html = html.replace(f'href="../{file}"'.encode(), f'href="{other}"'.encode())
     # They hold their data and pictures themselves and use style attributes, which a hash cannot name.
     return 200, _Page(html, _POLICY + "script-src 'unsafe-inline'; style-src 'unsafe-inline'; img-src data:")
+
+
+def _built_page_links(pages_dir: Path) -> str:
+    """For the header of ``/app``: a link to each of the two pages that is there, and for the others how to build them."""
+    return " ".join(
+        f'<a href="{route}">{label}</a>' if (pages_dir / name).is_file() else
+        f"<details><summary>{label}: not built yet</summary><p>Run <code>{command}</code> in the project folder, then reload. "
+        f"{more}</p></details>"
+        for route, (label, name, command, more) in _BUILT_PAGES.items())
 
 
 def _picture(route: str, scene: dict | None, scenes_dir: Path):
@@ -633,7 +668,10 @@ def create_app(database_url: str | None = None, pages_dir: str | Path = DEFAULT_
             return 200, openapi_document()
         if route in PAGE_ROUTES:
             _parse_query(environ, ())
-            return (200, explorer) if route == "/app" else _built_page(route, pages_dir)
+            if route == "/app":                      # looked up each time: a page can be built while the server runs
+                links = _built_page_links(pages_dir).encode("utf-8")
+                return 200, explorer._replace(body=explorer.body.replace(BUILT_PAGES_MARKER, links))
+            return _built_page(route, pages_dir)
         if route == "/health":
             _parse_query(environ, ())
             try:
@@ -666,6 +704,9 @@ def create_app(database_url: str | None = None, pages_dir: str | Path = DEFAULT_
         if route == "/runs":
             args = _parse_query(environ, RUN_PARAMETERS)
             return 200, with_connection(lambda conn: query.list_runs(conn, **args))
+        if route == "/raw-files":
+            args = _parse_query(environ, RAW_FILE_PARAMETERS)
+            return 200, with_connection(lambda conn: query.list_raw_files(conn, **args))
         if route == "/variables":
             _parse_query(environ, ())
             return 200, with_connection(query.list_variables)

@@ -18,8 +18,8 @@ import pytest
 import requests
 
 from estuary_intelligence.ingest.core import (
-    KEY_COLUMNS, OBSERVATION_COLUMNS, Fetcher, Observation, ParseResult, Request, SourceUnavailable,
-    Station, Store, run_source, update_window)
+    KEY_COLUMNS, OBSERVATION_COLUMNS, Fetcher, Observation, ParseResult, RawPayload, Request,
+    SourceUnavailable, Station, Store, run_source, update_window)
 from estuary_intelligence.ingest.sources.noaa_coops import NoaaCoops
 from estuary_intelligence.ingest.sources.usgs_waterdata import UsgsWaterData
 from estuary_intelligence.pg import DATABASE_URL_ENV
@@ -141,6 +141,20 @@ def test_raw_file_lineage_and_redacted_request(pg_store, monkeypatch):
     assert rows[1][5] is None and rows[1][9] == 0           # cursor page: no params, no rows
     everything = json.dumps([[str(v) for v in row] for row in rows])
     assert SYNTHETIC_SECRET not in everything
+
+
+def test_a_request_is_stored_without_any_kind_of_key(pg_store):
+    """The API shows what is stored (/raw-files), so a source that sends its key under another name must be safe too."""
+    run_id = pg_store.start_run("usgs_waterdata", "backfill", date(2026, 7, 1), date(2026, 7, 2))
+    names = ("api_key", "access_token", "client_secret", "X-Amz-Signature")
+    url = f"https://user:{SYNTHETIC_SECRET}@x.test/a?" + "&".join(f"{name}={SYNTHETIC_SECRET}" for name in names) + "&station=1"
+    request = Request(url, dict({name: SYNTHETIC_SECRET for name in names}, station="1"), "continuous")
+    payload = RawPayload(request=request, content=b"{}", status=200, content_type="application/json", final_url=url,
+                         sha256=hashlib.sha256(b"{}").hexdigest(), retrieved_at_utc="2026-07-02T00:00:00Z")
+    pg_store.record_raw(payload, "usgs_waterdata", run_id, 0, None)
+    stored_url, params = pg_store.db.execute("SELECT request_url, request_params FROM cei.raw_file").fetchone()
+    assert SYNTHETIC_SECRET not in stored_url and "station=1" in stored_url
+    assert params == dict({name: "REDACTED" for name in names}, station="1")
 
 
 # --- FR-12 / NFR-01: idempotent, latest write wins -----------------------------

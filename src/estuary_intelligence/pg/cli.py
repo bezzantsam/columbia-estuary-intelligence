@@ -146,6 +146,24 @@ def load_scenes_main(argv: list[str] | None = None) -> int:
 
 # --- review ----------------------------------------------------------------
 
+def _ask_for_note() -> str:
+    """One typed line, as it is. In the command itself the shell would change characters like ! $ ` and quotation marks."""
+    from .store import PgStoreError
+
+    try:
+        import readline  # noqa: F401 - gives input() the arrow keys, and lines longer than the terminal's 1,024 characters
+    except ImportError:
+        pass
+    try:
+        note = input("What did you see? ")
+    except (EOFError, KeyboardInterrupt):
+        print()
+        note = ""
+    if not note.strip():
+        raise PgStoreError("no note was typed, so nothing is recorded")
+    return note
+
+
 def review_main(argv: list[str] | None = None) -> int:
     from . import scenes
     from .store import PgStore, describe, iso_z
@@ -159,12 +177,15 @@ def review_main(argv: list[str] | None = None) -> int:
     parser.add_argument("provider", help="planetscope or sentinel-2-l2a")
     parser.add_argument("provider_scene_id")
     parser.add_argument("--status", help="accepted, rejected or pending (pending takes a review back)")
-    parser.add_argument("--note", help="what was seen; required for accepted and rejected. The API returns it and it "
-                                       "is public once the reviews file is committed: no names or email addresses")
+    parser.add_argument("--note", help="what was seen; needed for accepted and rejected, and asked for in a terminal when "
+                                       "it is not given. The API returns it and it is public once the reviews file is "
+                                       "committed: no names or email addresses")
     add_reviews_file_argument(parser)
     add_database_argument(parser)
     args = parser.parse_args(argv)
-    with PgStore(args.database_url) as store:
+    with PgStore(args.database_url) as store:            # first, so that nobody types a note for a database that is not there
+        if args.note is None and args.status in ("accepted", "rejected") and sys.stdin.isatty():
+            args.note = _ask_for_note()
         before, after = scenes.review_scene(store, args.provider, args.provider_scene_id, args.status, args.note,
                                             reviews_file=args.reviews_file)
         print(f"database: {describe(store.db)}")
@@ -358,7 +379,6 @@ def _invalid_reason(row: dict) -> str | None:
     return None
 
 
-_SECRET_NAME = re.compile(r"(?i)(key|token|secret|password|passwd|signature)$")
 _HEX64 = re.compile(r"^[0-9a-f]{64}$")
 
 
@@ -366,12 +386,11 @@ def _redacted_params(text: str | None):
     """SQLite ``request_params_json`` as a dict with credential values replaced; None if absent."""
     if not text:
         return None
-    from ..ingest.core import redact_params
+    from .store import redact_request_params
     params = json.loads(text)
     if not isinstance(params, dict):
         raise ValueError("request_params_json is not an object")
-    params = redact_params(params) or {}
-    return {k: ("REDACTED" if _SECRET_NAME.search(str(k)) else v) for k, v in params.items()}
+    return redact_request_params(params)
 
 
 def _relative_archive_path(text: str | None) -> tuple[str | None, bool]:
