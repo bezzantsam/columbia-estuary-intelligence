@@ -941,7 +941,8 @@ def test_migration_0010_applies_to_the_real_records_and_the_seed_and_names_rows_
     with psycopg.connect(url) as conn:                 # back to what 0009 left
         conn.execute("ALTER TABLE cei.scene DROP COLUMN manual_reviewed_at_utc")
         conn.execute("DELETE FROM cei.schema_migrations WHERE filename = %s", (name_0010,))
-        stored = "SELECT to_jsonb(c) FROM cei.scene_condition c ORDER BY scene_id, variable"
+        stored = ("SELECT s.provider_scene_id, to_jsonb(c) - 'scene_id' FROM cei.scene_condition c"
+                  " JOIN cei.scene s USING (scene_id) ORDER BY 1, c.variable")
         before = conn.execute(stored).fetchall()
         one = "scene_id = (SELECT scene_id FROM cei.scene WHERE provider_scene_id = 'SYNTHETIC_SEED_S2_20260703_D')"
         conn.execute(f"CREATE TABLE public.kept AS SELECT * FROM cei.scene_condition WHERE {one}")
@@ -953,21 +954,30 @@ def test_migration_0010_applies_to_the_real_records_and_the_seed_and_names_rows_
         broken = conn.execute(f"SELECT count(*) FROM cei.scene_condition WHERE {one} AND (tolerance_minutes = 'Infinity'"
                               " OR original_unit = 'degrees true')").fetchone()[0]
         broken += conn.execute("SELECT count(*) FROM cei.scene_tide_change WHERE lookback_hours = 'NaN'").fetchone()[0]
+        real = report.loaded[0]
+        broken += conn.execute("UPDATE cei.scene_condition SET tolerance_minutes = 'Infinity' WHERE scene_id = %s"
+                               " AND variable = 'water_level'", (real.scene_id,)).rowcount
     (migrations_copy / name_0010).write_text(held_back, encoding="utf-8")
     with pytest.raises(MigrationError) as refused:
         migrate(url, migrations_copy, out=lambda text: None)
     message = str(refused.value)
     assert broken >= 3 and f"{broken} stored value(s)" in message and "SYNTHETIC_SEED_S2_20260703_D" in message
     for part in ("water_level", "tolerance_minutes", "Infinity", "wind_direction", "degrees true",
-                 "SYNTHETIC_SEED_TIDE_A", "lookback_hours", "NaN"):
+                 "SYNTHETIC_SEED_TIDE_A", "lookback_hours", "NaN", real.provider_scene_id):
         assert part in message, message
+    # The advice has to work in the order it is given: load-scenes refuses a database without 0010.
+    steps = [message.index(words) for words in ("UPDATE", "DELETE FROM cei.scene ", "migrate again", "load-scenes")]
+    assert steps == sorted(steps), message
     with psycopg.connect(url) as conn:                 # nothing of the refused migration stayed behind
         assert conn.execute("SELECT count(*) FROM cei.schema_migrations").fetchone()[0] == 9
         conn.execute("UPDATE cei.scene_condition c SET tolerance_minutes = k.tolerance_minutes, original_value ="
                      " k.original_value, original_unit = k.original_unit FROM public.kept k"
                      " WHERE (c.scene_id, c.variable) = (k.scene_id, k.variable)")
         conn.execute("UPDATE cei.scene_tide_change SET lookback_hours = 3 WHERE lookback_hours = 'NaN'")
+        conn.execute("DELETE FROM cei.scene WHERE provider_scene_id = %s", (real.provider_scene_id,))
     assert migrate(url, migrations_copy, out=lambda text: None) == [name_0010]
+    with PgStore(url) as store:
+        assert load_scene_records(REPO_ROOT / real.path, store).ok
     with psycopg.connect(url) as conn:
         assert conn.execute(stored).fetchall() == before
 

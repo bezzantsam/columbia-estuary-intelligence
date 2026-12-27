@@ -734,8 +734,12 @@ Each `_filled` column follows its own variable (migration 0010). It is 0 only if
 stored in that year **and** a complete run covered it on the day of the tow: a succeeded `ingest`, which
 always brings hauls and all three catch variables together, or a copy that lists it in `sqlite_copy`. Before,
 any catch row of the year was enough, so `copy-sqlite` with one catch variable, or with a part of the year,
-turned the rest into zeros. A copy made before migration 0008 did not write down what it covered: its empty
-tows are `unknown` until `copy-sqlite` is run again. The SQLite view keeps the older rule, because its loader
+turned the rest into zeros. A copy covers only the tows that were ingested before it started: when the store
+gains tows after a full copy and only a haul variable is copied next, the new tows are `unknown`
+(`tests/pg/test_dungeness_tows.py::test_a_tow_that_came_after_the_full_copy_is_unknown_not_zero`). This
+compares two times, so tows that the store was writing while the copy read it can still count as covered;
+the next full copy brings their catches. A copy made before migration 0008 did not write down what it
+covered: its empty tows are `unknown` until `copy-sqlite` is run again. The SQLite view keeps the older rule, because its loader
 cannot reach that state: it stores the hauls and catches of a window in one transaction
 (`tests/pg/test_dungeness_tows.py::test_the_sqlite_loader_never_stores_hauls_without_the_catches_of_their_days`).
 Neither view can know of catches that the provider publishes later for a year already fetched; the next

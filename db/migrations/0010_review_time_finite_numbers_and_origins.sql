@@ -61,7 +61,7 @@ BEGIN
     SELECT count(*), string_agg(line, '; ' ORDER BY line) FILTER (WHERE nr <= 10)
     INTO found, named FROM (SELECT line, row_number() OVER (ORDER BY line) AS nr FROM broken) AS b;
     IF found > 0 THEN
-        RAISE EXCEPTION '% stored value(s) are not a finite number or were changed by a conversion that must not change them. Correct these rows (for a scene: correct its record and load it again), then run migrate again. %: %',
+        RAISE EXCEPTION '% stored value(s) are not a finite number or were changed by a conversion that must not change them. Correct each value with UPDATE, or delete the scene it belongs to (DELETE FROM cei.scene WHERE provider_scene_id = ...); run migrate again; then bring a deleted scene back with load-scenes. %: %',
             found, CASE WHEN found > 10 THEN 'The first 10' ELSE 'They are' END, named;
     END IF;
 END
@@ -221,6 +221,8 @@ COMMENT ON VIEW cei.v_scene_nearest_observation IS
 -- covered that variable on the day of the tow. A fetch always brings all three variables with the
 -- hauls. A copy says what it covered in cei.sqlite_copy; one made before 0008 does not, and counts
 -- for nothing until copy-sqlite is run again. So does a fetch with no request: that was a copy too.
+-- A copy without dates covers every day, but only the tows that were in the SQLite store when it
+-- started: a tow that was ingested later can have come here with a copy of other variables.
 --
 -- The SQLite view keeps the rule of 0008. There, hauls and catches of the same days are always
 -- written together, by one fetch in one transaction. The rows of a complete copy are the same in both.
@@ -229,7 +231,8 @@ CREATE OR REPLACE VIEW cei.nwfsc_dungeness_per_tow
 WITH (security_invoker = true) AS
 WITH tows AS MATERIALIZED (
     SELECT station_id AS trawl_id, data_origin, min(timestamp_utc) AS tow_date, min(latitude) AS latitude,
-           min(longitude) AS longitude, min(depth_m) AS depth_m, min(quality_flag COLLATE "C") AS performance
+           min(longitude) AS longitude, min(depth_m) AS depth_m, min(quality_flag COLLATE "C") AS performance,
+           min(ingested_at_utc) AS ingested
     FROM cei.observation WHERE source_id = 'nwfsc_trawl' AND dataset = 'haul' GROUP BY station_id, data_origin),
 catches AS MATERIALIZED (
     SELECT station_id AS trawl_id, data_origin,
@@ -245,12 +248,13 @@ catch_years AS MATERIALIZED (
     FROM cei.observation WHERE source_id = 'nwfsc_trawl' AND dataset = 'catch'
       AND variable IN ('dungeness_crab_count', 'dungeness_crab_weight', 'dungeness_crab_cpue')
     GROUP BY 1, 2),
-covered AS MATERIALIZED (                       -- variables NULL = every variable; a day NULL = no limit
-    SELECT data_origin, NULL::text[] AS variables, window_start AS first_day, window_end AS last_day
+covered AS MATERIALIZED (   -- variables NULL = every variable; a day NULL = no limit; copied_at NULL = a fetch
+    SELECT data_origin, NULL::text[] AS variables, window_start AS first_day, window_end AS last_day,
+           NULL::timestamptz AS copied_at
     FROM cei.ingest_run
     WHERE source_id = 'nwfsc_trawl' AND mode IN ('backfill', 'update') AND status = 'succeeded' AND requests > 0
     UNION ALL
-    SELECT r.data_origin, k.variables, k.first_day, k.last_day
+    SELECT r.data_origin, k.variables, k.first_day, k.last_day, r.started_at_utc
     FROM cei.sqlite_copy k JOIN cei.ingest_run r USING (run_id)
     WHERE r.source_id = 'nwfsc_trawl' AND r.status = 'succeeded')
 SELECT t.trawl_id, t.tow_date, t.latitude, t.longitude, t.depth_m, t.performance,
@@ -273,6 +277,7 @@ CROSS JOIN LATERAL (
                AND c.trawl_id IS NULL AND 'dungeness_crab_cpue' = ANY (y.variables) AS cpue_is_zero
     FROM covered v
     WHERE v.data_origin = t.data_origin
+      AND (v.copied_at IS NULL OR v.copied_at >= t.ingested)
       AND (v.first_day IS NULL OR v.first_day <= (t.tow_date AT TIME ZONE 'UTC')::date)
       AND (v.last_day IS NULL OR v.last_day >= (t.tow_date AT TIME ZONE 'UTC')::date)) z;
 COMMENT ON VIEW cei.nwfsc_dungeness_per_tow IS

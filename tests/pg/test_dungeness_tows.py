@@ -10,7 +10,7 @@ Rows added here for other years and the synthetic rows are SYNTHETIC and are not
 from __future__ import annotations
 
 from dataclasses import replace
-from datetime import date
+from datetime import date, datetime, timedelta, timezone
 from pathlib import Path
 import sys
 from urllib.parse import urlencode
@@ -195,6 +195,41 @@ def test_a_part_of_the_year_whose_catches_were_never_copied_is_unknown_not_zero(
     assert {t["trawl_id"] for t in tows if t["catch_status"] == "caught"} == CAUGHT - august != set()
     _copy(lite_2022, pg_url, "--start", "2022-01-01", "--end", "2022-08-31", *crab)      # now August as well
     assert {t["trawl_id"] for t in _all_tows(pg_url) if t["catch_status"] == "zero_inferred"} == EMPTY
+
+
+def test_a_tow_that_came_after_the_full_copy_is_unknown_not_zero(pg_url, tmp_path):
+    """Seen with the real tows of August 2019, four of which caught crab and were shown as 0.
+
+    The store is copied whole, gains the next tows, and then only a haul variable is copied. The full
+    copy cannot have covered tows that were not in the store yet. Here with the tows of 2022.
+    """
+    _, hauls, catches = _parsed()
+    path = tmp_path / "cei.sqlite"
+
+    def store_gains(kept, ingested_at):
+        rows = [r for r in [*hauls.observations, *catches.observations] if kept(r.timestamp_utc)]
+        lite = Store(path)
+        run_id = lite.start_run(SOURCE, "backfill", date(2022, 1, 1), date(2022, 12, 31))
+        lite.upsert_stations(hauls.stations)
+        lite.upsert_observations(rows, run_id)
+        lite.db.execute("UPDATE observations SET ingested_at_utc = ? WHERE run_id = ?", (ingested_at, run_id))
+        lite.finish_run(run_id, "succeeded", 2, len(rows))
+        lite.close()
+        return {r.station_id for r in rows if r.dataset == "haul"}
+
+    now = datetime.now(timezone.utc)
+    august = store_gains(lambda when: when < "2022-09-01", iso_z(now - timedelta(days=1)))
+    _copy(path, pg_url)
+    before = {t["trawl_id"]: t for t in _all_tows(pg_url)}
+    assert set(before) == august and {before[t]["catch_status"] for t in EMPTY} == {"zero_inferred"}
+    september = store_gains(lambda when: when >= "2022-09-01", iso_z(now + timedelta(minutes=5)))
+    assert september and september <= CAUGHT
+    _copy(path, pg_url, "--variable", "bottom_temperature")
+    tows = {t["trawl_id"]: t for t in _all_tows(pg_url)}
+    assert {(tows[t]["catch_status"], *(tows[t][c] for c in FILLED)) for t in september} == {("unknown", None, None, None)}
+    assert {t: tows[t] for t in august} == before                    # what the full copy did cover stays known
+    _copy(path, pg_url)
+    assert {t["trawl_id"] for t in _all_tows(pg_url) if t["catch_status"] == "caught"} == CAUGHT
 
 
 def test_a_catch_of_another_species_does_not_make_the_crab_zero(pg_url, survey):
