@@ -301,7 +301,7 @@ flowchart LR
     subgraph HOST["Developer machine"]
         direction LR
         CLI["python -m estuary_intelligence.pg<br/>migrate, load-scenes, copy-sqlite, validate"]
-        APIP["python -m estuary_intelligence.pg serve<br/>wsgiref, 127.0.0.1:8765, single-threaded"]
+        APIP["python -m estuary_intelligence.pg serve<br/>wsgiref, 127.0.0.1:8765, one thread per request"]
         PGL[("PostgreSQL 17.12<br/>scripts/pg_local.sh<br/>.pgdata/, 127.0.0.1:55432, trust auth")]
         FILES[/"results/first_scenes/*.json<br/>data/processed/cei.sqlite (if present)"/]
         CLI --> PGL
@@ -358,7 +358,7 @@ A summary only; the full matrix is `TRACEABILITY.md`.
 | Supabase | **No project connected.** Portability checked on local PostgreSQL 17.12 only. |
 | Docker | **Not installed, not tested, no container file.** |
 | Scene features | **Unvalidated reflectance proxies.** Manual review is `pending` on all 30 records. No analysis result, pattern or finding is claimed. |
-| API | Local, single-threaded, unauthenticated, no rate limit. Not a production service. |
+| API | Local, one thread per request, unauthenticated, no rate limit. Not a production service. |
 | Scene footprints | Not in either record format, so `scene.footprint_geojson` is NULL for every scene. |
 | Season | A calendar convention (meteorological season of the local month), not a hydrological or fisheries season (`DATA_MODEL.md` §5.5). Open question for the owner in `REQUIREMENTS.md` §9. |
 | Live-versus-recorded wind | `v_scene_nearest_observation` compares an hourly wind product in the record with 6-minute wind in the store; a difference there is a product difference (`DATA_MODEL.md` §4.4). |

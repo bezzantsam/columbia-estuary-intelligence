@@ -100,7 +100,7 @@ re-verified**):
   rows, 10 minutes 20 seconds; `ARCHITECTURE.md` §10). No lasting PostgreSQL database holds it, and
   load from many users is unmeasured.
 - **Performance of the scene routes** was timed on 34 scenes only (30 real, 4 synthetic).
-- **The API is local**: single-threaded, unauthenticated, no rate limit.
+- **The API is local**: one thread per request, unauthenticated, no rate limit.
 - **Provider statements** in `API_ACCESS.md` that could not be confirmed from official pages are
   marked "not verified" there; the verifier did not re-fetch the cited pages.
 - **The offline run did not block DNS**, and was done at `c80ee9f`, not at the final commit.

@@ -449,7 +449,7 @@ The two pictures that were made with a scene record (`image/png`), for a person 
 | Route | File in the scene's folder | What it shows |
 |---|---|---|
 | `/app/scene-preview` | `scene_preview.png` | A map of the water index (NDWI, an unvalidated proxy). It is not a photograph |
-| `/app/scene-mask` | `quality_mask.png` | Blue: clear water by that index. Tan: clear, not water. Grey: left out by the quality mask. White: outside the study area |
+| `/app/scene-mask` | `quality_mask.png` | Blue: cloud-free water by that index. Tan: cloud-free, not water. Grey: left out by the quality mask. White: outside the study area |
 
 | Parameter | Required | Meaning |
 |---|---|---|

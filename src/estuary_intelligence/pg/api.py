@@ -47,6 +47,7 @@ from urllib.parse import parse_qsl
 from . import DATABASE_URL_ENV
 from . import query
 from .query import QueryConnectionError, QueryParameterError
+from ..ingest.dashboard import BAD_FLAGS
 
 API_VERSION = "1.2.0"
 DEFAULT_HOST = "127.0.0.1"
@@ -56,6 +57,7 @@ JSON_TYPE = "application/json; charset=utf-8"
 HTML_TYPE = "text/html; charset=utf-8"
 PNG_TYPE = "image/png"
 EXPLORER_TEMPLATE = Path(__file__).with_name("explorer_template.html")
+BAD_FLAGS_MARKER = "__BAD_FLAGS__"       # replaced by the dashboard's list, so the two pages mark the same readings
 DEFAULT_PAGES_DIR = Path("outputs")
 DEFAULT_SCENES_DIR = Path("results/first_scenes")
 
@@ -557,7 +559,8 @@ def create_app(database_url: str | None = None, pages_dir: str | Path = DEFAULT_
     url = database_url or os.environ.get(DATABASE_URL_ENV, "")
     if not url:
         raise ApiConfigError(f"no database URL: set the {DATABASE_URL_ENV} environment variable")
-    explorer = _own_code_only(EXPLORER_TEMPLATE.read_text(encoding="utf-8"))
+    explorer = _own_code_only(EXPLORER_TEMPLATE.read_text(encoding="utf-8")
+                              .replace(BAD_FLAGS_MARKER, json.dumps(BAD_FLAGS)))
     pages_dir, scenes_dir = Path(pages_dir), Path(scenes_dir)
 
     def with_connection(handler):

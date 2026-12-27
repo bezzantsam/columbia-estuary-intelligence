@@ -266,7 +266,7 @@ values.
 CEI read API on http://127.0.0.1:8765/ (read-only; Ctrl-C to stop)
 ```
 
-(Run here with `--port 8797`; the default is 8765.) The server is local, single-threaded and
+(Run here with `--port 8797`; the default is 8765.) The server is local, uses one thread per request and is
 **unauthenticated**; do not expose the port. In a second terminal:
 
 **Health**
