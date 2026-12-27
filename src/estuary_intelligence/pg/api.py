@@ -310,7 +310,19 @@ def openapi_document() -> dict:
                                     "note": {"type": "string"}, "feature_extent": {"type": "string"},
                                     "interpretation": {"type": "string", "nullable": True},
                                     "values": {"type": "object", "additionalProperties":
-                                               {"$ref": "#/components/schemas/Measure"}}}},
+                                               {"$ref": "#/components/schemas/Measure"}},
+                                    "band_count": {"type": "integer", "nullable": True, "description":
+                                                   "Bands in the image. Single-scene response only."},
+                                    "water_mask_mode": {"type": "string", "nullable": True, "description":
+                                                        "How water pixels were chosen. Single-scene response only."},
+                                    "quality_mask_rule": {"type": "string", "nullable": True, "description":
+                                                          "Which pixels were left out, in words. Single-scene "
+                                                          "response only."},
+                                    "quality_mask": {"type": "object", "nullable": True, "description":
+                                                     "Summary of the mask with its pixel counts. Single-scene "
+                                                     "response only."},
+                                    "features_csv_sha256": {"type": "string", "nullable": True, "description":
+                                                            "SHA-256 of the feature file. Single-scene response only."}}},
         "checks": {"type": "array", "items": {"type": "object"}, "description": "Single-scene response only."},
         "usability_thresholds": {"type": "object", "description": "Single-scene response only."},
         "catalog": {"type": "object", "description": "Single-scene response only."},
