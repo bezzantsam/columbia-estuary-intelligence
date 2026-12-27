@@ -1,7 +1,8 @@
 """Schema, migration and constraint tests for the PostgreSQL schema ``cei``.
 
 Covers AC-01, AC-02, AC-04, AC-28 and FR-01, FR-02, FR-08, FR-09, FR-10, NFR-05, and turns the
-manual checks listed in ``docs/iee505/DATA_MODEL.md`` section 10 into automated ones.
+manual checks of 2026-12-22 (``docs/iee505/working-papers/COLUMN_DICTIONARY.md`` section 10) into
+automated ones.
 
 Offline apart from the local database server. Every row these tests write is SYNTHETIC: ids
 start with ``SYNTHETIC_TEST_``, ``data_origin`` is ``synthetic`` and ``quality_flag`` is
@@ -579,7 +580,7 @@ REJECTED_ROWS = [
      "scene_tide_change_direction_check"),
     ("feature_for_a_scene_that_does_not_exist", "scene_feature", _feature, {"scene_id": -1},
      "scene_feature_scene_id_fkey"),
-    # --- DATA_MODEL.md section 10, scene ---
+    # --- COLUMN_DICTIONARY.md section 10, scene ---
     ("scene_cloud_percent_stored_unconverted", "scene", _scene,
      {"provider_scene_id": SCENE + "_X", "cloud_cover_fraction": 0.42, "cloud_cover_source_value": 0.42,
       "cloud_cover_source_unit": "percent"}, "scene_cloud_cover_conversion"),
@@ -730,7 +731,7 @@ REJECTED_ROWS = [
 
 
 def test_every_documented_rejection_case_is_parametrized():
-    """Guard: the list above keeps the cases of DATA_MODEL.md section 10 and of AC-04."""
+    """Guard: the list above keeps the cases of COLUMN_DICTIONARY.md section 10 and of AC-04."""
     ids = {case[0] for case in REJECTED_ROWS}
     assert len(ids) == len(REJECTED_ROWS)
     documented = {
@@ -916,7 +917,7 @@ def test_no_number_column_of_any_table_takes_nan_or_infinity(seeded_pg_url):
 
 
 def test_the_data_model_states_the_real_number_of_columns(base):
-    """The sentence under the diagram: "`scene` (28 of 48 columns), ..."."""
+    """The sentence under the diagrams: "`scene` (11 of 48 columns), ..."."""
     text = (REPO_ROOT / "docs" / "iee505" / "DATA_MODEL.md").read_text(encoding="utf-8")
     stated = {table: int(total) for table, total in re.findall(r"`(\w+)`\s+\(\d+ of (\d+)", text)}
     assert set(stated) == {"scene", "scene_feature", "scene_condition", "scene_tide_change"}

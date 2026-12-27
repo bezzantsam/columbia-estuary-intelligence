@@ -1,3 +1,5 @@
+> **Working paper:** the report of an independent check of commit `c80ee9f`, 2026-12-22. It is kept as a record and not updated: its counts, file names and paths are those of its date. Start at `docs/iee505/README.md`.
+
 # Independent verification — IEE 505 information system
 
 > **Note added on 2026-12-26, not by the verifier. Nothing below was changed.** This report describes commit

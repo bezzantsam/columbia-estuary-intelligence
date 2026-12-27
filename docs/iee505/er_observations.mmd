@@ -1,0 +1,91 @@
+---
+config:
+  layout: dagre
+  er:
+    entityPadding: 5
+    nodeSpacing: 45
+    rankSpacing: 60
+    fontSize: 22
+  themeVariables:
+    fontSize: 22px
+  themeCSS: ".edgeLabel, .edgeLabel p, .edgeLabel span { font-size: 22px !important; }"
+---
+erDiagram
+    direction LR
+    source ||--o{ dataset_range : "has"
+    variable ||--o{ dataset_range : "is narrowed by"
+    source ||--o{ station : "has"
+    ingest_run ||--o{ observation : "wrote"
+    source ||--o{ observation : "provides"
+    station ||--o{ observation : "measured"
+    variable ||--o{ observation : "names"
+    ingest_run ||--o{ raw_file : "fetched"
+    source ||--o{ raw_file : "answered with"
+    source ||--o{ ingest_run : "is run as"
+    ingest_run ||--o| sqlite_copy : "covered"
+    raw_file }o..o{ observation : "by sha256, no FK"
+    source {
+        text source_id PK
+        text title
+        text data_origin
+    }
+    variable {
+        text variable PK
+        text canonical_unit
+        float8 plausible_min
+        float8 plausible_max
+    }
+    dataset_range {
+        text source_id PK, FK
+        text dataset PK
+        text variable PK, FK
+        float8 plausible_min
+        float8 plausible_max
+    }
+    station {
+        text source_id PK, FK
+        text station_id PK
+        text name
+        float8 latitude
+        float8 longitude
+        text metadata_status
+    }
+    observation {
+        text source_id PK, FK
+        text dataset PK
+        text station_id PK, FK
+        timestamptz timestamp_utc PK
+        text time_basis
+        text variable PK, FK
+        text aggregation PK
+        float8 value
+        text unit FK
+        text original_value
+        text original_unit
+        float8 depth_m
+        text quality_flag
+        text raw_sha256
+        text run_id FK
+        text data_origin FK
+    }
+    raw_file {
+        bigint raw_file_id PK
+        text sha256
+        text source_id FK
+        text request_url
+        int http_status
+        timestamptz retrieved_at_utc
+        text run_id FK
+    }
+    ingest_run {
+        text run_id PK
+        text source_id FK
+        text mode
+        timestamptz started_at_utc
+        text status
+        text data_origin
+    }
+    sqlite_copy {
+        text run_id PK, FK
+        text_list sqlite_run_ids
+    }

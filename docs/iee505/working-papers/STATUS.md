@@ -1,3 +1,5 @@
+> **Working paper:** the build log of the first version, 2026-12-22. It is kept as a record and not updated: its counts, file names and paths are those of its date. Start at `docs/iee505/README.md`.
+
 # STATUS — IEE 505 information-system build
 
 Branch: `feature/iee505-information-system` (worktree `Developer/workspaces/cei-iee505`), based on `origin/feature/dashboard` at `1df29c7`. Pushed to GitHub on 2026-12-22 with the owner's approval. The owner then asked for the merge: `feature/dashboard` first, then this branch, each by pull request into `main` (GitHub holds the merge record).

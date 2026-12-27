@@ -1,0 +1,86 @@
+---
+config:
+  layout: elk
+  er:
+    entityPadding: 5
+    nodeSpacing: 45
+    rankSpacing: 60
+    fontSize: 22
+  themeVariables:
+    fontSize: 22px
+  themeCSS: ".edgeLabel, .edgeLabel p, .edgeLabel span { font-size: 22px !important; }"
+---
+erDiagram
+    direction TB
+    ingest_run ||--o{ scene : "loaded"
+    season ||--o{ scene : "holds"
+    scene ||--o{ scene_check : "passes or fails"
+    scene ||--o| scene_feature : "has proxies"
+    scene ||--o{ scene_condition : "is matched to"
+    station ||--o{ scene_condition : "was read for"
+    variable ||--o{ scene_condition : "names"
+    scene ||--o{ scene_tide_change : "tide before it"
+    station ||--o{ scene_tide_change : "was read for"
+    season {
+        text season PK
+        smallint_list months
+    }
+    ingest_run {
+        text run_id PK
+    }
+    variable {
+        text variable PK
+        text canonical_unit
+    }
+    station {
+        text source_id PK, FK
+        text station_id PK
+        text name
+    }
+    scene {
+        bigint scene_id PK
+        text provider
+        text provider_scene_id
+        timestamptz acquired_utc
+        text season FK
+        text data_origin
+        float8 cloud_cover_fraction
+        boolean usable_by_automated_criteria
+        text manual_review_status
+        text record_sha256
+        text load_run_id FK
+    }
+    scene_check {
+        bigint scene_id PK, FK
+        text check_name PK
+        boolean passed
+    }
+    scene_feature {
+        bigint scene_id PK, FK
+        bigint water_pixel_count
+        float8 median_ndwi_water
+        float8 median_red_reflectance_water
+        float8 median_green_reflectance_water
+        text validation_status
+    }
+    scene_condition {
+        bigint scene_id PK, FK
+        text variable PK, FK
+        text unit FK
+        text source_id FK
+        text station_id FK
+        boolean matched
+        float8 tolerance_minutes
+        timestamptz matched_timestamp_utc
+        float8 offset_minutes
+        float8 value
+    }
+    scene_tide_change {
+        bigint scene_id PK, FK
+        text source_id PK, FK
+        text station_id PK, FK
+        float8 at_value_m
+        float8 before_value_m
+        float8 change_m
+        text direction
+    }
