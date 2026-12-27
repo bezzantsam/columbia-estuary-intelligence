@@ -104,7 +104,7 @@ def main() -> int:
     c5, out["nodb_grouped"] = sh(f"{PY} -m pytest tests/pg -q -rs | {AWK_NODB}", {TEST_DATABASE_URL_ENV: NODB})
     c5b, out["nodb_bad"] = sh(f"{PY} -m pytest tests/pg -q -rs | grep -cE '^(FAILED|ERROR)' ; true", {TEST_DATABASE_URL_ENV: NODB})
     AWK_FILE = r"""awk '/::/ {split($1,a,"::"); f=a[1]; n[f]++; if ($0 ~ / PASSED/) p[f]++; if ($0 ~ / SKIPPED/) s[f]++; if ($0 ~ / (FAILED|ERROR)/) x[f]++} END {for (f in n) printf "%s %d %d %d %d\n", f, n[f], p[f], s[f], x[f]}' | sort"""
-    c6, out["perfile"] = sh(f"{PY} -m pytest tests/pg tests/ingest/test_fetcher_redaction.py -v | {AWK_FILE}", db)
+    c6, out["perfile"] = sh(f"{PY} -m pytest tests/pg tests/ingest/test_fetcher_redaction.py tests/test_cei_script.py -v | {AWK_FILE}", db)
     c7, out["collect"] = sh(f"{PY} -m pytest --collect-only -q | tail -1", db)
     c8, out["dbs"] = py(_QUERY, "select datname from pg_database order by 1", env=db)
     c9, out["roles"] = py(_QUERY, "select count(*) from pg_roles where rolname like 'cei_test%'", env=db)
@@ -232,7 +232,7 @@ the driver; its `postgres-tests` job runs `tests/pg` against a PostgreSQL 17 ser
 ## 5. Test counts per file (this project's tests)
 
 ```bash
-.venv/bin/python -m pytest tests/pg tests/ingest/test_fetcher_redaction.py -v
+.venv/bin/python -m pytest tests/pg tests/ingest/test_fetcher_redaction.py tests/test_cei_script.py -v
 ```
 
 counted per file with `awk` over the `PASSED` / `SKIPPED` / `FAILED` / `ERROR` result lines:
