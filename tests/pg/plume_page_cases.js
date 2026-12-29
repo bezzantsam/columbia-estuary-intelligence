@@ -8,7 +8,7 @@
 'use strict';
 const assert = require('node:assert/strict');
 const vm = require('node:vm');
-const { Element, build } = require('./page_browser.js');
+const { Element, build, seen } = require('./page_browser.js');
 
 /* ---------- made-up scenes, and what the server says about them ---------- */
 
@@ -44,40 +44,48 @@ function answer(url, items) {
 let source;                                                                    // {script, tree} of the template
 const settle = () => new Promise(resolve => setTimeout(resolve, 15));          // every answer that is not held has been used by then
 /* The page as a browser opens it. `server(url)` returns a body, or throws when there is no answer. */
-async function open({ all = scenes(), reviews = {}, server = url => answer(url, stored(all, reviews)), status = 200, protocol = 'http:', search = '', hold = false } = {}) {
-  const body = build(source.tree), keys = [], asked = [];
-  let tick = null, release;
-  const held = new Promise(resolve => { release = resolve; });
+async function open({ all = scenes(), reviews = {}, server = url => answer(url, stored(all, reviews)), status = 200, protocol = 'http:', search = '', hold = false, hidden = false } = {}) {
+  const body = build(source.tree), keys = [], asked = [], events = {};
+  let tick = null, waiting = [], broken = false;
   const byId = id => body.all.find(e => e.id === id) || null;
   const fetch = async url => {
     asked.push(url);
-    if (hold) await held;
+    if (page.hold) await new Promise(resolve => waiting.push(resolve));
+    if (broken) throw new TypeError('made up: no server');
     const answered = server(url);
     return { ok: status === 200, status, json: async () => { if (typeof answered === 'string') throw new SyntaxError('not JSON'); return answered; } };
   };
-  const context = { document: { getElementById: byId, createElement: tag => new Element(tag), addEventListener: (type, f) => { if (type === 'keydown') keys.push(f); },
+  const listen = (type, f) => { if (type === 'keydown') keys.push(f); else (events[type] ||= []).push(f); };
+  const page = { hold };
+  const context = { document: { getElementById: byId, createElement: tag => new Element(tag), addEventListener: listen, get hidden() { return hidden; },
+      get activeElement() { return seen.focused || body; },
       querySelectorAll: selector => { assert.equal(selector, '#mode button'); return byId('mode').children; } },
-    location: { protocol, search }, fetch, URLSearchParams, setInterval: f => { tick = f; return 1; }, clearInterval: () => { tick = null; } };
+    window: { addEventListener: listen }, location: { protocol, search }, fetch, URLSearchParams, setInterval: f => { tick = f; return 1; }, clearInterval: () => { tick = null; } };
   assert.ok(source.script.includes(MARKER));
   vm.runInNewContext(source.script.replace(MARKER, () => JSON.stringify(payload(all))), context, { filename: 'plume_template.html' });
   await settle();
   const text = id => byId(id).textContent;
   const buttons = box => box.all.filter(e => e.tag === 'button');
   const fact = name => byId('checks').all.find(e => e.classList.contains('fact') && e.children[0].textContent === name);
-  return { asked, text, byId,
-    release: () => { release(); return settle(); },
+  const buttonOf = month => [...buttons(byId('scenes')), ...buttons(byId('failed'))].find(b => b.textContent.startsWith(month));
+  const fire = type => (events[type] || []).forEach(f => f({ type }));
+  return Object.assign(page, { asked, text, byId, buttonOf, fire,
+    release: () => { page.hold = false; for (const go of waiting.splice(0)) go(); return settle(); },
+    leave: () => { hidden = true; fire('visibilitychange'); return settle(); },
+    comeBack: (types = ['visibilitychange', 'focus']) => { hidden = false; types.forEach(fire); return settle(); },     // a browser mostly sends both
+    server: up => { broken = !up; },
     list: () => buttons(byId('scenes')).map(b => b.children[0].textContent),
     folded: () => byId('failed').hidden ? [] : buttons(byId('failed')).map(b => b.textContent),
     summary: () => byId('failed').querySelector('summary').textContent,
     shown: () => byId('imgTop').src.replace('data:true-', ''),
     banner: () => byId('rejected').hidden ? '' : text('rejected'),
     play: () => byId('play').hidden ? '' : text('play'),
-    choose: month => [...buttons(byId('scenes')), ...buttons(byId('failed'))].find(b => b.textContent.startsWith(month)).click(),
+    choose: month => buttonOf(month).click(),
     key: key => keys.forEach(f => f({ key })),
     tick: () => tick(), playing: () => tick !== null,
     review: () => fact('Human review').children[1].textContent,
     /* the paragraphs after the row "Human review" */
-    words: () => { const lines = byId('checks').children; return lines.slice(lines.indexOf(fact('Human review')) + 1).map(e => e.textContent).join(''); } };
+    words: () => { const lines = byId('checks').children; return lines.slice(lines.indexOf(fact('Human review')) + 1).map(e => e.textContent).join(''); } });
 }
 /* The pictures that the slideshow goes through, once around. */
 function around(page) {
@@ -268,6 +276,167 @@ test('the reviews of more scenes than one answer holds are all asked for', async
   const page = await open({ all, server: url => answer(url, stored([...more, ...all], { MAR: decided('rejected') })) });
   assert.equal(page.asked.length, 3);
   assert.equal(page.list().length, 3);
+});
+
+/* ---------- a page that stays open while a person reviews in a terminal ---------- */
+
+for (const [event, back] of [['its tab is in front again', async page => { await page.leave(); await page.comeBack(['visibilitychange']); }],
+  ['its window has the focus again', page => page.comeBack(['focus'])]])
+  test(`a page that stays open asks again when ${event}`, async () => {
+    const reviews = {}, page = await open({ reviews });
+    page.choose('Mar');
+    assert.equal(page.review(), 'Not yet');
+    reviews.MAR = decided('accepted');
+    reviews.JAN = decided('rejected');
+    await back(page);
+    assert.equal(page.asked.length, 2);
+    assert.equal(page.review(), 'Accepted');
+    assert.deepEqual(page.list(), ['Mar 15, 2030', 'Apr 15, 2030', 'May 15, 2030']);
+    assert.match(page.text('sub'), / 2 of 5 reviewed by a person\.$/);
+  });
+
+test('a page asks nothing while it is hidden, and not twice at the same time', async () => {
+  const page = await open({ hidden: true });
+  assert.deepEqual(page.asked, [], 'opened in a tab behind');
+  page.fire('focus');
+  assert.deepEqual(page.asked, []);
+  await page.comeBack();
+  assert.equal(page.asked.length, 1);
+  assert.match(page.text('sub'), / 0 of 5 reviewed by a person\.$/);
+  await page.leave();
+  assert.equal(page.asked.length, 1);
+  page.hold = true;
+  await page.comeBack();
+  await page.comeBack();
+  assert.equal(page.asked.length, 2);
+  assert.match(page.text('sub'), / 0 of 5 reviewed by a person\.$/, 'what was known stays until the answer is there');
+  assert.equal(page.review(), 'Not yet');
+  await page.release();
+  await page.comeBack();
+  assert.equal(page.asked.length, 3);
+});
+
+test('a page opened as a file asks nobody when it is in front again', async () => {
+  const page = await open({ protocol: 'file:' });
+  await page.leave();
+  await page.comeBack();
+  assert.deepEqual(page.asked, []);
+  notKnown(page);
+});
+
+test('a new answer leaves the image, the view and the keyboard where they are', async () => {
+  const reviews = {}, page = await open({ reviews });
+  page.choose('Mar');
+  page.byId('mode').children[2].click();
+  page.buttonOf('Mar').focus();
+  reviews.MAR = decided('rejected');
+  await page.leave();
+  await page.comeBack();
+  assert.equal(page.shown(), 'MAR');
+  assert.equal(page.banner(), 'Rejected by a person.');
+  assert.equal(page.byId('mode').children[2].attrs['aria-pressed'], 'true');
+  assert.equal(seen.focused, page.buttonOf('Mar'));
+  assert.equal(page.byId('failed').open, true, 'its button is in the other list now, and that is open');
+  page.byId('scenes').scrollTop = 200;
+  page.buttonOf('May').focus();                                                   // the button of another image, which goes into the closed list
+  page.choose('Apr');
+  page.byId('failed').open = false;
+  reviews.MAY = decided('rejected');
+  await page.comeBack();
+  assert.equal(page.shown(), 'APR');
+  assert.equal(page.byId('scenes').scrollTop, 200, 'the list does not jump');
+  assert.equal(page.byId('failed').open, false);
+  assert.equal(seen.focused, page.byId('failed').querySelector('summary'), 'the nearest thing that can be seen');
+});
+
+test('a list that a person folded up stays so when the answer is about another image', async () => {
+  const reviews = { MAR: decided('rejected') }, page = await open({ reviews });
+  page.choose('Mar');
+  page.byId('failed').open = false;
+  reviews.APR = decided('accepted');
+  await page.comeBack();
+  assert.match(page.text('sub'), / 2 of 5 reviewed by a person\.$/);
+  assert.equal(page.byId('failed').open, false);
+});
+
+test('the image that a person rejects while the page is open stays on the screen with their review', async () => {
+  const reviews = {}, page = await open({ reviews });
+  assert.equal(page.shown(), 'MAY');                                              // nobody chose it, but it was looked at
+  reviews.MAY = decided('rejected');
+  await page.comeBack();
+  assert.equal(page.shown(), 'MAY');
+  assert.equal(page.review(), 'Rejected');
+  page.key('ArrowLeft');
+  page.key('ArrowRight');
+  assert.equal(page.shown(), 'APR');
+});
+
+test('a slideshow does not stop on an image that was rejected meanwhile', async () => {
+  const reviews = {}, page = await open({ reviews });
+  page.choose('Jan');
+  page.byId('play').click();
+  assert.equal(page.shown(), 'MAR');
+  reviews.MAR = decided('rejected');
+  await page.comeBack();
+  assert.ok(page.playing());
+  assert.equal(page.shown(), 'JAN');
+  page.tick();
+  assert.equal(page.shown(), 'APR');
+});
+
+test('an answer that says nothing new changes nothing on the page', async () => {
+  const page = await open({ reviews: { MAR: decided('rejected') } });
+  page.choose('Mar');
+  page.byId('failed').open = false;                                               // the person closed it again
+  page.buttonOf('Apr').focus();
+  const banner = page.byId('rejected').children[0];
+  await page.leave();
+  await page.comeBack();
+  assert.equal(page.asked.length, 2);
+  assert.equal(page.byId('failed').open, false);
+  assert.equal(seen.focused, page.buttonOf('Apr'));
+  assert.equal(page.byId('rejected').children[0], banner, 'a screen reader would read it aloud again');
+});
+
+test('when a later answer fails, what was known stays and the page says from when it is', async () => {
+  const reviews = { MAR: decided('rejected') }, page = await open({ reviews });
+  page.choose('Mar');
+  const before = [page.text('sub'), page.words()], day = new Date().toISOString().slice(0, 10);
+  page.server(false);
+  await page.comeBack();
+  const from = / ?This is from (\d{4}-\d\d-\d\d) \d\d:\d\d UTC: the server did not answer when it was asked again\.$/;
+  for (const [text, known] of [[page.text('sub'), before[0]], [page.words(), before[1]]]) {
+    assert.match(text, from);
+    assert.equal(text.replace(from, ''), known);
+    assert.ok(text.match(from)[1] >= day);
+  }
+  assert.equal(page.review(), 'Rejected');
+  assert.equal(page.list().length, 3);
+  page.server(true);
+  reviews.APR = decided('accepted');
+  await page.comeBack();
+  assert.match(page.text('sub'), / 2 of 5 reviewed by a person\.$/);
+  assert.equal(page.words(), before[1]);
+});
+
+test('that a scene is not in the database is also said with its time when a later answer fails', async () => {
+  const all = scenes(), page = await open({ all, server: url => answer(url, stored(all).slice(0, 4)) });
+  assert.match(page.words(), /^The database does not have this scene\.[^:]*$/);
+  page.server(false);
+  await page.comeBack();
+  assert.match(page.words(), /^The database does not have this scene\..*This is from .* UTC: the server did not answer when it was asked again\.$/);
+});
+
+test('when the first answer fails, the page asks again and then shows the reviews', async () => {
+  const page = await open({ reviews: { MAY: decided('rejected') }, hold: true });
+  page.server(false);
+  await page.release();
+  notKnown(page);
+  page.server(true);
+  await page.comeBack();
+  assert.match(page.text('sub'), / 1 of 5 reviewed by a person\.$/);
+  assert.equal(page.shown(), 'MAY', 'the image that was looked at stays');
+  assert.equal(page.banner(), 'Rejected by a person.');
 });
 
 test('the data of a page that was built before this still fits', async () => {

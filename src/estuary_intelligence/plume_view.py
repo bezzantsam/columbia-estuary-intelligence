@@ -30,7 +30,8 @@ only lacks a station reading keeps its image and names the missing reading.
 An image that a person rejected (``python -m estuary_intelligence.pg review``)
 is folded away too. The build reads the reviews from
 ``results/scene_reviews.jsonl``, and the page asks the server that it came from
-(``/app/plume``) for them each time it is opened, so a review needs no new page.
+(``/app/plume``) for them when it is opened and when a person comes back to it,
+so a review needs no new page.
 The video has only what was known when it was written.
 
 Red reflectance is an optical proxy. Suspended sediment raises it, and so do

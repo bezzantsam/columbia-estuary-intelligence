@@ -131,9 +131,12 @@ const imageOk = DATA.scenes.filter(s => !s.status.image_rejected).length;
 
 /* ---------- what a person decided about each image ---------- */
 
-/* A review is made after this page is built, so the page asks the server that it came from. `answered` has the server's scenes by
-   their id. Without an answer, and for a scene that the server does not have, there is only what was known at the build. */
-let answered = null, asking = location.protocol !== 'file:';
+/* A review is made after this page is built, so the page asks the server that it came from: when it is opened, and when a person
+   comes back to it. `answered` has the server's scenes by their id, as of `answeredAt`. Without an answer, and for a scene that the
+   server does not have, there is only what was known at the build. */
+const hasServer = location.protocol !== 'file:';
+let answered = null, answeredAt = '', missed = false;         // missed: the last request got no answer
+let asking = hasServer, busy = false;                         // asking: there was no request yet that ended
 const review = s => answered?.get(s.scene_id) ?? s.review ?? null;
 const rejectedByPerson = s => review(s)?.manual_review_status === 'rejected';
 
@@ -161,35 +164,48 @@ function reviewLines(scene) {
 
 /* The word and the lines about the review of one scene. "Not yet" is only said when the server said so. */
 function reviewShown(s) {
-  if (answered?.has(s.scene_id)) return [reviewWord(answered.get(s.scene_id)), reviewLines(answered.get(s.scene_id))];
+  if (answered?.has(s.scene_id)) return [reviewWord(answered.get(s.scene_id)), [...reviewLines(answered.get(s.scene_id)), ...fromBefore()]];
   if (asking) return ['Asking the server', []];
   return ['Not known here', [answered ? 'The database does not have this scene. scripts/cei start loads it.'
       : 'Reviews are kept in the database. The page /app shows them under "Scenes" while the system runs (scripts/cei start).',
-    ...(s.review ? reviewLines(s.review).map((line, i) => (i ? '' : 'When this page was built: ') + line) : [])]];
+    ...(s.review ? reviewLines(s.review).map((line, i) => (i ? '' : 'When this page was built: ') + line) : []), ...fromBefore()]];
 }
+const fromBefore = () => answered && missed ? [`This is from ${answeredAt} UTC: the server did not answer when it was asked again.`] : [];
 function reviewsCounted() {
   if (asking) return 'Asking the server which images a person reviewed.';
   const known = DATA.scenes.filter(s => answered?.has(s.scene_id)), missing = DATA.scenes.length - known.length;
   if (!known.length) return 'Which images a person reviewed is not known here.';
   return `${known.filter(s => answered.get(s.scene_id).manual_review_status !== 'pending').length} of ${known.length} reviewed by a person` +
-    (missing ? `; the database does not have the other ${missing}.` : '.');
+    [missing ? `; the database does not have the other ${missing}.` : '.', ...fromBefore()].join(' ');
 }
 
+/* Everything that the page says about reviews: when an answer changes nothing of it, the page is not touched. */
+const allSaid = () => JSON.stringify([reviewsCounted(), DATA.scenes.map(reviewShown)]);
+
 async function askReviews() {
-  const found = new Map();
+  if (busy || document.hidden) return;
+  busy = true;
+  const said = allSaid(), at = minute(new Date().toISOString()), found = new Map();
   try {
     for (let offset = 0, total = 1; offset < total; offset += 200) {
       const page = await (await fetch(`/scenes?provider=sentinel-2-l2a&limit=200&offset=${offset}`)).json();
       for (const scene of page.items) found.set(scene.provider_scene_id, scene);
       total = page.total;
     }
-    answered = found;
-  } catch { /* no server, or an answer without scenes (no database, another server): the reviews are not known here */ }
-  asking = false;
-  sortImages();
-  /* An image on the screen that nobody picked makes way when a person rejected it: for the one before, or the first. */
-  if (!picked && !SHOW.includes(STATE.scene)) STATE.scene = SHOW.filter(i => i < STATE.scene).at(-1) ?? SHOW[0] ?? STATE.scene;
-  render();
+    [answered, answeredAt, missed] = [found, at, false];
+  } catch { missed = true; /* no server, or an answer without scenes (no database, another server): the reviews are not known here */ }
+  asking = busy = false;
+  if (allSaid() !== said) {
+    const keyboard = document.activeElement, place = () => `${STATE.scene} ${SHOW.includes(STATE.scene)}`, before = place();
+    sortImages();
+    /* A rejected image makes way for the one before, or the first: in the slideshow, and when it only came up by itself. */
+    if ((timer || !picked) && !SHOW.includes(STATE.scene)) STATE.scene = SHOW.filter(i => i < STATE.scene).at(-1) ?? SHOW[0] ?? STATE.scene;
+    render(place() !== before);
+    /* Sorting took the buttons out for a moment. One that is folded away now cannot have the keyboard: then the fold gets it. */
+    for (const target of [keyboard, el('failed').querySelector('summary')])
+      if (document.activeElement !== keyboard) target.focus({ preventScroll: true });
+  }
+  picked = true;                                              // from now on a person has looked at the image on the screen
 }
 
 /* places, scale bar, legend: fixed for every scene */
@@ -228,7 +244,7 @@ const sceneBtns = DATA.scenes.map((s, i) => {
 
 /* The passes whose image neither the automated checks nor a person rejected: the slideshow and the arrow keys go through these.
    The others are folded away under the list. Done again when the reviews are there. */
-let SHOW = [], timer = null, picked = false;                  // picked: a person chose an image from the list or in the address
+let SHOW = [], timer = null, picked = false;                  // picked: a person chose the image on the screen, or looked at it
 function sortImages() {
   SHOW = DATA.scenes.flatMap((s, i) => s.status.image_rejected || rejectedByPerson(s) ? [] : [i]);
   sceneBtns.forEach((b, i) => {
@@ -239,8 +255,9 @@ function sortImages() {
         : $('small', { class: 'bad' }, s.status.image_rejected ? 'Image rejected' : 'Rejected by a person'));
   });
   const folded = sceneBtns.filter((_, i) => !SHOW.includes(i)), byChecks = DATA.scenes.length - imageOk, more = folded.length - byChecks;
-  el('scenes').replaceChildren(...SHOW.map(i => sceneBtns[i]));
-  el('failed').querySelector('.scenes').replaceChildren(...folded);
+  const refill = (list, buttons) => { const at = list.scrollTop; list.replaceChildren(...buttons); list.scrollTop = at; };
+  refill(el('scenes'), SHOW.map(i => sceneBtns[i]));
+  refill(el('failed').querySelector('.scenes'), folded);
   el('failed').hidden = !folded.length;
   el('failed').querySelector('summary').textContent = `${folded.length} rejected image${folded.length === 1 ? '' : 's'}, not in the slideshow: ` +
     [byChecks ? `${byChecks} by automated checks` : '', more ? `${more}${byChecks ? ' more' : ''} by a person` : ''].filter(Boolean).join(', ');
@@ -260,12 +277,14 @@ function fact(label, value, sub) {
 }
 const compass = d => ['N','NNE','NE','ENE','E','ESE','SE','SSE','S','SSW','SW','WSW','W','WNW','NW','NNW'][Math.round(d / 22.5) % 16];
 
-function render() {
+/* Show the chosen image, with its place in the list unless `find` is false. */
+function render(find = true) {
   const s = DATA.scenes[STATE.scene], c = s.context;
   sceneBtns.forEach((b, i) => b.setAttribute('aria-pressed', String(i === STATE.scene)));
   const list = el('scenes'), cur = sceneBtns[STATE.scene];
-  if (list.contains(cur)) { if (cur.offsetTop < list.scrollTop || cur.offsetTop + cur.offsetHeight > list.scrollTop + list.clientHeight)
-    list.scrollTop = cur.offsetTop - list.clientHeight / 2; } else el('failed').open = true;
+  if (find && !list.contains(cur)) el('failed').open = true;
+  else if (find && (cur.offsetTop < list.scrollTop || cur.offsetTop + cur.offsetHeight > list.scrollTop + list.clientHeight))
+    list.scrollTop = cur.offsetTop - list.clientHeight / 2;
   document.querySelectorAll('#mode button').forEach(b => b.setAttribute('aria-pressed', String(b.dataset.mode === STATE.mode)));
   const when = fmt(s.acquired_utc, { month: 'long', day: 'numeric', year: 'numeric' });
   el('imgBase').src = s.water_colour; el('imgBase').alt = `Water-colour layer, ${when}`;
@@ -365,7 +384,11 @@ const q = new URLSearchParams(location.search);
 if (q.has('scene')) { STATE.scene = Math.max(0, Math.min(DATA.scenes.length - 1, +q.get('scene'))); picked = true; }
 if (q.has('mode')) STATE.mode = q.get('mode');
 render();
-if (asking) askReviews();
+if (hasServer) {
+  document.addEventListener('visibilitychange', askReviews);
+  window.addEventListener('focus', askReviews);
+  askReviews();
+}
 </script>
 </body>
 </html>

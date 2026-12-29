@@ -7,11 +7,12 @@ const seen = { scrolled: 0,                                          // how ofte
 
 class Node {
   constructor() { this.childNodes = []; this.parentNode = null; }
-  remove() { if (this.parentNode) this.parentNode.childNodes = this.parentNode.childNodes.filter(c => c !== this); this.parentNode = null; }
+  remove() { for (let e = seen.focused; e; e = e.parentNode) if (e === this) seen.focused = null;     // also when it is put back at once
+    if (this.parentNode) this.parentNode.childNodes = this.parentNode.childNodes.filter(c => c !== this); this.parentNode = null; }
   append(...nodes) {
     for (const n of nodes) { const node = n instanceof Node ? n : new Text(String(n)); node.remove(); node.parentNode = this; this.childNodes.push(node); }
   }
-  replaceChildren(...nodes) { for (const c of [...this.childNodes]) c.remove(); this.append(...nodes); }
+  replaceChildren(...nodes) { for (const c of [...this.childNodes]) c.remove(); this.scrollTop = 0; this.append(...nodes); }      // Chrome scrolls back to the top
   get textContent() { return this.childNodes.map(c => c.textContent).join(''); }
   set textContent(text) { this.replaceChildren(...(text === '' ? [] : [String(text)])); }
 }
@@ -54,7 +55,10 @@ class Element extends Node {
   getBoundingClientRect() { return { left: 0, top: 0 }; }
   reportValidity() { return true; }
   scrollIntoView() { seen.scrolled += 1; }
-  focus() { seen.focused = this; }
+  focus() {                                                         // not what is hidden or folded away
+    for (let e = this; e; e = e.parentNode) if (e.hidden || (e.parentNode?.tag === 'details' && !e.parentNode.open && e.tag !== 'summary')) return;
+    seen.focused = this;
+  }
   get dataset() { return { mode: this.attrs['data-mode'] }; }
 }
 for (const [name, attr] of [['id', 'id'], ['className', 'class'], ['name', 'name']])
