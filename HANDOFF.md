@@ -9,7 +9,8 @@ them into PostgreSQL (schema `cei`), and serves a read-only API with web pages: 
 reading, crab survey, dashboard, and the satellite pictures of the river mouth. The owner's copy holds 7,353,113 readings and 30 Sentinel-2 scenes. It is the term project
 for IEE 505. It is not on the internet: everything listens on 127.0.0.1. No branch waits to be merged; start new work from `main`.
 
-Not done: no person has reviewed a scene yet, the image numbers are not validated, and no PlanetScope scene has been processed.
+Not done: the image numbers are not validated, and no PlanetScope scene has been processed. The reviews of the 30 scenes are the
+owner's to make; the overview of `/app` shows how many are done.
 
 ## Get it running
 
