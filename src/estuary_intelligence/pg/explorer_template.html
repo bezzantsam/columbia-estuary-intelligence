@@ -867,13 +867,14 @@ async function filesOf(r, ask, reqs) {
   } while (files.items.length < files.total && !tooOld(files.items.at(-1), r));
   return files;
 }
-/* Those that fit: the last one before the row, and all of the same second, because the times are whole seconds. */
+/* Those that fit: the last one before the row and the ones of the row's own second. The times are whole seconds, so with the last
+   one before the row come all others of its second. */
 function sourcesOf(r, run, files) {
   const at = f => second(f.retrieved_at_utc), stored = second(r.ingested_at_utc);
   const fit = files.items.filter(f => f.observations > 0 && f.source_id === r.source_id && !tooOld(f, r)
     && (run?.mode === 'sqlite_copy' || f.run_id === r.run_id));                    // a copy has a run of its own
   const before = fit.find(f => at(f) < stored);
-  return fit.filter(f => at(f) === stored || f === before);
+  return fit.filter(f => at(f) === stored || (before && at(f) === at(before)));
 }
 
 const MODES = { backfill: 'Fetched a chosen range of days from the provider.', update: 'Fetched the newest days from the provider.',

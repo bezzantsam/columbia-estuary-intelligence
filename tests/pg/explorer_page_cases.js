@@ -422,6 +422,15 @@ test('fetches that cannot be told apart are said to be several', async () => {
   assert.match(text('obsOrigin'), /days = 2.*days = 9/);
 });
 
+test('of two fetches in the second before the row, neither is named alone', async () => {
+  store.runs[0].mode = 'sqlite_copy';
+  store.files = [receipt('02T12:00:04', 8), receipt('02T12:00:04', 16), receipt('02T12:00:03', 3)];
+  await go('observations');
+  await pickRow(0);
+  assert.match(text('obsOrigin'), /Received2 times with the same content; .*is not recorded\./);
+  assert.ok(!/rows read from it|12:00:03/.test(text('obsOrigin')));
+});
+
 test('when no fetch fits the row, no time is claimed', async () => {
   store.files = [receipt('05T00:00:00', 10), receipt('02T12:00:04', 0), receipt('01T00:00:00', 10)];      // later; empty; a day before
   await go('observations');
