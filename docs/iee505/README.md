@@ -128,6 +128,9 @@ for `load-scenes` first. `--status pending` takes a review back. When a record c
 names the scene (`DATA_MODEL.md` §3.8). Under "Scenes" the page lists those that wait for a review: filter "Review", value
 "Not yet, or due again".
 
+The page `/app/plume` shows the review as soon as you come back to its tab or window, and leaves a rejected image out of its
+slideshow. It does not have to be built again for that. A video that was written before the review still has the image.
+
 **Commit `results/scene_reviews.jsonl` after a review.** `review` also writes it there; without that commit it exists on this
 computer only. This repository is public, so the notes are public from then on.
 

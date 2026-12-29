@@ -101,4 +101,4 @@ Reviewed by Claude (the project's AI engineer) on 2026-12-21 from the preview an
 - Three satellites (Sentinel-2A, 2B, 2C) are mixed; no cross-platform check has been done.
 - All overpasses are near 19:22 UTC, so tide and season are sampled in a structured way, not at random. The haze check adds to this by removing mostly late spring and early summer.
 
-The records feed `python -m estuary_intelligence.plume_view --video outputs/plume/plume.mp4`, which shows the passes in date order as separate still pictures and marks the rejected ones.
+The records feed `python -m estuary_intelligence.plume_view --video outputs/plume/plume.mp4`, which shows the passes in date order as separate still pictures. Its slideshow and the video leave out the images that the automated checks or a person rejected.

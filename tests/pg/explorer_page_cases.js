@@ -4,79 +4,13 @@
    test_scene_review.py adds a scene as the real API answered it, {script, tree, scene}, to the "scene" command, which
    prints what the page shows of it.
 
-   There is no browser here. The first part is the small piece of one that the page uses; the second is a made-up
+   There is no browser here: page_browser.js is the small piece of one that the page uses. The first part is a made-up
    API (every name and number in it is invented) whose answers can be held back or made to fail; then the cases.
    They look at what the page shows and asks, not at its functions, so they still hold when the code is rearranged. */
 'use strict';
 const assert = require('node:assert/strict');
 const vm = require('node:vm');
-
-/* ---------- the piece of a browser ---------- */
-
-let scrolled = 0;                                                    // how often the page moved something into view
-let focused = null;                                                  // what has the keyboard
-
-class Node {
-  constructor() { this.childNodes = []; this.parentNode = null; }
-  remove() { if (this.parentNode) this.parentNode.childNodes = this.parentNode.childNodes.filter(c => c !== this); this.parentNode = null; }
-  append(...nodes) {
-    for (const n of nodes) { const node = n instanceof Node ? n : new Text(String(n)); node.remove(); node.parentNode = this; this.childNodes.push(node); }
-  }
-  replaceChildren(...nodes) { for (const c of [...this.childNodes]) c.remove(); this.append(...nodes); }
-  get textContent() { return this.childNodes.map(c => c.textContent).join(''); }
-  set textContent(text) { this.replaceChildren(...(text === '' ? [] : [String(text)])); }
-}
-class Text extends Node {
-  constructor(text) { super(); this.text = text; }
-  get textContent() { return this.text; }
-}
-class Element extends Node {
-  constructor(tag) {
-    super();
-    Object.assign(this, { tag, attrs: {}, listeners: {}, style: {}, dirty: undefined, checked: false, clientWidth: 900, offsetWidth: 100 });
-    const names = () => (this.attrs.class || '').split(' ').filter(Boolean);
-    this.classList = { contains: n => names().includes(n), add: n => { if (!names().includes(n)) this.attrs.class = [...names(), n].join(' '); },
-      remove: n => { this.attrs.class = names().filter(m => m !== n).join(' '); } };
-  }
-  setAttribute(k, v) { this.attrs[k] = String(v); }
-  getAttribute(k) { return this.attrs[k] ?? null; }
-  removeAttribute(k) { delete this.attrs[k]; }
-  get children() { return this.childNodes.filter(c => c instanceof Element); }
-  get all() { return this.children.flatMap(c => [c, ...c.all]); }
-  get options() { return this.all.filter(e => e.tag === 'option'); }
-  get selectedOptions() { return [this.options.find(o => o.value === this.dirty) || this.options[0]].filter(Boolean); }
-  get value() {
-    if (this.tag === 'select') return this.selectedOptions[0]?.value ?? '';
-    return this.dirty ?? this.attrs.value ?? (this.tag === 'option' ? this.textContent : '');
-  }
-  set value(v) { this.dirty = String(v); }
-  addEventListener(type, f) { (this.listeners[type] ||= []).push(f); }
-  fire(type, event = {}) {                                          // the event goes up through the parents, as in a browser
-    for (let e = this; e; e = e.parentNode) for (const f of e.listeners?.[type] || []) f({ target: this, preventDefault() {}, ...event });
-  }
-  click() {
-    for (let e = this; e; e = e.parentNode) if (e.inert) return;
-    if (!this.disabled) this.fire('click');
-  }
-  closest(tag) { for (let e = this; e; e = e.parentNode) if (e.tag === tag) return e; return null; }
-  querySelectorAll(tag) { return this.all.filter(e => e.tag === tag); }
-  querySelector(tag) { return this.all.find(e => e.tag === tag) || null; }
-  getBoundingClientRect() { return { left: 0, top: 0 }; }
-  reportValidity() { return true; }
-  scrollIntoView() { scrolled += 1; }
-  focus() { focused = this; }
-}
-for (const [name, attr] of [['id', 'id'], ['className', 'class'], ['name', 'name']])
-  Object.defineProperty(Element.prototype, name, { get() { return this.attrs[attr] || ''; }, set(v) { this.attrs[attr] = String(v); } });
-for (const name of ['hidden', 'disabled', 'inert'])
-  Object.defineProperty(Element.prototype, name, { get() { return name in this.attrs; }, set(v) { if (v) this.attrs[name] = ''; else delete this.attrs[name]; } });
-
-const build = ([tag, attrs, children]) => {
-  const e = new Element(tag);
-  for (const [k, v] of Object.entries(attrs)) e.setAttribute(k, v ?? '');
-  e.append(...children.map(c => typeof c === 'string' ? c : build(c)));
-  return e;
-};
+const { Node, Element, build, seen } = require('./page_browser.js');
 
 /* ---------- the made-up API ---------- */
 
@@ -316,10 +250,10 @@ test('the scene detail is the scene chosen last', async () => {
   holdOne();
   await pick(0);
   await choose('fSeason', 'winter');                                         // a new list drops the scene that is still on its way
-  const before = scrolled;
+  const before = seen.scrolled;
   await release();
   assert.ok(!text('sceneDetail').includes('ONE'));
-  assert.equal(scrolled, before, 'the page does not jump to a scene that was dropped');
+  assert.equal(seen.scrolled, before, 'the page does not jump to a scene that was dropped');
   fail = url => url.endsWith('/TWO') ? 500 : 0;
   await pick(1);
   assert.match(text('sceneDetail'), FAILED);
@@ -488,6 +422,15 @@ test('fetches that cannot be told apart are said to be several', async () => {
   assert.match(text('obsOrigin'), /days = 2.*days = 9/);
 });
 
+test('of two fetches in the second before the row, neither is named alone', async () => {
+  store.runs[0].mode = 'sqlite_copy';
+  store.files = [receipt('02T12:00:04', 8), receipt('02T12:00:04', 16), receipt('02T12:00:03', 3)];
+  await go('observations');
+  await pickRow(0);
+  assert.match(text('obsOrigin'), /Received2 times with the same content; .*is not recorded\./);
+  assert.ok(!/rows read from it|12:00:03/.test(text('obsOrigin')));
+});
+
 test('when no fetch fits the row, no time is claimed', async () => {
   store.files = [receipt('05T00:00:00', 10), receipt('02T12:00:04', 0), receipt('01T00:00:00', 10)];      // later; empty; a day before
   await go('observations');
@@ -528,13 +471,13 @@ test('the keyboard goes to the origin and back to its row', async () => {
   await go('observations');
   hold = url => url.startsWith('/runs');
   await pickRow(4);
-  assert.notEqual(focused?.parentNode?.id, 'obsOrigin', 'only when there is something to read');
+  assert.notEqual(seen.focused?.parentNode?.id, 'obsOrigin', 'only when there is something to read');
   await release();
-  assert.equal(focused.parentNode.id, 'obsOrigin');
-  assert.match(focused.textContent, /^Origin of the row/);
-  assert.equal(focused.attrs.tabindex, '-1');
+  assert.equal(seen.focused.parentNode.id, 'obsOrigin');
+  assert.match(seen.focused.textContent, /^Origin of the row/);
+  assert.equal(seen.focused.attrs.tabindex, '-1');
   byId('obsOrigin').all.find(e => e.tag === 'button' && e.textContent === 'Back to the row').click();
-  assert.equal(focused, tableRows('obsTable')[4].querySelector('button'));
+  assert.equal(seen.focused, tableRows('obsTable')[4].querySelector('button'));
 });
 
 test('a row whose raw file is not recorded says so', async () => {
@@ -562,10 +505,10 @@ test('the origin is that of the row chosen last, and new rows take it away', asy
   hold = url => url.includes('run-2');
   await pickRow(2);
   await choose('oLimit', '5000');
-  const before = [scrolled, focused];
+  const before = [seen.scrolled, seen.focused];
   await release();
   assert.match(text('obsOrigin'), /^Choose a row/);
-  assert.deepEqual([scrolled, focused], before, 'the page does not jump to an origin that was dropped');
+  assert.deepEqual([seen.scrolled, seen.focused], before, 'the page does not jump to an origin that was dropped');
   fail = url => url.startsWith('/raw-files') ? 500 : 0;
   await pickRow(0);
   assert.match(text('obsOrigin'), FAILED);

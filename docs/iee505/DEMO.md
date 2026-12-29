@@ -120,8 +120,9 @@ range. All are from the CMOP SATURN sensors; half are oxygen below zero, which c
 flagged. Why the sensors report them was not examined." DATA_MODEL.md 3.2.
 
 **"Satellite images"** is a link here. The page says 21 passed and 9 did not, step 3 says 18 and 12. Both are right: step 3
-also asks for a wind reading, and three scenes fail only for that. The slideshow has only the 21. "Image rejected" is an
-automated check, not a person. The colours are an uncalibrated proxy: describe the page, not the water.
+also asks for a wind reading, and three scenes fail only for that. The slideshow has the 21 without those that you rejected in
+your review. Under the list, "Image rejected" is an automated check and "Rejected by a person" is you. The colours are an
+uncalibrated proxy: describe the page, not the water.
 
 **One more minute, if you like: "Crab survey".** 972 tows since 2003. In 2025: 42 tows, 7 of them without crab.
 

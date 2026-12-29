@@ -1,9 +1,17 @@
-"""Plume viewer: image maths and scene bookkeeping (offline; arrays here are test inputs, not observations)."""
+"""Plume viewer: image maths and scene bookkeeping (offline; arrays here are test inputs, not observations).
+
+What the page does with the reviews is in tests/pg/test_plume_page_script.py."""
+import hashlib
 import json
+from pathlib import Path
+import subprocess
+import sys
 
 import numpy as np
+import pytest
 
 from estuary_intelligence import plume_view as pv
+from estuary_intelligence.pg.scenes import find_record_files, read_record_file
 
 
 def _bands():
@@ -79,7 +87,7 @@ def _record(offshore_water_pixels=60_000, **failed):
 
 def test_scene_status_separates_a_rejected_image_from_a_missing_station_reading():
     passed = pv.scene_status(_record())
-    assert passed == {"image_rejected": False, "image_failed": [], "station_missing": [], "review_pending": True}
+    assert passed == {"image_rejected": False, "image_failed": [], "station_missing": []}
     hazy = pv.scene_status(_record(offshore_haze_measure_within_limit=False, wind_matched=False))
     assert hazy["image_rejected"] is True
     # The reason given for a rejected image names only what is wrong with the image.
@@ -103,19 +111,12 @@ def test_page_and_video_wording_says_what_is_measured_and_shows_rejections():
     for claim in ("more turbid", "clearer", "clear sentinel-2 passes", "muddy"):
         assert claim not in text, claim
     for needed in ("lower red reflectance", "higher red reflectance", "passed the automated image checks",
-                   "rejected by automated checks", "not reviewed by a person"):
+                   "rejected by automated checks", "rejected by a person"):
         assert needed in text, needed
 
 
-def test_the_slideshow_steps_through_the_passed_images_only():
-    page = pv.TEMPLATE.read_text(encoding="utf-8")
-    play = page[page.index("function step("):page.index("el('play').addEventListener")]
-    assert "const SHOW = DATA.slideshow;" in page and "SHOW" in play and "DATA.scenes" not in play
-
-
 def test_no_video_is_written_when_no_image_passed(tmp_path):
-    import pytest
-    with pytest.raises(RuntimeError, match="no image passed"):
+    with pytest.raises(RuntimeError, match="every image was rejected"):
         pv.write_video([], tmp_path / "plume.mp4")
 
 
@@ -126,31 +127,95 @@ def test_same_pass_keeps_only_tiles_of_that_acquisition_inshore_first():
     assert got == ["S2C_T10TDS_20250414T191846_L2A", "S2C_T10TCS_20250414T191846_L2A"]
 
 
-def test_page_gives_no_water_value_for_a_rejected_scene_and_does_for_a_passed_one(tmp_path, monkeypatch):
-    """The whole build, with a stubbed catalog and bands: the record's rejection reaches the picture and the numbers."""
-    ids = {"S2C_T10TDS_20250713T192138_L2A": _record(offshore_haze_measure_within_limit=False),
-           "S2B_T10TDS_20250916T191932_L2A": _record(wind_matched=False)}
-    for scene_id, record in ids.items():
-        stamp = f"{scene_id[11:15]}-{scene_id[15:17]}-{scene_id[17:19]}T19:22:00+00:00"
-        record["selection"] = {"considered": [{"id": scene_id, "acquired": stamp}]}
-        folder = tmp_path / "records" / scene_id
-        folder.mkdir(parents=True)
-        (folder / "first_scene_record.json").write_text(json.dumps(record))
+REJECTED, PASSED, ALSO_PASSED = ("S2C_T10TDS_20250713T192138_L2A", "S2B_T10TDS_20250916T191932_L2A",
+                                 "S2C_T10TDS_20251001T191946_L2A")
+
+
+@pytest.fixture
+def build(tmp_path, monkeypatch):
+    """The whole build with a stubbed catalog and bands: ``build(records, reviews)`` returns the payload, the page
+    and the days in the video."""
     monkeypatch.setattr(pv, "target_grid", lambda: {"bounds": (380000.0, 5100000.0, 380120.0, 5100060.0), "width": 4, "height": 2})
     monkeypatch.setattr(pv, "search_scenes", lambda aoi, start, end, cloud, session=None: [
-        {"id": scene_id, "properties": {}} for scene_id in ids if start.strftime("%Y%m%d") in scene_id])
-    monkeypatch.setattr(pv, "mosaic", lambda items, grid: _bands())     # the same bands for both scenes
-    page, shown = tmp_path / "index.html", []
+        {"id": scene_id, "properties": {}} for scene_id in (REJECTED, PASSED, ALSO_PASSED) if start.strftime("%Y%m%d") in scene_id])
+    monkeypatch.setattr(pv, "mosaic", lambda items, grid: _bands())     # the same bands for every scene
     monkeypatch.setattr(pv, "video_frame", lambda base, proxy, acquired, context: acquired[:10])
-    monkeypatch.setattr(pv, "write_video", lambda frames, output: shown.extend(frames))
-    payload = pv.build(tmp_path / "records", page, video=tmp_path / "plume.mp4", log=lambda text: None)
+
+    def run(records: dict, reviews=()):
+        for scene_id, record in records.items():
+            stamp = f"{scene_id[11:15]}-{scene_id[15:17]}-{scene_id[17:19]}T19:22:00+00:00"
+            record.update(provider="sentinel-2-l2a", selection={"considered": [{"id": scene_id, "acquired": stamp}]})
+            folder = tmp_path / "records" / scene_id
+            folder.mkdir(parents=True)
+            (folder / "first_scene_record.json").write_text(json.dumps(record))
+        lines = [{"provider": "sentinel-2-l2a", "provider_scene_id": scene_id, "status": status, "note": note, "reviewed_at_utc": when,
+                  "record_sha256": sha or hashlib.sha256((tmp_path / "records" / scene_id / "first_scene_record.json").read_bytes()).hexdigest()}
+                 for scene_id, status, note, when, sha in reviews]
+        file = tmp_path / "scene_reviews.jsonl"
+        if lines:
+            file.write_text("".join(json.dumps(line) + "\n" for line in lines))
+        page, shown = tmp_path / "index.html", []
+        monkeypatch.setattr(pv, "write_video", lambda frames, output: shown.extend(frames))
+        payload = pv.build(tmp_path / "records", page, video=tmp_path / "plume.mp4", reviews_file=file, log=lambda text: None)
+        return payload, page.read_text(encoding="utf-8"), shown
+    return run
+
+
+def test_page_gives_no_water_value_for_a_rejected_scene_and_does_for_a_passed_one(build):
+    """The record's rejection reaches the picture and the numbers. There is no reviews file: nobody reviewed anything."""
+    payload, page, shown = build({REJECTED: _record(offshore_haze_measure_within_limit=False), PASSED: _record(wind_matched=False)})
     rejected, passed = payload["scenes"]
-    assert payload["slideshow"] == [1] and shown == ["2025-09-16"]      # neither plays the rejected image
+    assert shown == ["2025-09-16"]                                      # the video does not play the rejected image
     assert rejected["status"]["image_rejected"] is True and passed["status"]["image_rejected"] is False
     assert rejected["stats"]["red_median_water"] is None and rejected["stats"]["red_p95_water"] is None
     assert abs(passed["stats"]["red_median_water"] - 0.03) < 1e-6
     assert rejected["true_colour"] == passed["true_colour"] and rejected["water_colour"] != passed["water_colour"]
-    assert json.dumps(payload["scenes"], separators=(",", ":")).replace("</", "<\\/") in page.read_text(encoding="utf-8")
+    assert rejected["review"] is None and passed["review"] is None
+    assert json.dumps(payload["scenes"], separators=(",", ":")).replace("</", "<\\/") in page
+
+
+def test_an_image_that_a_person_rejected_is_not_in_the_video_and_the_page_knows_why(build):
+    note, when = "TEST: </script><b>haze</b> in the west", "2026-12-27T12:00:00Z"
+    payload, page, shown = build({PASSED: _record(), ALSO_PASSED: _record()},
+                                 [(PASSED, "accepted", "TEST: clear", "2026-12-26T12:00:00Z", None), (PASSED, "rejected", note, when, None),
+                                  (ALSO_PASSED, "accepted", "TEST: clear", when, None)])
+    first, second = payload["scenes"]
+    assert shown == ["2025-10-01"]
+    # In the words of GET /scenes, so the page reads both in the same way.
+    assert first["review"] == {"manual_review_status": "rejected", "manual_review_note": note, "manual_reviewed_at_utc": when}
+    assert second["review"]["manual_review_status"] == "accepted"
+    # The image stays as it is: only the slideshow leaves it out, and the person can change their mind without a new build.
+    assert first["water_colour"] == second["water_colour"] and first["stats"] == second["stats"]
+    assert page.count("</script>") == 1                                 # a note cannot end the script
+
+
+@pytest.mark.parametrize("review", [(PASSED, "rejected", "TEST: haze", "2026-12-27T12:00:00Z", "b" * 64),
+                                    (PASSED, "pending", None, "2026-12-27T12:00:00Z", None)], ids=["of an earlier record", "taken back"])
+def test_a_review_that_is_due_again_counts_as_none(build, review):
+    payload, _, shown = build({PASSED: _record()}, [review])
+    assert shown == ["2025-09-16"] and payload["scenes"][0]["review"] is None
+
+
+def test_a_reviews_file_that_cannot_be_read_stops_the_build_before_it_downloads(tmp_path, monkeypatch):
+    monkeypatch.setattr(pv, "search_scenes", lambda *a, **k: pytest.fail("a download"))
+    (tmp_path / "scene_reviews.jsonl").write_text("{}\n")
+    with pytest.raises(RuntimeError, match="scene_reviews.jsonl line 1 is not a review"):
+        pv.build(Path("results/first_scenes"), tmp_path / "index.html", reviews_file=tmp_path / "scene_reviews.jsonl")
+
+
+def test_the_command_reads_the_reviews_of_this_checkout_unless_it_gets_another_file(tmp_path, monkeypatch):
+    used = []
+    monkeypatch.setattr(pv, "build", lambda *a, **k: used.append(k["reviews_file"]) or {"scenes": [], "width": 1, "height": 1})
+    assert pv.main([]) == 0 and pv.main(["--reviews-file", str(tmp_path / "trial.jsonl")]) == 0
+    root = Path(__file__).resolve().parents[1]
+    assert used == [root / "results" / "scene_reviews.jsonl", tmp_path / "trial.jsonl"]
+
+
+def test_the_page_is_built_without_the_database_package():
+    code = ("import sys; sys.modules['psycopg'] = None\nfrom pathlib import Path\nfrom estuary_intelligence import plume_view as pv\n"
+            "assert pv.read_reviews(Path('no-such-file')) == {}")
+    done = subprocess.run([sys.executable, "-c", code], capture_output=True, text=True, timeout=60, check=False)
+    assert done.returncode == 0, done.stderr
 
 
 def test_scene_context_copies_matched_readings_and_leaves_missing_ones_empty():
@@ -171,11 +236,17 @@ def test_scene_context_copies_matched_readings_and_leaves_missing_ones_empty():
 
 
 def test_recorded_scenes_reads_the_committed_records_in_time_order():
-    from pathlib import Path
     scenes = pv.recorded_scenes(Path(__file__).resolve().parents[1] / "results" / "first_scenes")
     assert len(scenes) >= 5
     stamps = [s["acquired_utc"] for s in scenes]
     assert stamps == sorted(stamps) and all("T10TDS" in s["scene_id"] for s in scenes)
+
+
+def test_a_review_is_found_under_the_names_that_the_database_has_for_the_scene():
+    folder = Path(__file__).resolve().parents[1] / "results" / "first_scenes"
+    loaded = [read_record_file(path).scene for path in find_record_files(folder)]
+    assert {(s["provider"], s["scene_id"], s["record_sha256"]) for s in pv.recorded_scenes(folder)} == {
+        (s["provider"], s["provider_scene_id"], s["record_sha256"]) for s in loaded}
 
 
 def test_video_caption_states_missing_readings_instead_of_filling_them():
@@ -198,7 +269,6 @@ def test_video_frame_has_both_pictures_and_an_even_size_for_the_encoder():
 
 
 def test_video_holds_each_pass_and_writes_a_playable_file(tmp_path):
-    import pytest
     pytest.importorskip("imageio_ffmpeg")
     from PIL import Image
     frames = [Image.new("RGB", (64, 48), c) for c in ((200, 0, 0), (0, 0, 200))]

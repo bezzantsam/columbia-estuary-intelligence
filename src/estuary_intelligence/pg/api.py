@@ -584,7 +584,10 @@ def _built_page(route: str, pages_dir: Path):
     for other, (_, file, *_) in _BUILT_PAGES.items():
         html = html.replace(f'href="../{file}"'.encode(), f'href="{other}"'.encode())
     # They hold their data and pictures themselves and use style attributes, which a hash cannot name.
-    return 200, _Page(html, _POLICY + "script-src 'unsafe-inline'; style-src 'unsafe-inline'; img-src data:")
+    policy = _POLICY + "script-src 'unsafe-inline'; style-src 'unsafe-inline'; img-src data:"
+    if route == "/app/plume":                        # it asks GET /scenes which images a person reviewed
+        policy += "; connect-src 'self'"
+    return 200, _Page(html, policy)
 
 
 def _built_page_links(pages_dir: Path) -> str:

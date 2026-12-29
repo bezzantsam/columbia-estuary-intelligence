@@ -9,7 +9,8 @@ them into PostgreSQL (schema `cei`), and serves a read-only API with web pages: 
 reading, crab survey, dashboard, and the satellite pictures of the river mouth. The owner's copy holds 7,353,113 readings and 30 Sentinel-2 scenes. It is the term project
 for IEE 505. It is not on the internet: everything listens on 127.0.0.1. No branch waits to be merged; start new work from `main`.
 
-Not done: no person has reviewed a scene yet, the image numbers are not validated, and no PlanetScope scene has been processed.
+Not done: the image numbers are not validated, and no PlanetScope scene has been processed. The reviews of the 30 scenes are the
+owner's to make; the overview of `/app` shows how many are done.
 
 ## Get it running
 
@@ -43,7 +44,9 @@ first `start` then copies everything into PostgreSQL, which took 15 minutes on t
 with `scripts/install_daily_update.sh`. Only one computer should run it with the backup step.
 
 The two built pages are not in git: `.venv/bin/python -m estuary_intelligence.plume_view` makes `/app/plume` (about 9 minutes, it
-downloads the pictures), `.venv/bin/python -m estuary_intelligence.ingest dashboard` makes `/app/dashboard`.
+downloads the pictures), `.venv/bin/python -m estuary_intelligence.ingest dashboard` makes `/app/dashboard`. After a review
+`/app/plume` does not need a new build, because it asks the API for the reviews. A page that says "Human review: Not done" is from an older
+build and needs one.
 
 ## Taking it live on the internet
 

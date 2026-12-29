@@ -146,7 +146,9 @@ def test_a_built_page_is_served_and_its_link_leads_to_the_other_route(app, path,
     other = next(p for p in BUILT if p != path)
     assert f'href="{other}"' in response.text and "../" not in response.text
     rules = policy(response)
-    assert rules["default-src"] == "'none'" and "connect-src" not in rules
+    asks = {"connect-src": "'self'"} if name == "plume" else {}            # it asks this API for the reviews; the dashboard for nothing
+    assert rules == {"default-src": "'none'", "base-uri": "'none'", "form-action": "'none'", "frame-ancestors": "'none'",
+                     "script-src": "'unsafe-inline'", "style-src": "'unsafe-inline'", "img-src": "data:", **asks}
 
 
 @pytest.mark.parametrize("path, command", COMMANDS.items())
